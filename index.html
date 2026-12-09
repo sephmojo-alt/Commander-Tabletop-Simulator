@@ -77,7 +77,7 @@
   }
 
   /* App Shell */
-  #app { display: none; width: 100%; height: 100%; flex-direction: column; }
+  #app { display: none; width: 100%; height: 100dvh; height: 100%; flex-direction: column; }
   #topbar {
     height: 44px; background: var(--panel); border-bottom: 1px solid var(--border);
     display: flex; align-items: center; justify-content: space-between;
@@ -118,14 +118,15 @@
     font-size: 15px; font-weight: 800; min-width: 30px; text-align: center;
     color: #f8fafc;
   }
-  .life-btn { padding: 2px 7px; font-size: 11px; }
+  .life-btn { padding: 3px 8px; font-size: 11px; }
   .zone-pills { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
   .pill {
-    font-size: 11px; padding: 2px 6px; border-radius: 5px;
+    font-size: 11px; padding: 3px 7px; border-radius: 5px;
     background: #0d121b; border: 1px solid var(--border); cursor: pointer;
-    user-select: none;
+    user-select: none; transition: 0.12s;
   }
   .pill:hover { border-color: var(--accent); background: #162033; }
+  .pill.drop-active { border-color: var(--success) !important; background: rgba(16,185,129,0.28) !important; color: #fff; transform: scale(1.06); }
   .pill.focus-btn { border-color: rgba(59,130,246,0.5); color: #93c5fd; font-weight: 700; }
   .pill.focus-btn.active { background: var(--accent); color: #fff; }
   .pill.cmd-pill { border-color: rgba(234,179,8,0.45); color: #fde047; }
@@ -143,10 +144,13 @@
     flex: 1; min-height: 76px; padding: 5px 8px;
     display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px;
     position: relative; border-bottom: 1px dashed rgba(42, 54, 77, 0.7);
-    transition: background 0.15s;
+    transition: background 0.15s, box-shadow 0.15s;
   }
   .bf-lane:last-child { border-bottom: none; }
-  .bf-lane.drag-over { background: rgba(59, 130, 246, 0.14); }
+  .bf-lane.drag-over, .bf-lane.drop-active {
+    background: rgba(59, 130, 246, 0.22);
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
   .bf-lane-label {
     position: absolute; right: 8px; top: 4px;
     font-size: 9px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
@@ -156,16 +160,21 @@
     min-height: 118px; padding: 8px 12px; gap: 10px;
   }
   #podGrid.focus-mode .bf-lane .card {
-    width: 104px; height: 145px; border-radius: 8px;
+    width: 100px; height: 140px; border-radius: 8px;
   }
   #podGrid.focus-mode .bf-lane .card.tapped {
     margin: 0 20px;
   }
 
-  /* Hand Bar */
+  /* Hand Bar (Also a Drop Zone for returning cards to Hand) */
   #handDrawer {
-    height: 146px; background: #0e131d; border-top: 1px solid var(--border);
+    height: 148px; background: #0e131d; border-top: 2px solid var(--border);
     display: flex; flex-direction: column; flex-shrink: 0;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  #handDrawer.drag-over, #handDrawer.drop-active {
+    background: rgba(16, 185, 129, 0.16);
+    border-top-color: var(--success);
   }
   #handHeader {
     display: flex; align-items: center; justify-content: space-between;
@@ -181,12 +190,17 @@
   .card {
     width: 72px; height: 101px; border-radius: 6px; position: relative;
     background: #1e293b; border: 1px solid #475569; flex-shrink: 0;
-    cursor: pointer; user-select: none; transition: transform 0.14s, box-shadow 0.14s;
+    cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    touch-action: none;
+    transition: transform 0.14s, box-shadow 0.14s;
     overflow: hidden; box-shadow: 0 4px 10px rgba(0,0,0,0.5);
   }
-  .card:hover { transform: translateY(-4px) scale(1.04); z-index: 10; border-color: var(--accent); }
+  @media (hover: hover) and (pointer: fine) {
+    .card:hover { transform: translateY(-4px) scale(1.04); z-index: 10; border-color: var(--accent); }
+    .card.tapped:hover { transform: rotate(90deg) scale(1.04); }
+  }
   .card.tapped { transform: rotate(90deg); margin: 0 14px; }
-  .card.tapped:hover { transform: rotate(90deg) scale(1.04); }
+  .card.dragging-source { opacity: 0.35; }
   .card.commander-badge::after {
     content: "CMD"; position: absolute; top: 3px; right: 3px;
     background: var(--gold); color: #000; font-size: 9px; font-weight: 800;
@@ -201,6 +215,15 @@
     background: rgba(0,0,0,0.85); color: #fde047; border: 1px solid #eab308;
     font-size: 10px; font-weight: 800; padding: 0 4px; border-radius: 4px;
   }
+
+  /* Touch Drag Ghost */
+  #dragGhost {
+    display: none; position: fixed; z-index: 150; pointer-events: none;
+    width: 78px; height: 109px; border-radius: 8px; overflow: hidden;
+    border: 2px solid var(--accent); box-shadow: 0 16px 36px rgba(0,0,0,0.85);
+    transform: translate(-50%, -50%) scale(1.08);
+  }
+  #dragGhost img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
   /* Modals & Context Menu */
   .modal-backdrop {
@@ -221,30 +244,50 @@
     background: var(--panel-alt); border: 1px solid var(--border);
     border-radius: 8px; padding: 6px; width: 112px;
   }
+  .zone-card-wrap .card { touch-action: auto; }
   .zone-card-actions {
     display: flex; flex-wrap: wrap; gap: 3px; justify-content: center; width: 100%;
   }
   .zone-card-actions button {
-    padding: 2px 5px; font-size: 10px;
+    padding: 3px 6px; font-size: 10px;
   }
   #ctxMenu {
-    display: none; position: fixed; z-index: 100; min-width: 195px;
+    display: none; position: fixed; z-index: 110; min-width: 215px; max-width: 92vw;
+    max-height: 82vh; overflow-y: auto;
     background: var(--panel); border: 1px solid var(--border);
-    border-radius: 8px; padding: 4px; box-shadow: 0 12px 32px rgba(0,0,0,0.75);
+    border-radius: 10px; padding: 6px; box-shadow: 0 16px 40px rgba(0,0,0,0.85);
   }
-  .ctx-item {
-    padding: 6px 10px; font-size: 12px; border-radius: 5px; cursor: pointer;
+  .ctx-title {
+    padding: 4px 8px 6px; font-size: 11px; font-weight: 800; color: #93c5fd;
+    border-bottom: 1px solid var(--border); margin-bottom: 4px;
     display: flex; justify-content: space-between; align-items: center;
   }
-  .ctx-item:hover { background: var(--accent); color: #fff; }
-  .ctx-sep { height: 1px; background: var(--border); margin: 3px 0; }
+  .ctx-item {
+    padding: 8px 10px; font-size: 13px; border-radius: 6px; cursor: pointer;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .ctx-item:hover, .ctx-item:active { background: var(--accent); color: #fff; }
+  .ctx-sep { height: 1px; background: var(--border); margin: 4px 0; }
+
+  /* Card Zoom Modal (Tap-to-Close) & Desktop Hover Preview */
   #cardPreview {
     display: none; position: fixed; right: 14px; bottom: 160px; z-index: 60;
-    width: 230px; border-radius: 10px; overflow: hidden;
+    width: 220px; border-radius: 10px; overflow: hidden;
     border: 2px solid var(--border); background: #000; pointer-events: none;
     box-shadow: 0 16px 40px rgba(0,0,0,0.8);
   }
   #cardPreview img { width: 100%; display: block; }
+
+  #cardZoomModal {
+    display: none; position: fixed; inset: 0; z-index: 130;
+    background: rgba(0,0,0,0.84); align-items: center; justify-content: center;
+    padding: 20px; flex-direction: column; gap: 12px;
+  }
+  #cardZoomModal img {
+    max-width: min(340px, 86vw); max-height: 70vh; border-radius: 14px;
+    border: 2px solid var(--border); box-shadow: 0 20px 50px rgba(0,0,0,0.9);
+  }
+
   #progressWrap { display: none; margin-top: 10px; }
   #progressBar {
     width: 100%; height: 8px; background: #090c12; border-radius: 999px; overflow: hidden;
@@ -264,9 +307,9 @@
   <div class="lobby-card">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
       <h1 class="lobby-title">Commander Tabletop Simulator</h1>
-      <span class="badge">BUILD v5</span>
+      <span class="badge">BUILD v6</span>
     </div>
-    <p class="lobby-sub">EDH / cEDH Virtual Table with 3-Row Structured Board (Creatures Front, Misc Middle, Lands Bottom), Full Interactive Zones, Solo Fishbowl Goldfishing &amp; 4-Seat Pod Sync.</p>
+    <p class="lobby-sub">Mobile &amp; Desktop EDH / cEDH Table with Touch Drag-and-Drop Across All Zones, 3-Row Structured Board, Interactive Zones &amp; Solo Fish Bowl Mode.</p>
 
     <div style="display:flex; gap:8px; margin-bottom:14px;">
       <input id="playerNameInput" type="text" placeholder="Your Display Name (e.g. Joe)" style="flex:1;" />
@@ -281,13 +324,13 @@
     <div class="lobby-grid">
       <div class="mode-box">
         <h3>Fish Bowl (Solo)</h3>
-        <p>Single-board goldfish mode. Load your deck, track turns &amp; storm/mana, search library, and test opening hands solo.</p>
+        <p>Single-board goldfish mode. Load your deck, track turns, search library, and drag cards freely across zones.</p>
         <button id="btnLaunchFishbowl" type="button" class="purple">Launch Fish Bowl</button>
       </div>
 
       <div class="mode-box">
         <h3>Local 4-Seat Pod</h3>
-        <p>Full 4-seat table with instant single-player board focus toggle. Control all 4 decks on one screen.</p>
+        <p>Full 4-seat table with single-player board focus toggle. Control all 4 decks on mobile or desktop.</p>
         <button id="btnLaunchLocal" type="button" class="primary">Launch 4-Seat Pod</button>
       </div>
 
@@ -320,14 +363,14 @@
         <button type="button" class="life-btn focus-seat-btn" data-seat="3">Focus S4</button>
       </div>
       <button id="btnOpenImport" type="button" class="primary">+ Import Deck</button>
-      <button id="btnDrawTop" type="button">Draw (D)</button>
-      <button id="btnUntapTop" type="button">Untap All (U)</button>
+      <button id="btnDrawTop" type="button">Draw</button>
+      <button id="btnUntapTop" type="button">Untap All</button>
       <button id="btnNextTurn" type="button">Next Turn &rarr;</button>
     </div>
     <div class="top-group">
       <button id="btnCreateToken" type="button">+ Token</button>
-      <button id="btnScryTop" type="button">Scry / Look Top</button>
-      <button id="btnRollDice" type="button">Roll d20</button>
+      <button id="btnScryTop" type="button">Scry / Top</button>
+      <button id="btnRollDice" type="button">d20</button>
       <button id="btnCmdDmg" type="button">Cmd Dmg</button>
       <button id="btnSyncCode" type="button">&#8644; Sync</button>
       <button id="btnResetTable" type="button" class="danger">Reset</button>
@@ -336,24 +379,24 @@
 
   <div id="podGrid"></div>
 
-  <div id="handDrawer">
+  <div id="handDrawer" data-drop-zone="hand">
     <div id="handHeader">
       <div>
         <strong id="handOwnerLabel">Seat 1 Hand</strong>
-        <span id="handCountLabel" style="color:var(--muted); margin-left:6px;">(0 cards)</span>
+        <span id="handCountLabel" style="color:var(--muted); margin-left:6px;">(0)</span>
+        <span style="color:var(--muted); font-size:10px; margin-left:6px;">&bull; Drag cards here or onto zones</span>
       </div>
-      <div style="display:flex; gap:6px; align-items:center;">
+      <div style="display:flex; gap:5px; align-items:center;">
         <span id="seatSwitchWrap" style="display:flex; gap:4px; align-items:center;">
-          <span style="color:var(--muted); font-size:11px;">Hand:</span>
           <button type="button" class="life-btn view-seat-btn" data-seat="0">S1</button>
           <button type="button" class="life-btn view-seat-btn" data-seat="1">S2</button>
           <button type="button" class="life-btn view-seat-btn" data-seat="2">S3</button>
           <button type="button" class="life-btn view-seat-btn" data-seat="3">S4</button>
         </span>
-        <button id="btnSearchLibHand" type="button" class="life-btn">Search Lib (F)</button>
+        <button id="btnSearchLibHand" type="button" class="life-btn">Search Lib</button>
         <button id="btnShuffleHand" type="button" class="life-btn">Shuffle</button>
         <button id="btnMillTopHand" type="button" class="life-btn">Mill 1</button>
-        <button id="btnMulliganHand" type="button" class="life-btn">Mulligan 7</button>
+        <button id="btnMulliganHand" type="button" class="life-btn">Mull 7</button>
       </div>
     </div>
     <div id="handCards"></div>
@@ -368,7 +411,7 @@
       <button type="button" class="close-modal-btn" data-modal="importModal">&times;</button>
     </div>
     <p style="font-size:12px; color:var(--muted); margin-top:0;">
-      Paste plain-text decklist below. Separate your <strong>Commander(s)</strong> at the top with a blank line (or prefix with <code>COMMANDER:</code>). Scryfall automatically classifies Creatures, Lands, and Artifacts/Enchantments into their proper board rows.
+      Paste plain-text decklist below. Separate your <strong>Commander(s)</strong> at the top with a blank line (or prefix with <code>COMMANDER:</code>). Scryfall automatically sorts Creatures, Lands, and Artifacts/Enchantments into their proper board rows.
     </p>
     <div style="display:flex; gap:8px; margin-bottom:8px;">
       <select id="importSeatSelect" style="flex:1;">
@@ -397,7 +440,7 @@
     <div class="modal-header">
       <strong id="zoneModalTitle">Zone Viewer</strong>
       <div style="display:flex; gap:6px; align-items:center;">
-        <input id="zoneFilterInput" type="text" placeholder="Filter cards..." style="padding:4px 8px; font-size:12px; width:160px;" />
+        <input id="zoneFilterInput" type="text" placeholder="Filter cards..." style="padding:4px 8px; font-size:12px; width:140px;" />
         <button id="btnZoneShuffle" type="button" class="life-btn" style="display:none;">Shuffle Lib</button>
         <button type="button" class="close-modal-btn" data-modal="zoneModal">&times;</button>
       </div>
@@ -435,11 +478,20 @@
   </div>
 </div>
 
-<!-- CARD CONTEXT MENU -->
+<!-- CARD ACTION / CONTEXT MENU (Works on Tap/Long-Press & Right-Click) -->
 <div id="ctxMenu"></div>
 
-<!-- HOVER PREVIEW -->
+<!-- DESKTOP HOVER PREVIEW (Fine Pointer Only) -->
 <div id="cardPreview"><img id="cardPreviewImg" src="" alt="Card Preview" /></div>
+
+<!-- TAP-TO-CLOSE CARD ZOOM MODAL -->
+<div id="cardZoomModal">
+  <img id="cardZoomImg" src="" alt="Card Zoom" />
+  <button id="btnCloseZoom" type="button" class="primary">Close Card View</button>
+</div>
+
+<!-- TOUCH DRAG FLOATING GHOST -->
+<div id="dragGhost"><img id="dragGhostImg" src="" alt="" /></div>
 
 <!-- DIAGNOSTIC BANNER -->
 <div id="diagBanner"></div>
@@ -453,6 +505,8 @@ window.onerror = function(msg, src, line) {
   }
 };
 
+const isFinePointer = () => window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
 let activeSeat = 0;
 let focusedSeat = null;
 let turnSeat = 0;
@@ -464,7 +518,20 @@ let connections = [];
 let draggedCardInfo = null;
 let currentZoneModal = { seatIdx: 0, zone: 'library', limit: null };
 
-// Caches { img, typeLine, row } by lowercase card name
+// Touch drag state
+let touchDrag = {
+  active: false,
+  moved: false,
+  startX: 0,
+  startY: 0,
+  seatIdx: 0,
+  zone: '',
+  cardId: '',
+  cardObj: null,
+  sourceEl: null,
+  longPressTimer: null
+};
+
 const cardMetaCache = {};
 
 function createDefaultSeat(idx, name) {
@@ -506,6 +573,7 @@ function classifyBoardRow(typeLine, name, meta) {
 }
 
 function showTableScreen() {
+  hidePreview();
   document.getElementById('lobby').style.display = 'none';
   document.getElementById('app').style.display = 'flex';
 }
@@ -528,12 +596,11 @@ function launchFishbowl() {
   gameState.seats[0].name = customName || 'Fishbowl Pilot';
   roomMode = 'FISHBOWL';
   const badge = document.getElementById('roomBadge');
-  badge.textContent = 'FISH BOWL (SOLO)';
+  badge.textContent = 'FISH BOWL';
   badge.className = 'badge fish';
   applyModeChrome();
   showTableScreen();
   renderAll();
-  // Open deck importer right away if library & command zone are empty
   if (!gameState.seats[0].library.length && !gameState.seats[0].commandZone.length) {
     openImportModal();
   }
@@ -726,7 +793,7 @@ function generateProxyCardDataUrl(name, meta) {
   ctx.fillRect(22, 252, 256, 144);
   ctx.fillStyle = '#cbd5e1';
   ctx.font = '12px sans-serif';
-  const lines = (meta || 'Custom card or offline fallback frame. Right-click card to retry Scryfall fetch.').match(/.{1,36}/g) || [];
+  const lines = (meta || 'Custom card or offline fallback frame.').match(/.{1,36}/g) || [];
   lines.slice(0, 6).forEach((ln, i) => ctx.fillText(ln, 30, 276 + i * 19));
 
   const url = canvas.toDataURL('image/png');
@@ -1014,7 +1081,9 @@ function adjustLife(seatIdx, delta) {
 }
 
 function moveCard(seatIdx, fromZone, cardId, toZone, targetRow) {
+  hidePreview();
   const s = gameState.seats[seatIdx];
+  if (!s || !s[fromZone]) return;
   const idx = s[fromZone].findIndex(c => c.id === cardId);
   if (idx === -1) return;
   const [card] = s[fromZone].splice(idx, 1);
@@ -1049,6 +1118,7 @@ function moveCard(seatIdx, fromZone, cardId, toZone, targetRow) {
 }
 
 function setCardBoardRow(seatIdx, cardId, newRow) {
+  hidePreview();
   const c = gameState.seats[seatIdx].battlefield.find(x => x.id === cardId);
   if (c) {
     c.row = newRow;
@@ -1058,6 +1128,7 @@ function setCardBoardRow(seatIdx, cardId, newRow) {
 }
 
 function toggleTap(seatIdx, cardId) {
+  hidePreview();
   const c = gameState.seats[seatIdx].battlefield.find(x => x.id === cardId);
   if (c) {
     c.tapped = !c.tapped;
@@ -1101,8 +1172,147 @@ function rollDice() {
   alert(gameState.seats[activeSeat].name + ' rolled a d20: ' + val);
 }
 
+/* Unified Drop Handler (Supports Both Desktop HTML5 Drag & Mobile Touch Drag) */
+function handleCardDropOnTarget(targetEl, seatIdx, fromZone, cardId) {
+  if (!targetEl) return;
+
+  // 1. Hand Drawer -> return to activeSeat's hand (or card owner's hand)
+  const handEl = targetEl.closest('#handDrawer');
+  if (handEl) {
+    const destSeat = roomMode === 'FISHBOWL' ? 0 : activeSeat;
+    if (seatIdx === destSeat && fromZone !== 'hand') {
+      moveCard(seatIdx, fromZone, cardId, 'hand');
+    } else if (seatIdx !== destSeat) {
+      // Allow moving from any seat into that seat's hand
+      moveCard(seatIdx, fromZone, cardId, 'hand');
+    }
+    return;
+  }
+
+  // 2. Battlefield Lane (creatures / misc / lands)
+  const laneEl = targetEl.closest('.bf-lane');
+  if (laneEl) {
+    const targetSeat = parseInt(laneEl.getAttribute('data-seat'), 10);
+    const targetRow = laneEl.getAttribute('data-row');
+    if (targetSeat === seatIdx) {
+      if (fromZone === 'battlefield') {
+        setCardBoardRow(seatIdx, cardId, targetRow);
+      } else {
+        moveCard(seatIdx, fromZone, cardId, 'battlefield', targetRow);
+      }
+    }
+    return;
+  }
+
+  // 3. Zone Pill (Library, Command Zone, Graveyard, Exile, Hand)
+  const pillEl = targetEl.closest('.pill[data-zone]');
+  if (pillEl) {
+    const targetSeat = parseInt(pillEl.getAttribute('data-seat'), 10);
+    const targetZone = pillEl.getAttribute('data-zone');
+    if (targetSeat === seatIdx && targetZone && targetZone !== fromZone) {
+      if (targetZone === 'library') {
+        moveCard(seatIdx, fromZone, cardId, 'libraryTop');
+      } else {
+        moveCard(seatIdx, fromZone, cardId, targetZone);
+      }
+    }
+  }
+}
+
+/* Touch Drag-and-Drop Engine for Mobile */
+function clearDropHighlights() {
+  document.querySelectorAll('.drop-active, .drag-over').forEach(el => {
+    el.classList.remove('drop-active', 'drag-over');
+  });
+}
+
+function highlightDropUnderPoint(x, y) {
+  clearDropHighlights();
+  const el = document.elementFromPoint(x, y);
+  if (!el) return null;
+  const zoneTarget = el.closest('.bf-lane, #handDrawer, .pill[data-zone]');
+  if (zoneTarget) zoneTarget.classList.add('drop-active');
+  return zoneTarget;
+}
+
+function initTouchDrag(card, seatIdx, zone, cardEl) {
+  cardEl.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    hidePreview();
+    const t = e.touches[0];
+    touchDrag.active = true;
+    touchDrag.moved = false;
+    touchDrag.startX = t.clientX;
+    touchDrag.startY = t.clientY;
+    touchDrag.seatIdx = seatIdx;
+    touchDrag.zone = zone;
+    touchDrag.cardId = card.id;
+    touchDrag.cardObj = card;
+    touchDrag.sourceEl = cardEl;
+
+    // Long-press (450ms without dragging) opens full Card Action Menu on mobile
+    clearTimeout(touchDrag.longPressTimer);
+    touchDrag.longPressTimer = setTimeout(() => {
+      if (touchDrag.active && !touchDrag.moved) {
+        touchDrag.active = false;
+        openContextMenu(t.clientX, t.clientY, seatIdx, zone, card);
+      }
+    }, 450);
+  }, { passive: true });
+
+  cardEl.addEventListener('touchmove', (e) => {
+    if (!touchDrag.active || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - touchDrag.startX;
+    const dy = t.clientY - touchDrag.startY;
+    if (!touchDrag.moved && Math.hypot(dx, dy) > 10) {
+      touchDrag.moved = true;
+      clearTimeout(touchDrag.longPressTimer);
+      cardEl.classList.add('dragging-source');
+      const ghost = document.getElementById('dragGhost');
+      document.getElementById('dragGhostImg').src = card.img;
+      ghost.style.display = 'block';
+    }
+    if (touchDrag.moved) {
+      e.preventDefault();
+      const ghost = document.getElementById('dragGhost');
+      ghost.style.left = t.clientX + 'px';
+      ghost.style.top = t.clientY + 'px';
+      highlightDropUnderPoint(t.clientX, t.clientY);
+    }
+  }, { passive: false });
+
+  cardEl.addEventListener('touchend', (e) => {
+    clearTimeout(touchDrag.longPressTimer);
+    if (!touchDrag.active) return;
+    const wasMoved = touchDrag.moved;
+    touchDrag.active = false;
+    touchDrag.moved = false;
+    if (touchDrag.sourceEl) touchDrag.sourceEl.classList.remove('dragging-source');
+    document.getElementById('dragGhost').style.display = 'none';
+    clearDropHighlights();
+
+    if (wasMoved && e.changedTouches && e.changedTouches.length) {
+      e.preventDefault();
+      const t = e.changedTouches[0];
+      const targetEl = document.elementFromPoint(t.clientX, t.clientY);
+      handleCardDropOnTarget(targetEl, seatIdx, zone, card.id);
+    }
+  });
+
+  cardEl.addEventListener('touchcancel', () => {
+    clearTimeout(touchDrag.longPressTimer);
+    touchDrag.active = false;
+    touchDrag.moved = false;
+    if (touchDrag.sourceEl) touchDrag.sourceEl.classList.remove('dragging-source');
+    document.getElementById('dragGhost').style.display = 'none';
+    clearDropHighlights();
+  });
+}
+
 /* Rendering */
 function renderAll() {
+  hidePreview();
   updateFocusButtons();
   renderPod();
   renderHand();
@@ -1142,11 +1352,11 @@ function renderPod() {
           <button type="button" class="life-btn life-inc">+</button>
         </div>
         <div class="zone-pills">
-          <span class="pill zone-open" data-zone="library" title="Click to Search / View Library">Lib: ${seat.library.length}</span>
-          <span class="pill zone-open" data-zone="hand" title="Click to View Hand">Hand: ${seat.hand.length}</span>
-          <span class="pill cmd-pill zone-open" data-zone="commandZone" title="Click to View / Cast Commander">Cmd (+${seat.cmdTax}): ${seat.commandZone.length}</span>
-          <span class="pill zone-open" data-zone="graveyard" title="Click to Interact with Graveyard">GY: ${seat.graveyard.length}</span>
-          <span class="pill zone-open" data-zone="exile" title="Click to Interact with Exile">Exile: ${seat.exile.length}</span>
+          <span class="pill zone-open" data-seat="${idx}" data-zone="library" title="Tap to Search / Drag card here for Top of Lib">Lib: ${seat.library.length}</span>
+          <span class="pill zone-open" data-seat="${idx}" data-zone="hand" title="Tap to View / Drag card here for Hand">Hand: ${seat.hand.length}</span>
+          <span class="pill cmd-pill zone-open" data-seat="${idx}" data-zone="commandZone" title="Tap to Cast / Drag card here for Cmd Zone">Cmd (+${seat.cmdTax}): ${seat.commandZone.length}</span>
+          <span class="pill zone-open" data-seat="${idx}" data-zone="graveyard" title="Tap to View / Drag card here for GY">GY: ${seat.graveyard.length}</span>
+          <span class="pill zone-open" data-seat="${idx}" data-zone="exile" title="Tap to View / Drag card here for Exile">Exile: ${seat.exile.length}</span>
         </div>
       </div>
       <div class="battlefield-structured">
@@ -1173,9 +1383,19 @@ function renderPod() {
     el.querySelector('.life-inc').addEventListener('click', () => adjustLife(idx, 1));
     el.querySelectorAll('.zone-open').forEach(p => {
       p.addEventListener('click', () => openZoneModal(idx, p.getAttribute('data-zone')));
+      // Desktop HTML5 drop onto zone pills
+      p.addEventListener('dragover', (e) => { e.preventDefault(); p.classList.add('drop-active'); });
+      p.addEventListener('dragleave', () => p.classList.remove('drop-active'));
+      p.addEventListener('drop', (e) => {
+        e.preventDefault();
+        p.classList.remove('drop-active');
+        if (!draggedCardInfo) return;
+        handleCardDropOnTarget(p, draggedCardInfo.seatIdx, draggedCardInfo.zone, draggedCardInfo.cardId);
+        draggedCardInfo = null;
+      });
     });
 
-    // Enable drag-and-drop between board rows & zones
+    // Desktop HTML5 drop onto battlefield lanes
     el.querySelectorAll('.bf-lane').forEach(lane => {
       lane.addEventListener('dragover', (e) => {
         e.preventDefault();
@@ -1186,14 +1406,7 @@ function renderPod() {
         e.preventDefault();
         lane.classList.remove('drag-over');
         if (!draggedCardInfo) return;
-        const targetRow = lane.getAttribute('data-row');
-        if (draggedCardInfo.seatIdx === idx) {
-          if (draggedCardInfo.zone === 'battlefield') {
-            setCardBoardRow(idx, draggedCardInfo.cardId, targetRow);
-          } else {
-            moveCard(idx, draggedCardInfo.zone, draggedCardInfo.cardId, 'battlefield', targetRow);
-          }
-        }
+        handleCardDropOnTarget(lane, draggedCardInfo.seatIdx, draggedCardInfo.zone, draggedCardInfo.cardId);
         draggedCardInfo = null;
       });
     });
@@ -1206,7 +1419,7 @@ function renderPod() {
 
     seat.battlefield.forEach(card => {
       const row = card.row || classifyBoardRow(card.typeLine, card.name, card.meta);
-      const cardEl = createCardEl(card, idx, 'battlefield');
+      const cardEl = createCardEl(card, idx, 'battlefield', true);
       if (row === 'creatures') creatureLane.appendChild(cardEl);
       else if (row === 'lands') landLane.appendChild(cardEl);
       else miscLane.appendChild(cardEl);
@@ -1218,16 +1431,16 @@ function renderHand() {
   const seat = gameState.seats[activeSeat];
   if (!seat) return;
   document.getElementById('handOwnerLabel').textContent = seat.name + ' Hand';
-  document.getElementById('handCountLabel').textContent = '(' + seat.hand.length + ' cards)';
+  document.getElementById('handCountLabel').textContent = '(' + seat.hand.length + ')';
   const container = document.getElementById('handCards');
   container.innerHTML = '';
 
   seat.hand.forEach(card => {
-    container.appendChild(createCardEl(card, activeSeat, 'hand'));
+    container.appendChild(createCardEl(card, activeSeat, 'hand', true));
   });
 }
 
-function createCardEl(card, seatIdx, zone) {
+function createCardEl(card, seatIdx, zone, enableTouchDrag) {
   const div = document.createElement('div');
   div.className = 'card' + (card.tapped ? ' tapped' : '') + (card.isCommander ? ' commander-badge' : '');
   div.draggable = true;
@@ -1235,17 +1448,29 @@ function createCardEl(card, seatIdx, zone) {
     (card.counters > 0 ? `<div class="card-counters"><span class="counter-chip">+${card.counters}</span></div>` : '');
 
   div.addEventListener('dragstart', () => {
+    hidePreview();
     draggedCardInfo = { seatIdx, zone, cardId: card.id };
   });
   div.addEventListener('dragend', () => {
     draggedCardInfo = null;
+    clearDropHighlights();
   });
 
-  div.addEventListener('mouseenter', () => showPreview(card.img));
-  div.addEventListener('mouseleave', hidePreview);
+  if (enableTouchDrag) {
+    initTouchDrag(card, seatIdx, zone, div);
+  }
+
+  // Only show hover preview on true mouse devices so mobile taps never leave a stuck overlay
+  div.addEventListener('pointerenter', (e) => {
+    if (e.pointerType === 'mouse' && isFinePointer()) showPreview(card.img);
+  });
+  div.addEventListener('pointerleave', (e) => {
+    if (e.pointerType === 'mouse') hidePreview();
+  });
 
   div.addEventListener('click', (e) => {
     e.stopPropagation();
+    hidePreview();
     if (zone === 'hand') {
       moveCard(seatIdx, 'hand', card.id, 'battlefield');
     } else if (zone === 'battlefield') {
@@ -1253,21 +1478,26 @@ function createCardEl(card, seatIdx, zone) {
     } else if (zone === 'commandZone') {
       moveCard(seatIdx, 'commandZone', card.id, 'battlefield');
     } else {
-      openContextMenu(e.clientX, e.clientY, seatIdx, zone, card);
+      openContextMenu(e.clientX || window.innerWidth / 2, e.clientY || window.innerHeight / 2, seatIdx, zone, card);
     }
   });
 
   div.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     e.stopPropagation();
+    hidePreview();
     openContextMenu(e.clientX, e.clientY, seatIdx, zone, card);
   });
   return div;
 }
 
 function openContextMenu(x, y, seatIdx, zone, card) {
+  hidePreview();
   const menu = document.getElementById('ctxMenu');
   const items = [];
+
+  items.push({ label: '🔍 Inspect Full Card', fn: () => openCardZoom(card.img) });
+  items.push({ sep: true });
 
   if (zone === 'battlefield') {
     items.push({ label: card.tapped ? 'Untap' : 'Tap', fn: () => toggleTap(seatIdx, card.id) });
@@ -1279,14 +1509,14 @@ function openContextMenu(x, y, seatIdx, zone, card) {
     items.push({ label: 'Move to Bottom (Lands)', fn: () => setCardBoardRow(seatIdx, card.id, 'lands') });
     items.push({ sep: true });
   } else {
-    items.push({ label: 'Play to Battlefield (Auto-Row)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield') });
+    items.push({ label: 'Play to Battlefield (Auto)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield') });
     items.push({ label: 'Play to Front (Creatures)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'creatures') });
     items.push({ label: 'Play to Misc (Art/Ench)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'misc') });
     items.push({ label: 'Play to Bottom (Lands)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'lands') });
     items.push({ sep: true });
   }
 
-  if (zone !== 'hand') items.push({ label: 'Put in Hand', fn: () => moveCard(seatIdx, zone, card.id, 'hand') });
+  if (zone !== 'hand') items.push({ label: 'Return to Hand', fn: () => moveCard(seatIdx, zone, card.id, 'hand') });
   if (zone !== 'graveyard') items.push({ label: 'Move to Graveyard', fn: () => moveCard(seatIdx, zone, card.id, 'graveyard') });
   if (zone !== 'exile') items.push({ label: 'Move to Exile', fn: () => moveCard(seatIdx, zone, card.id, 'exile') });
   if (card.isCommander && zone !== 'commandZone') {
@@ -1304,7 +1534,12 @@ function openContextMenu(x, y, seatIdx, zone, card) {
     }
   }});
 
-  menu.innerHTML = '';
+  menu.innerHTML = `<div class="ctx-title"><span>${card.name}</span><span style="cursor:pointer;padding:0 4px;" id="ctxCloseBtn">&times;</span></div>`;
+  menu.querySelector('#ctxCloseBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    menu.style.display = 'none';
+  });
+
   items.forEach(it => {
     if (it.sep) {
       const s = document.createElement('div');
@@ -1320,25 +1555,40 @@ function openContextMenu(x, y, seatIdx, zone, card) {
   });
 
   menu.style.display = 'block';
-  menu.style.left = Math.min(window.innerWidth - 210, x) + 'px';
-  menu.style.top = Math.min(window.innerHeight - 310, y) + 'px';
+  const menuW = 220;
+  const menuH = Math.min(window.innerHeight * 0.8, 380);
+  menu.style.left = Math.max(8, Math.min(window.innerWidth - menuW - 8, x)) + 'px';
+  menu.style.top = Math.max(8, Math.min(window.innerHeight - menuH - 8, y)) + 'px';
 }
 
 document.addEventListener('click', () => {
   document.getElementById('ctxMenu').style.display = 'none';
+  hidePreview();
 });
 
 function showPreview(src) {
+  if (!isFinePointer()) return;
   const box = document.getElementById('cardPreview');
   document.getElementById('cardPreviewImg').src = src;
   box.style.display = 'block';
 }
 function hidePreview() {
-  document.getElementById('cardPreview').style.display = 'none';
+  const box = document.getElementById('cardPreview');
+  if (box) box.style.display = 'none';
+}
+
+function openCardZoom(src) {
+  hidePreview();
+  document.getElementById('cardZoomImg').src = src;
+  document.getElementById('cardZoomModal').style.display = 'flex';
+}
+function closeCardZoom() {
+  document.getElementById('cardZoomModal').style.display = 'none';
 }
 
 /* Modals */
 function openImportModal() {
+  hidePreview();
   const sel = document.getElementById('importSeatSelect');
   sel.value = roomMode === 'FISHBOWL' ? '0' : String(activeSeat);
   sel.style.display = roomMode === 'FISHBOWL' ? 'none' : 'block';
@@ -1349,6 +1599,7 @@ function closeModal(id) {
 }
 
 function openZoneModal(seatIdx, zone, limitTopN) {
+  hidePreview();
   currentZoneModal = { seatIdx, zone, limit: limitTopN || null };
   document.getElementById('zoneFilterInput').value = '';
   document.getElementById('btnZoneShuffle').style.display = zone === 'library' ? 'inline-block' : 'none';
@@ -1371,7 +1622,6 @@ function renderZoneModalList() {
   const list = document.getElementById('zoneModalList');
   list.innerHTML = '';
 
-  // For library, index length-1 is the top card
   let cards = zone === 'library' ? [...seat.library].reverse() : [...seat[zone]];
   if (limit) cards = cards.slice(0, limit);
   if (filter) cards = cards.filter(c => c.name.toLowerCase().includes(filter) || (c.typeLine || '').toLowerCase().includes(filter));
@@ -1385,7 +1635,7 @@ function renderZoneModalList() {
     const wrap = document.createElement('div');
     wrap.className = 'zone-card-wrap';
 
-    const cardEl = createCardEl(c, seatIdx, zone);
+    const cardEl = createCardEl(c, seatIdx, zone, false);
     wrap.appendChild(cardEl);
 
     const actions = document.createElement('div');
@@ -1399,6 +1649,7 @@ function renderZoneModalList() {
       return b;
     };
 
+    actions.appendChild(mkBtn('Zoom', () => openCardZoom(c.img)));
     actions.appendChild(mkBtn('Play', () => moveCard(seatIdx, zone, c.id, 'battlefield')));
     if (zone !== 'hand') actions.appendChild(mkBtn('Hand', () => moveCard(seatIdx, zone, c.id, 'hand')));
     if (zone !== 'graveyard') actions.appendChild(mkBtn('GY', () => moveCard(seatIdx, zone, c.id, 'graveyard')));
@@ -1559,6 +1810,30 @@ function wireControls() {
     renderZoneModalList();
   });
 
+  // Hand Drawer Desktop HTML5 Drop Zone (Return cards from battlefield/zones back to Hand)
+  const handDrawer = document.getElementById('handDrawer');
+  if (handDrawer) {
+    handDrawer.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      handDrawer.classList.add('drag-over');
+    });
+    handDrawer.addEventListener('dragleave', () => handDrawer.classList.remove('drag-over'));
+    handDrawer.addEventListener('drop', (e) => {
+      e.preventDefault();
+      handDrawer.classList.remove('drag-over');
+      if (!draggedCardInfo) return;
+      handleCardDropOnTarget(handDrawer, draggedCardInfo.seatIdx, draggedCardInfo.zone, draggedCardInfo.cardId);
+      draggedCardInfo = null;
+    });
+  }
+
+  // Tap-to-close Card Zoom Modal
+  const zoomModal = document.getElementById('cardZoomModal');
+  if (zoomModal) {
+    zoomModal.addEventListener('click', closeCardZoom);
+  }
+  bind('btnCloseZoom', closeCardZoom);
+
   const filterInput = document.getElementById('zoneFilterInput');
   if (filterInput) filterInput.addEventListener('input', renderZoneModalList);
 
@@ -1584,12 +1859,16 @@ document.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'd') drawCard(activeSeat);
   if (e.key.toLowerCase() === 'u') untapAll(activeSeat);
   if (e.key.toLowerCase() === 'f') openZoneModal(activeSeat, 'library');
+  if (e.key === 'Escape') {
+    closeCardZoom();
+    if (roomMode !== 'FISHBOWL') setBoardFocus(null);
+  }
   if (roomMode !== 'FISHBOWL') {
     if (e.key === '1') setBoardFocus(0);
     if (e.key === '2') setBoardFocus(1);
     if (e.key === '3') setBoardFocus(2);
     if (e.key === '4') setBoardFocus(3);
-    if (e.key === '0' || e.key === 'Escape') setBoardFocus(null);
+    if (e.key === '0') setBoardFocus(null);
   }
 });
 </script>
