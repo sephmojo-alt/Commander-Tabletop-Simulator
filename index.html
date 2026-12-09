@@ -1,0 +1,1147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Commander Tabletop Simulator (EDH / cEDH)</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #131924;
+    --panel-alt: #1a2232;
+    --border: #2a364d;
+    --text: #e6edf7;
+    --muted: #8b9bb4;
+    --accent: #3b82f6;
+    --accent-hover: #2563eb;
+    --success: #10b981;
+    --warning: #f59e0b;
+    --danger: #ef4444;
+    --gold: #eab308;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    overflow: hidden; touch-action: manipulation;
+  }
+  button {
+    background: var(--panel-alt); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 7px 12px; font-size: 13px; font-weight: 600;
+    cursor: pointer; transition: 0.15s;
+  }
+  button:hover { background: #243046; border-color: #3d4f70; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: var(--accent-hover); }
+  button.success { background: var(--success); border-color: var(--success); color: #052e16; }
+  button.danger { background: rgba(239,68,68,0.16); border-color: var(--danger); color: #fca5a5; }
+  input, textarea, select {
+    background: #090c12; color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 8px 10px; font-size: 13px; font-family: inherit;
+  }
+  input:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); }
+
+  /* Lobby */
+  #lobby {
+    position: fixed; inset: 0; z-index: 50;
+    display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle at top, #162033 0%, #090c12 75%);
+    padding: 16px; overflow-y: auto;
+  }
+  .lobby-card {
+    width: 100%; max-width: 560px; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 24px; box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+  }
+  .lobby-title { font-size: 22px; font-weight: 800; margin: 0 0 6px; letter-spacing: -0.02em; }
+  .lobby-sub { color: var(--muted); font-size: 13px; margin: 0 0 18px; line-height: 1.45; }
+  .lobby-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+  @media (max-width: 520px) { .lobby-grid { grid-template-columns: 1fr; } }
+  .mode-box {
+    background: var(--panel-alt); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .mode-box h3 { margin: 0; font-size: 14px; }
+  .mode-box p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.4; flex: 1; }
+  #netBanner {
+    display: none; margin-top: 12px; padding: 10px 12px; border-radius: 8px;
+    font-size: 12px; line-height: 1.4; border: 1px solid var(--warning);
+    background: rgba(245, 158, 11, 0.12); color: #fde68a;
+  }
+
+  /* App Shell */
+  #app { display: none; width: 100%; height: 100%; flex-direction: column; }
+  #topbar {
+    height: 46px; background: var(--panel); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 10px; gap: 8px; flex-shrink: 0; overflow-x: auto;
+  }
+  .top-group { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .badge {
+    padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+    background: rgba(59,130,246,0.18); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35);
+  }
+  .badge.live { background: rgba(16,185,129,0.18); color: #6ee7b7; border-color: rgba(16,185,129,0.4); }
+
+  /* 4-Seat Pod Grid */
+  #podGrid {
+    flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;
+    gap: 6px; padding: 6px; overflow: hidden; min-height: 0;
+  }
+  .seat {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    display: flex; flex-direction: column; overflow: hidden; position: relative; min-height: 0;
+  }
+  .seat.active-turn { border-color: var(--gold); box-shadow: inset 0 0 0 1px rgba(234,179,8,0.35); }
+  .seat-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 5px 8px; background: var(--panel-alt); border-bottom: 1px solid var(--border);
+    gap: 6px; flex-wrap: wrap;
+  }
+  .seat-name { font-weight: 700; font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  .life-ctrl { display: flex; align-items: center; gap: 4px; }
+  .life-val {
+    font-size: 15px; font-weight: 800; min-width: 30px; text-align: center;
+    color: #f8fafc;
+  }
+  .life-btn { padding: 2px 7px; font-size: 12px; }
+  .zone-pills { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .pill {
+    font-size: 11px; padding: 2px 6px; border-radius: 5px;
+    background: #0d121b; border: 1px solid var(--border); cursor: pointer;
+  }
+  .pill:hover { border-color: var(--accent); }
+
+  /* Battlefield */
+  .battlefield {
+    flex: 1; position: relative; overflow: auto; padding: 8px;
+    background:
+      radial-gradient(circle at center, rgba(30,41,59,0.35) 0%, rgba(11,14,20,0.8) 100%),
+      linear-gradient(to right, rgba(255,255,255,0.02) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255,255,255,0.02) 1px, transparent 1px);
+    background-size: 100% 100%, 28px 28px, 28px 28px;
+    display: flex; flex-wrap: wrap; align-content: flex-start; gap: 8px;
+  }
+
+  /* Hand Bar */
+  #handDrawer {
+    height: 148px; background: #0e131d; border-top: 1px solid var(--border);
+    display: flex; flex-direction: column; flex-shrink: 0;
+  }
+  #handHeader {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 4px 10px; background: var(--panel); border-bottom: 1px solid var(--border);
+    font-size: 12px;
+  }
+  #handCards {
+    flex: 1; display: flex; align-items: center; gap: 8px;
+    padding: 6px 10px; overflow-x: auto; overflow-y: hidden;
+  }
+
+  /* Card Visual */
+  .card {
+    width: 78px; height: 109px; border-radius: 6px; position: relative;
+    background: #1e293b; border: 1px solid #475569; flex-shrink: 0;
+    cursor: pointer; user-select: none; transition: transform 0.14s, box-shadow 0.14s;
+    overflow: hidden; box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+  }
+  .card:hover { transform: translateY(-4px) scale(1.04); z-index: 10; border-color: var(--accent); }
+  .card.tapped { transform: rotate(90deg); margin: 0 14px; }
+  .card.tapped:hover { transform: rotate(90deg) scale(1.04); }
+  .card.commander-badge::after {
+    content: "CMD"; position: absolute; top: 3px; right: 3px;
+    background: var(--gold); color: #000; font-size: 9px; font-weight: 800;
+    padding: 1px 4px; border-radius: 3px;
+  }
+  .card img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+  .card-counters {
+    position: absolute; bottom: 3px; left: 3px; right: 3px;
+    display: flex; justify-content: space-between; pointer-events: none;
+  }
+  .counter-chip {
+    background: rgba(0,0,0,0.82); color: #fde047; border: 1px solid #eab308;
+    font-size: 10px; font-weight: 800; padding: 0 4px; border-radius: 4px;
+  }
+
+  /* Modals & Context Menu */
+  .modal-backdrop {
+    display: none; position: fixed; inset: 0; z-index: 80;
+    background: rgba(0,0,0,0.72); align-items: center; justify-content: center; padding: 16px;
+  }
+  .modal-box {
+    width: 100%; max-width: 540px; max-height: 88vh; overflow-y: auto;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 18px;
+  }
+  .modal-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 12px; border-bottom: 1px solid var(--border); padding-bottom: 8px;
+  }
+  #ctxMenu {
+    display: none; position: fixed; z-index: 100; min-width: 175px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 4px; box-shadow: 0 12px 32px rgba(0,0,0,0.75);
+  }
+  .ctx-item {
+    padding: 7px 10px; font-size: 12px; border-radius: 5px; cursor: pointer;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .ctx-item:hover { background: var(--accent); color: #fff; }
+  #cardPreview {
+    display: none; position: fixed; right: 14px; bottom: 160px; z-index: 60;
+    width: 230px; border-radius: 10px; overflow: hidden;
+    border: 2px solid var(--border); background: #000; pointer-events: none;
+    box-shadow: 0 16px 40px rgba(0,0,0,0.8);
+  }
+  #cardPreview img { width: 100%; display: block; }
+  #progressWrap { display: none; margin-top: 10px; }
+  #progressBar {
+    width: 100%; height: 8px; background: #090c12; border-radius: 999px; overflow: hidden;
+    border: 1px solid var(--border);
+  }
+  #progressFill { width: 0%; height: 100%; background: var(--success); transition: width 0.15s; }
+  #diagBanner {
+    display: none; position: fixed; bottom: 0; left: 0; right: 0; z-index: 120;
+    background: #7f1d1d; color: #fecaca; padding: 6px 12px; font-size: 12px;
+  }
+</style>
+</head>
+<body>
+
+<!-- LOBBY -->
+<div id="lobby">
+  <div class="lobby-card">
+    <h1 class="lobby-title">Commander Tabletop Simulator</h1>
+    <p class="lobby-sub">4-Seat EDH / cEDH Virtual Table with Scryfall Batch Lookup, Custom Canvas Proxy Cards, Command Zone Tracking &amp; Live Room Sync.</p>
+
+    <div style="display:flex; gap:8px; margin-bottom:14px;">
+      <input id="playerNameInput" type="text" placeholder="Your Display Name (e.g. Joe)" style="flex:1;" />
+      <select id="seatSelect">
+        <option value="0">Seat 1 (Host)</option>
+        <option value="1">Seat 2</option>
+        <option value="2">Seat 3</option>
+        <option value="3">Seat 4</option>
+      </select>
+    </div>
+
+    <div class="lobby-grid">
+      <div class="mode-box">
+        <h3>Local 4-Seat Pod</h3>
+        <p>Launch immediately with zero network dependencies. Control all 4 seats on one screen or over Discord screen-share.</p>
+        <button class="primary" onclick="launchLocalPod()">Launch Local 4-Seat Pod</button>
+      </div>
+
+      <div class="mode-box">
+        <h3>Online Multiplayer Room</h3>
+        <p>Auto-syncs via WebRTC PeerJS on direct hosts (GitHub Pages / Netlify) with instant fallback to State Code Sync.</p>
+        <div style="display:flex; gap:6px;">
+          <input id="roomCodeInput" type="text" maxlength="6" placeholder="ROOM6" style="width:92px; text-transform:uppercase; font-weight:700;" />
+          <button class="success" style="flex:1;" onclick="joinOrHostRoom(false)">Join</button>
+        </div>
+        <button onclick="joinOrHostRoom(true)">+ Host New Room</button>
+      </div>
+    </div>
+
+    <div id="netBanner"></div>
+  </div>
+</div>
+
+<!-- MAIN TABLETOP -->
+<div id="app">
+  <div id="topbar">
+    <div class="top-group">
+      <span id="roomBadge" class="badge">LOCAL POD</span>
+      <button class="primary" onclick="openImportModal()">+ Import Deck</button>
+      <button onclick="drawCard(activeSeat)">Draw (D)</button>
+      <button onclick="untapAll(activeSeat)">Untap All (U)</button>
+      <button onclick="passTurn()">Pass Turn &rarr;</button>
+    </div>
+    <div class="top-group">
+      <button onclick="createToken(activeSeat)">+ Token</button>
+      <button onclick="rollDice()">Roll d20</button>
+      <button onclick="openCmdDamageModal()">Cmd Dmg</button>
+      <button onclick="openSyncModal()">&#8644; Sync Code</button>
+      <button class="danger" onclick="resetTable()">Reset</button>
+    </div>
+  </div>
+
+  <div id="podGrid"></div>
+
+  <div id="handDrawer">
+    <div id="handHeader">
+      <div>
+        <strong id="handOwnerLabel">Seat 1 Hand</strong>
+        <span id="handCountLabel" style="color:var(--muted); margin-left:6px;">(0 cards)</span>
+      </div>
+      <div style="display:flex; gap:6px; align-items:center;">
+        <span style="color:var(--muted); font-size:11px;">Viewing Seat:</span>
+        <button class="life-btn" onclick="switchViewingSeat(0)">S1</button>
+        <button class="life-btn" onclick="switchViewingSeat(1)">S2</button>
+        <button class="life-btn" onclick="switchViewingSeat(2)">S3</button>
+        <button class="life-btn" onclick="switchViewingSeat(3)">S4</button>
+        <button class="life-btn" onclick="shuffleLibrary(activeSeat)">Shuffle</button>
+        <button class="life-btn" onclick="mulliganHand(activeSeat)">Mulligan 7</button>
+      </div>
+    </div>
+    <div id="handCards"></div>
+  </div>
+</div>
+
+<!-- IMPORT DECK MODAL -->
+<div id="importModal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-header">
+      <strong>Import 100-Card Commander Decklist</strong>
+      <button onclick="closeModal('importModal')">&times;</button>
+    </div>
+    <p style="font-size:12px; color:var(--muted); margin-top:0;">
+      Paste plain-text decklist below. Separate your <strong>Commander(s)</strong> at the top with a blank line (or prefix with <code>COMMANDER:</code>). Custom/unreleased cards automatically render high-contrast proxy frames.
+    </p>
+    <div style="display:flex; gap:8px; margin-bottom:8px;">
+      <select id="importSeatSelect" style="flex:1;">
+        <option value="0">Load into Seat 1</option>
+        <option value="1">Load into Seat 2</option>
+        <option value="2">Load into Seat 3</option>
+        <option value="3">Load into Seat 4</option>
+      </select>
+      <button onclick="fillSampleDeck()">Load Sample List</button>
+    </div>
+    <textarea id="decklistInput" rows="12" style="width:100%; font-family:monospace; font-size:12px;" placeholder="1 Muad'Dib, Prophet Foretold&#10;&#10;1 Sol Ring&#10;1 Arcane Signet&#10;..."></textarea>
+    <div id="progressWrap">
+      <div id="progressText" style="font-size:12px; color:#93c5fd; margin-bottom:4px;">Fetching Scryfall metadata...</div>
+      <div id="progressBar"><div id="progressFill"></div></div>
+    </div>
+    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+      <button onclick="closeModal('importModal')">Cancel</button>
+      <button id="importSubmitBtn" class="primary" onclick="importDeckFromModal()">Import &amp; Deal Opening 7</button>
+    </div>
+  </div>
+</div>
+
+<!-- ZONE VIEWER MODAL -->
+<div id="zoneModal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-header">
+      <strong id="zoneModalTitle">Zone Viewer</strong>
+      <button onclick="closeModal('zoneModal')">&times;</button>
+    </div>
+    <div id="zoneModalList" style="display:flex; flex-wrap:wrap; gap:8px; max-height:60vh; overflow-y:auto;"></div>
+  </div>
+</div>
+
+<!-- COMMANDER DAMAGE MODAL -->
+<div id="cmdDmgModal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-header">
+      <strong>Commander Damage Tracker</strong>
+      <button onclick="closeModal('cmdDmgModal')">&times;</button>
+    </div>
+    <div id="cmdDmgGrid" style="display:grid; gap:10px;"></div>
+  </div>
+</div>
+
+<!-- SERVERLESS STATE SYNC MODAL -->
+<div id="syncModal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-header">
+      <strong>Serverless Room State Sync (POD1)</strong>
+      <button onclick="closeModal('syncModal')">&times;</button>
+    </div>
+    <p style="font-size:12px; color:var(--muted); margin-top:0;">
+      Works everywhere—even inside strict iframe sandboxes. Copy your table state code to share with friends, or paste a friend's code to sync instantly.
+    </p>
+    <textarea id="syncCodeBox" rows="5" style="width:100%; font-family:monospace; font-size:11px;" placeholder="POD1:..."></textarea>
+    <div style="display:flex; gap:8px; margin-top:10px; justify-content:flex-end;">
+      <button onclick="copySyncCode()">Copy Current State</button>
+      <button class="primary" onclick="applySyncCode()">Load Pasted State</button>
+    </div>
+  </div>
+</div>
+
+<!-- CARD CONTEXT MENU -->
+<div id="ctxMenu"></div>
+
+<!-- HOVER PREVIEW -->
+<div id="cardPreview"><img id="cardPreviewImg" src="" alt="Card Preview" /></div>
+
+<!-- DIAGNOSTIC BANNER -->
+<div id="diagBanner"></div>
+
+<script>
+window.onerror = function(msg, src, line) {
+  var b = document.getElementById('diagBanner');
+  if (b) {
+    b.style.display = 'block';
+    b.textContent = 'Runtime Notice: ' + msg + ' (Line ' + line + ')';
+  }
+};
+
+const safeStorage = {
+  mem: {},
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return this.mem[k] || null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { this.mem[k] = v; } }
+};
+
+let activeSeat = 0;
+let turnSeat = 0;
+let roomMode = 'LOCAL';
+let roomCode = '';
+let peer = null;
+let connections = [];
+const cardImageCache = {};
+
+function createDefaultSeat(idx, name) {
+  return {
+    id: idx,
+    name: name || ('Player ' + (idx + 1)),
+    life: 40,
+    cmdTax: 0,
+    cmdDamage: [0, 0, 0, 0],
+    library: [],
+    hand: [],
+    battlefield: [],
+    graveyard: [],
+    exile: [],
+    commandZone: []
+  };
+}
+
+let gameState = {
+  seats: [
+    createDefaultSeat(0, 'Seat 1'),
+    createDefaultSeat(1, 'Seat 2'),
+    createDefaultSeat(2, 'Seat 3'),
+    createDefaultSeat(3, 'Seat 4')
+  ]
+};
+
+function uid() {
+  return 'c_' + Math.random().toString(36).slice(2, 10);
+}
+
+function launchLocalPod() {
+  const customName = document.getElementById('playerNameInput').value.trim();
+  activeSeat = parseInt(document.getElementById('seatSelect').value, 10) || 0;
+  if (customName) gameState.seats[activeSeat].name = customName;
+  roomMode = 'LOCAL';
+  document.getElementById('roomBadge').textContent = 'LOCAL POD';
+  document.getElementById('roomBadge').className = 'badge';
+  document.getElementById('lobby').style.display = 'none';
+  document.getElementById('app').style.display = 'flex';
+  renderAll();
+}
+
+function showNetBanner(msg) {
+  const b = document.getElementById('netBanner');
+  b.style.display = 'block';
+  b.innerHTML = msg;
+}
+
+function joinOrHostRoom(isHost) {
+  const customName = document.getElementById('playerNameInput').value.trim();
+  activeSeat = parseInt(document.getElementById('seatSelect').value, 10) || 0;
+  if (customName) gameState.seats[activeSeat].name = customName;
+
+  let code = document.getElementById('roomCodeInput').value.trim().toUpperCase();
+  if (isHost || !code) {
+    code = Math.random().toString(36).substring(2, 8).toUpperCase();
+    document.getElementById('roomCodeInput').value = code;
+  }
+  roomCode = code;
+  showNetBanner('Attempting WebRTC room connection (<strong>' + code + '</strong>)... auto-fallback in 3.5s.');
+
+  let settled = false;
+  const fallbackTimer = setTimeout(() => {
+    if (settled) return;
+    settled = true;
+    roomMode = 'SYNC';
+    document.getElementById('roomBadge').textContent = 'ROOM ' + roomCode + ' (SYNC)';
+    document.getElementById('lobby').style.display = 'none';
+    document.getElementById('app').style.display = 'flex';
+    renderAll();
+  }, 3500);
+
+  const script = document.createElement('script');
+  script.src = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
+  script.onload = () => {
+    if (settled || typeof Peer === 'undefined') return;
+    try {
+      const peerId = isHost ? ('EDH-POD-' + roomCode) : undefined;
+      peer = new Peer(peerId);
+      peer.on('open', () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(fallbackTimer);
+        roomMode = 'ONLINE';
+        document.getElementById('roomBadge').textContent = 'LIVE: ' + roomCode;
+        document.getElementById('roomBadge').className = 'badge live';
+        document.getElementById('lobby').style.display = 'none';
+        document.getElementById('app').style.display = 'flex';
+
+        if (!isHost) {
+          const conn = peer.connect('EDH-POD-' + roomCode);
+          setupPeerConn(conn);
+        }
+        renderAll();
+      });
+      peer.on('connection', (conn) => setupPeerConn(conn));
+      peer.on('error', () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(fallbackTimer);
+          launchLocalPod();
+          document.getElementById('roomBadge').textContent = 'ROOM ' + roomCode + ' (SYNC)';
+        }
+      });
+    } catch (err) {
+      if (!settled) {
+        settled = true;
+        clearTimeout(fallbackTimer);
+        launchLocalPod();
+      }
+    }
+  };
+  script.onerror = () => {
+    if (!settled) {
+      settled = true;
+      clearTimeout(fallbackTimer);
+      launchLocalPod();
+      document.getElementById('roomBadge').textContent = 'ROOM ' + roomCode + ' (SYNC)';
+    }
+  };
+  document.head.appendChild(script);
+}
+
+function setupPeerConn(conn) {
+  connections.push(conn);
+  conn.on('open', () => {
+    conn.send({ type: 'STATE', payload: stripImagesForSync(gameState) });
+  });
+  conn.on('data', (msg) => {
+    if (msg && msg.type === 'STATE' && msg.payload) {
+      restoreImagesAfterSync(msg.payload);
+      gameState = msg.payload;
+      renderAll();
+    }
+  });
+}
+
+function broadcastState() {
+  if (roomMode !== 'ONLINE' || !connections.length) return;
+  const slim = stripImagesForSync(gameState);
+  connections.forEach(c => { if (c.open) c.send({ type: 'STATE', payload: slim }); });
+}
+
+function stripImagesForSync(state) {
+  const copy = JSON.parse(JSON.stringify(state));
+  copy.seats.forEach(s => {
+    ['library','hand','battlefield','graveyard','exile','commandZone'].forEach(z => {
+      s[z].forEach(c => {
+        if (c.img && c.img.startsWith('data:')) c.img = '';
+      });
+    });
+  });
+  return copy;
+}
+
+function restoreImagesAfterSync(state) {
+  state.seats.forEach(s => {
+    ['library','hand','battlefield','graveyard','exile','commandZone'].forEach(z => {
+      s[z].forEach(c => {
+        if (!c.img) {
+          c.img = cardImageCache[c.name.toLowerCase()] || generateProxyCardDataUrl(c.name, c.meta || '');
+        }
+      });
+    });
+  });
+}
+
+/* Custom Canvas Proxy Renderer */
+function generateProxyCardDataUrl(name, meta) {
+  const key = name.toLowerCase();
+  if (cardImageCache[key]) return cardImageCache[key];
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 300;
+  canvas.height = 420;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, 300, 420);
+
+  const grad = ctx.createLinearGradient(0, 0, 300, 420);
+  grad.addColorStop(0, '#1e3a8a');
+  grad.addColorStop(0.5, '#0f766e');
+  grad.addColorStop(1, '#7c2d12');
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 14;
+  ctx.strokeRect(7, 7, 286, 406);
+
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(22, 22, 256, 38);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 15px sans-serif';
+  ctx.fillText(name.slice(0, 28), 30, 46);
+
+  ctx.fillStyle = '#090d16';
+  ctx.fillRect(22, 68, 256, 175);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(22, 68, 256, 175);
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText('CUSTOM / PROXY FRAME', 56, 152);
+
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(22, 252, 256, 144);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '12px sans-serif';
+  const lines = (meta || 'Custom card or offline fallback frame. Right-click card to retry Scryfall fetch.').match(/.{1,36}/g) || [];
+  lines.slice(0, 6).forEach((ln, i) => ctx.fillText(ln, 30, 276 + i * 19));
+
+  const url = canvas.toDataURL('image/png');
+  cardImageCache[key] = url;
+  return url;
+}
+
+/* Deck Parsing & Scryfall Fetch */
+function parseDecklist(raw) {
+  const lines = raw.split(/?
+/);
+  const commanders = [];
+  const mainboard = [];
+  let seenBlankAfterCards = false;
+  let explicitCmdSection = false;
+
+  for (let line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      if (commanders.length > 0 || mainboard.length > 0) seenBlankAfterCards = true;
+      continue;
+    }
+    if (/^\/\/|^#/.test(trimmed)) continue;
+    if (/^commander:?$/i.test(trimmed)) { explicitCmdSection = true; continue; }
+    if (/^(deck|mainboard|sideboard):?$/i.test(trimmed)) { explicitCmdSection = false; continue; }
+
+    let isCmd = explicitCmdSection;
+    let clean = trimmed;
+    if (/^commander:\s*/i.test(clean)) {
+      isCmd = true;
+      clean = clean.replace(/^commander:\s*/i, '');
+    }
+
+    let meta = '';
+    const metaMatch = clean.match(/\[(.*?)\]/);
+    if (metaMatch) {
+      meta = metaMatch[1];
+      clean = clean.replace(/\[.*?\]/, '').trim();
+    }
+
+    clean = clean.replace(/\s+\([A-Z0-9]{2,5}\)\s*\d*.*$/i, '').trim();
+    const m = clean.match(/^(\d+)x?\s+(.+)$/i);
+    const qty = m ? parseInt(m[1], 10) : 1;
+    const cardName = (m ? m[2] : clean).trim();
+    if (!cardName) continue;
+
+    if (!seenBlankAfterCards && commanders.length < 2 && qty === 1 && lines.some(l => l.trim() === '')) {
+      commanders.push({ name: cardName, qty: 1, meta, isCommander: true });
+    } else if (isCmd) {
+      commanders.push({ name: cardName, qty: 1, meta, isCommander: true });
+    } else {
+      mainboard.push({ name: cardName, qty, meta, isCommander: false });
+    }
+  }
+
+  if (commanders.length === 0 && mainboard.length > 0) {
+    const first = mainboard.shift();
+    first.isCommander = true;
+    commanders.push(first);
+  }
+  return { commanders, mainboard };
+}
+
+async function fetchScryfallMetadata(uniqueNames, onProgress) {
+  const results = {};
+  const chunks = [];
+  for (let i = 0; i < uniqueNames.length; i += 75) {
+    chunks.push(uniqueNames.slice(i, i + 75));
+  }
+
+  let processed = 0;
+  for (const chunk of chunks) {
+    try {
+      const resp = await fetch('https://api.scryfall.com/cards/collection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifiers: chunk.map(name => ({ name })) })
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        (data.data || []).forEach(c => {
+          const img = c.image_uris ? c.image_uris.normal : (c.card_faces && c.card_faces[0].image_uris ? c.card_faces[0].image_uris.normal : '');
+          if (img) {
+            results[c.name.toLowerCase()] = img;
+            cardImageCache[c.name.toLowerCase()] = img;
+          }
+        });
+      }
+    } catch (e) {}
+    processed += chunk.length;
+    if (onProgress) onProgress(Math.min(80, Math.round((processed / uniqueNames.length) * 80)));
+  }
+
+  // Fuzzy fallback for any misses
+  const misses = uniqueNames.filter(n => !results[n.toLowerCase()]);
+  for (let i = 0; i < misses.length; i++) {
+    const name = misses[i];
+    try {
+      const resp = await fetch('https://api.scryfall.com/cards/named?fuzzy=' + encodeURIComponent(name));
+      if (resp.ok) {
+        const c = await resp.json();
+        const img = c.image_uris ? c.image_uris.normal : (c.card_faces && c.card_faces[0].image_uris ? c.card_faces[0].image_uris.normal : '');
+        if (img) {
+          results[name.toLowerCase()] = img;
+          cardImageCache[name.toLowerCase()] = img;
+        }
+      }
+    } catch (e) {}
+    if (onProgress) onProgress(80 + Math.round(((i + 1) / Math.max(1, misses.length)) * 20));
+    await new Promise(r => setTimeout(r, 85));
+  }
+  return results;
+}
+
+async function importDeckFromModal() {
+  const raw = document.getElementById('decklistInput').value.trim();
+  if (!raw) return;
+  const seatIdx = parseInt(document.getElementById('importSeatSelect').value, 10) || 0;
+  const btn = document.getElementById('importSubmitBtn');
+  const pWrap = document.getElementById('progressWrap');
+  const pFill = document.getElementById('progressFill');
+  const pText = document.getElementById('progressText');
+
+  btn.disabled = true;
+  pWrap.style.display = 'block';
+  pFill.style.width = '10%';
+
+  const { commanders, mainboard } = parseDecklist(raw);
+  const uniqueNames = [...new Set([...commanders, ...mainboard].map(x => x.name))];
+  const imgMap = await fetchScryfallMetadata(uniqueNames, (pct) => {
+    pFill.style.width = pct + '%';
+    pText.textContent = 'Fetching Scryfall metadata (' + pct + '%)...';
+  });
+
+  const seat = gameState.seats[seatIdx];
+  seat.library = [];
+  seat.hand = [];
+  seat.battlefield = [];
+  seat.graveyard = [];
+  seat.exile = [];
+  seat.commandZone = [];
+  seat.cmdTax = 0;
+  seat.life = 40;
+
+  commanders.forEach(c => {
+    const img = imgMap[c.name.toLowerCase()] || generateProxyCardDataUrl(c.name, c.meta);
+    seat.commandZone.push({ id: uid(), name: c.name, img, meta: c.meta, isCommander: true, tapped: false, counters: 0 });
+  });
+
+  mainboard.forEach(entry => {
+    const img = imgMap[entry.name.toLowerCase()] || generateProxyCardDataUrl(entry.name, entry.meta);
+    for (let i = 0; i < entry.qty; i++) {
+      seat.library.push({ id: uid(), name: entry.name, img, meta: entry.meta, isCommander: false, tapped: false, counters: 0 });
+    }
+  });
+
+  shuffleArray(seat.library);
+  for (let i = 0; i < 7 && seat.library.length > 0; i++) {
+    seat.hand.push(seat.library.pop());
+  }
+
+  activeSeat = seatIdx;
+  btn.disabled = false;
+  pWrap.style.display = 'none';
+  closeModal('importModal');
+  renderAll();
+  broadcastState();
+}
+
+function shuffleArray(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+}
+
+/* Gameplay Actions */
+function drawCard(seatIdx) {
+  const s = gameState.seats[seatIdx];
+  if (!s.library.length) return;
+  s.hand.push(s.library.pop());
+  renderAll();
+  broadcastState();
+}
+
+function shuffleLibrary(seatIdx) {
+  shuffleArray(gameState.seats[seatIdx].library);
+  renderAll();
+  broadcastState();
+}
+
+function mulliganHand(seatIdx) {
+  const s = gameState.seats[seatIdx];
+  s.library.push(...s.hand);
+  s.hand = [];
+  shuffleArray(s.library);
+  for (let i = 0; i < 7 && s.library.length; i++) s.hand.push(s.library.pop());
+  renderAll();
+  broadcastState();
+}
+
+function untapAll(seatIdx) {
+  gameState.seats[seatIdx].battlefield.forEach(c => c.tapped = false);
+  renderAll();
+  broadcastState();
+}
+
+function passTurn() {
+  turnSeat = (turnSeat + 1) % 4;
+  untapAll(turnSeat);
+  drawCard(turnSeat);
+}
+
+function adjustLife(seatIdx, delta) {
+  gameState.seats[seatIdx].life += delta;
+  renderAll();
+  broadcastState();
+}
+
+function moveCard(seatIdx, fromZone, cardId, toZone) {
+  const s = gameState.seats[seatIdx];
+  const idx = s[fromZone].findIndex(c => c.id === cardId);
+  if (idx === -1) return;
+  const [card] = s[fromZone].splice(idx, 1);
+  if (fromZone === 'commandZone' && toZone === 'battlefield') {
+    s.cmdTax += 2;
+  }
+  if (toZone !== 'battlefield') {
+    card.tapped = false;
+    card.counters = 0;
+  }
+  if (toZone === 'libraryTop') {
+    s.library.push(card);
+  } else if (toZone === 'libraryBottom') {
+    s.library.unshift(card);
+  } else {
+    s[toZone].push(card);
+  }
+  renderAll();
+  broadcastState();
+}
+
+function toggleTap(seatIdx, cardId) {
+  const c = gameState.seats[seatIdx].battlefield.find(x => x.id === cardId);
+  if (c) {
+    c.tapped = !c.tapped;
+    renderAll();
+    broadcastState();
+  }
+}
+
+function adjustCounters(seatIdx, cardId, delta) {
+  const c = gameState.seats[seatIdx].battlefield.find(x => x.id === cardId);
+  if (c) {
+    c.counters = Math.max(0, (c.counters || 0) + delta);
+    renderAll();
+    broadcastState();
+  }
+}
+
+function createToken(seatIdx) {
+  const name = prompt('Token Name & P/T (e.g. Construct 0/0 or Saproling 1/1):', 'Construct 0/0');
+  if (!name) return;
+  const img = generateProxyCardDataUrl(name, 'Artifact / Creature Token');
+  gameState.seats[seatIdx].battlefield.push({
+    id: uid(), name, img, meta: 'Token', isCommander: false, tapped: false, counters: 0
+  });
+  renderAll();
+  broadcastState();
+}
+
+function rollDice() {
+  const val = Math.floor(Math.random() * 20) + 1;
+  alert(gameState.seats[activeSeat].name + ' rolled a d20: ' + val);
+}
+
+/* Rendering */
+function renderAll() {
+  renderPod();
+  renderHand();
+}
+
+function renderPod() {
+  const grid = document.getElementById('podGrid');
+  grid.innerHTML = '';
+
+  gameState.seats.forEach((seat, idx) => {
+    const el = document.createElement('div');
+    el.className = 'seat' + (turnSeat === idx ? ' active-turn' : '');
+
+    el.innerHTML = `
+      <div class="seat-header">
+        <div class="seat-name">
+          <span>${seat.name}</span>
+          ${turnSeat === idx ? '<span class="badge live">TURN</span>' : ''}
+        </div>
+        <div class="life-ctrl">
+          <button class="life-btn" onclick="adjustLife(${idx}, -1)">-</button>
+          <span class="life-val">${seat.life}</span>
+          <button class="life-btn" onclick="adjustLife(${idx}, 1)">+</button>
+        </div>
+        <div class="zone-pills">
+          <span class="pill" onclick="drawCard(${idx})" title="Click to Draw">Lib: ${seat.library.length}</span>
+          <span class="pill" onclick="openZoneModal(${idx}, 'hand')">Hand: ${seat.hand.length}</span>
+          <span class="pill" onclick="openZoneModal(${idx}, 'commandZone')">Cmd (${seat.cmdTax}): ${seat.commandZone.length}</span>
+          <span class="pill" onclick="openZoneModal(${idx}, 'graveyard')">GY: ${seat.graveyard.length}</span>
+          <span class="pill" onclick="openZoneModal(${idx}, 'exile')">Exile: ${seat.exile.length}</span>
+        </div>
+      </div>
+      <div class="battlefield" id="bf-${idx}"></div>
+    `;
+    grid.appendChild(el);
+
+    const bf = el.querySelector('.battlefield');
+    seat.battlefield.forEach(card => {
+      bf.appendChild(createCardEl(card, idx, 'battlefield'));
+    });
+  });
+}
+
+function renderHand() {
+  const seat = gameState.seats[activeSeat];
+  document.getElementById('handOwnerLabel').textContent = seat.name + ' Hand';
+  document.getElementById('handCountLabel').textContent = '(' + seat.hand.length + ' cards)';
+  const container = document.getElementById('handCards');
+  container.innerHTML = '';
+
+  seat.hand.forEach(card => {
+    container.appendChild(createCardEl(card, activeSeat, 'hand'));
+  });
+}
+
+function createCardEl(card, seatIdx, zone) {
+  const div = document.createElement('div');
+  div.className = 'card' + (card.tapped ? ' tapped' : '') + (card.isCommander ? ' commander-badge' : '');
+  div.innerHTML = `<img src="${card.img}" alt="${card.name}" />` +
+    (card.counters > 0 ? `<div class="card-counters"><span class="counter-chip">+${card.counters}</span></div>` : '');
+
+  div.onmouseenter = () => showPreview(card.img);
+  div.onmouseleave = hidePreview;
+
+  div.onclick = (e) => {
+    e.stopPropagation();
+    if (zone === 'hand') {
+      moveCard(seatIdx, 'hand', card.id, 'battlefield');
+    } else if (zone === 'battlefield') {
+      toggleTap(seatIdx, card.id);
+    } else if (zone === 'commandZone') {
+      moveCard(seatIdx, 'commandZone', card.id, 'battlefield');
+    }
+  };
+
+  div.oncontextmenu = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openContextMenu(e.clientX, e.clientY, seatIdx, zone, card);
+  };
+  return div;
+}
+
+function openContextMenu(x, y, seatIdx, zone, card) {
+  const menu = document.getElementById('ctxMenu');
+  const items = [];
+
+  if (zone === 'battlefield') {
+    items.push({ label: card.tapped ? 'Untap' : 'Tap', fn: () => toggleTap(seatIdx, card.id) });
+    items.push({ label: '+1 Counter', fn: () => adjustCounters(seatIdx, card.id, 1) });
+    items.push({ label: '-1 Counter', fn: () => adjustCounters(seatIdx, card.id, -1) });
+  }
+  if (zone !== 'battlefield') items.push({ label: 'Play to Battlefield', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield') });
+  if (zone !== 'hand') items.push({ label: 'Return to Hand', fn: () => moveCard(seatIdx, zone, card.id, 'hand') });
+  if (zone !== 'graveyard') items.push({ label: 'Move to Graveyard', fn: () => moveCard(seatIdx, zone, card.id, 'graveyard') });
+  if (zone !== 'exile') items.push({ label: 'Move to Exile', fn: () => moveCard(seatIdx, zone, card.id, 'exile') });
+  if (card.isCommander && zone !== 'commandZone') {
+    items.push({ label: 'Send to Command Zone', fn: () => moveCard(seatIdx, zone, card.id, 'commandZone') });
+  }
+  items.push({ label: 'Put on Top of Library', fn: () => moveCard(seatIdx, zone, card.id, 'libraryTop') });
+  items.push({ label: 'Retry Scryfall Fetch', fn: async () => {
+    const res = await fetchScryfallMetadata([card.name]);
+    if (res[card.name.toLowerCase()]) {
+      card.img = res[card.name.toLowerCase()];
+      renderAll();
+    }
+  }});
+
+  menu.innerHTML = '';
+  items.forEach(it => {
+    const row = document.createElement('div');
+    row.className = 'ctx-item';
+    row.textContent = it.label;
+    row.onclick = () => { menu.style.display = 'none'; it.fn(); };
+    menu.appendChild(row);
+  });
+
+  menu.style.display = 'block';
+  menu.style.left = Math.min(window.innerWidth - 190, x) + 'px';
+  menu.style.top = Math.min(window.innerHeight - 240, y) + 'px';
+}
+
+document.addEventListener('click', () => {
+  document.getElementById('ctxMenu').style.display = 'none';
+});
+
+function showPreview(src) {
+  const box = document.getElementById('cardPreview');
+  document.getElementById('cardPreviewImg').src = src;
+  box.style.display = 'block';
+}
+function hidePreview() {
+  document.getElementById('cardPreview').style.display = 'none';
+}
+
+/* Modals */
+function openImportModal() {
+  document.getElementById('importSeatSelect').value = String(activeSeat);
+  document.getElementById('importModal').style.display = 'flex';
+}
+function closeModal(id) {
+  document.getElementById(id).style.display = 'none';
+}
+
+function openZoneModal(seatIdx, zone) {
+  const seat = gameState.seats[seatIdx];
+  document.getElementById('zoneModalTitle').textContent = seat.name + ' — ' + zone.toUpperCase();
+  const list = document.getElementById('zoneModalList');
+  list.innerHTML = '';
+  if (!seat[zone].length) {
+    list.innerHTML = '<span style="color:var(--muted); font-size:13px;">Zone is empty.</span>';
+  } else {
+    seat[zone].forEach(c => {
+      const el = createCardEl(c, seatIdx, zone);
+      list.appendChild(el);
+    });
+  }
+  document.getElementById('zoneModal').style.display = 'flex';
+}
+
+function openCmdDamageModal() {
+  const grid = document.getElementById('cmdDmgGrid');
+  grid.innerHTML = '';
+  gameState.seats.forEach((target, tIdx) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'background:var(--panel-alt); padding:10px; border-radius:8px; border:1px solid var(--border);';
+    let html = `<strong>${target.name}</strong> took commander damage from:<div style="display:flex; gap:8px; margin-top:6px; flex-wrap:wrap;">`;
+    gameState.seats.forEach((src, sIdx) => {
+      if (sIdx === tIdx) return;
+      html += `<span class="pill">${src.name}: <strong>${target.cmdDamage[sIdx]}</strong>
+        <button class="life-btn" onclick="adjCmdDmg(${tIdx},${sIdx},1)">+</button>
+        <button class="life-btn" onclick="adjCmdDmg(${tIdx},${sIdx},-1)">-</button>
+      </span>`;
+    });
+    html += '</div>';
+    row.innerHTML = html;
+    grid.appendChild(row);
+  });
+  document.getElementById('cmdDmgModal').style.display = 'flex';
+}
+
+function adjCmdDmg(tIdx, sIdx, delta) {
+  gameState.seats[tIdx].cmdDamage[sIdx] = Math.max(0, gameState.seats[tIdx].cmdDamage[sIdx] + delta);
+  gameState.seats[tIdx].life -= delta;
+  openCmdDamageModal();
+  renderPod();
+  broadcastState();
+}
+
+function openSyncModal() {
+  const slim = stripImagesForSync(gameState);
+  document.getElementById('syncCodeBox').value = 'POD1:' + btoa(unescape(encodeURIComponent(JSON.stringify(slim))));
+  document.getElementById('syncModal').style.display = 'flex';
+}
+
+function copySyncCode() {
+  const box = document.getElementById('syncCodeBox');
+  box.select();
+  navigator.clipboard && navigator.clipboard.writeText(box.value);
+}
+
+function applySyncCode() {
+  const raw = document.getElementById('syncCodeBox').value.trim();
+  if (!raw.startsWith('POD1:')) return alert('Invalid POD1 state code.');
+  try {
+    const parsed = JSON.parse(decodeURIComponent(escape(atob(raw.slice(5)))));
+    restoreImagesAfterSync(parsed);
+    gameState = parsed;
+    closeModal('syncModal');
+    renderAll();
+  } catch (e) {
+    alert('Could not decode state string.');
+  }
+}
+
+function switchViewingSeat(idx) {
+  activeSeat = idx;
+  renderHand();
+}
+
+function resetTable() {
+  if (!confirm('Reset all 4 seats to 40 life and empty zones?')) return;
+  gameState.seats = gameState.seats.map((s, i) => createDefaultSeat(i, s.name));
+  renderAll();
+  broadcastState();
+}
+
+function fillSampleDeck() {
+  document.getElementById('decklistInput').value = [
+    "1 Muad'Dib, Prophet Foretold [Commander | {G}{U}{R} | Legendary Creature — Human Noble | Landfall / Delirium]",
+    "",
+    "1 Sol Ring",
+    "1 Arcane Signet",
+    "1 Mana Vault",
+    "1 Lotus Petal",
+    "1 Birds of Paradise",
+    "1 Delighted Halfling",
+    "1 Ragavan, Nimble Pilferer",
+    "1 Rhystic Study",
+    "1 Mystic Remora",
+    "1 Sylvan Library",
+    "1 Underworld Breach",
+    "1 Brain Freeze",
+    "1 Lion's Eye Diamond",
+    "1 Fierce Guardianship",
+    "1 Force of Will",
+    "1 Deflecting Swat",
+    "1 Cyclonic Rift",
+    "1 Worldly Tutor",
+    "1 Gamble",
+    "1 Crop Rotation",
+    "1 Gaea's Cradle",
+    "1 Tropical Island",
+    "1 Volcanic Island",
+    "1 Taiga",
+    "1 Command Tower"
+  ].join("\n");
+}
+
+document.addEventListener('keydown', (e) => {
+  if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+  if (e.key.toLowerCase() === 'd') drawCard(activeSeat);
+  if (e.key.toLowerCase() === 'u') untapAll(activeSeat);
+});
+</script>
+</body>
+</html>
