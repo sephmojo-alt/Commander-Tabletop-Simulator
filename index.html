@@ -214,7 +214,10 @@
 <!-- LOBBY -->
 <div id="lobby">
   <div class="lobby-card">
-    <h1 class="lobby-title">Commander Tabletop Simulator</h1>
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+      <h1 class="lobby-title">Commander Tabletop Simulator</h1>
+      <span class="badge">BUILD v3</span>
+    </div>
     <p class="lobby-sub">4-Seat EDH / cEDH Virtual Table with Scryfall Batch Lookup, Custom Canvas Proxy Cards, Command Zone Tracking &amp; Live Room Sync.</p>
 
     <div style="display:flex; gap:8px; margin-bottom:14px;">
@@ -231,7 +234,7 @@
       <div class="mode-box">
         <h3>Local 4-Seat Pod</h3>
         <p>Launch immediately with zero network dependencies. Control all 4 seats on one screen or over Discord screen-share.</p>
-        <button id="btnLaunchLocal" class="primary" onclick="launchLocalPod()">Launch Local 4-Seat Pod</button>
+        <button id="btnLaunchLocal" type="button" class="primary">Launch Local 4-Seat Pod</button>
       </div>
 
       <div class="mode-box">
@@ -239,9 +242,9 @@
         <p>Auto-syncs via WebRTC PeerJS on direct hosts (GitHub Pages / Netlify) with instant fallback to State Code Sync.</p>
         <div style="display:flex; gap:6px;">
           <input id="roomCodeInput" type="text" maxlength="6" placeholder="ROOM6" style="width:92px; text-transform:uppercase; font-weight:700;" />
-          <button id="btnJoinRoom" class="success" style="flex:1;" onclick="joinOrHostRoom(false)">Join</button>
+          <button id="btnJoinRoom" type="button" class="success" style="flex:1;">Join</button>
         </div>
-        <button id="btnHostRoom" onclick="joinOrHostRoom(true)">+ Host New Room</button>
+        <button id="btnHostRoom" type="button">+ Host New Room</button>
       </div>
     </div>
 
@@ -254,17 +257,17 @@
   <div id="topbar">
     <div class="top-group">
       <span id="roomBadge" class="badge">LOCAL POD</span>
-      <button class="primary" onclick="openImportModal()">+ Import Deck</button>
-      <button onclick="drawCard(activeSeat)">Draw (D)</button>
-      <button onclick="untapAll(activeSeat)">Untap All (U)</button>
-      <button onclick="passTurn()">Pass Turn &rarr;</button>
+      <button id="btnOpenImport" type="button" class="primary">+ Import Deck</button>
+      <button id="btnDrawTop" type="button">Draw (D)</button>
+      <button id="btnUntapTop" type="button">Untap All (U)</button>
+      <button id="btnPassTurn" type="button">Pass Turn &rarr;</button>
     </div>
     <div class="top-group">
-      <button onclick="createToken(activeSeat)">+ Token</button>
-      <button onclick="rollDice()">Roll d20</button>
-      <button onclick="openCmdDamageModal()">Cmd Dmg</button>
-      <button onclick="openSyncModal()">&#8644; Sync Code</button>
-      <button class="danger" onclick="resetTable()">Reset</button>
+      <button id="btnCreateToken" type="button">+ Token</button>
+      <button id="btnRollDice" type="button">Roll d20</button>
+      <button id="btnCmdDmg" type="button">Cmd Dmg</button>
+      <button id="btnSyncCode" type="button">&#8644; Sync Code</button>
+      <button id="btnResetTable" type="button" class="danger">Reset</button>
     </div>
   </div>
 
@@ -278,12 +281,12 @@
       </div>
       <div style="display:flex; gap:6px; align-items:center;">
         <span style="color:var(--muted); font-size:11px;">Viewing Seat:</span>
-        <button class="life-btn" onclick="switchViewingSeat(0)">S1</button>
-        <button class="life-btn" onclick="switchViewingSeat(1)">S2</button>
-        <button class="life-btn" onclick="switchViewingSeat(2)">S3</button>
-        <button class="life-btn" onclick="switchViewingSeat(3)">S4</button>
-        <button class="life-btn" onclick="shuffleLibrary(activeSeat)">Shuffle</button>
-        <button class="life-btn" onclick="mulliganHand(activeSeat)">Mulligan 7</button>
+        <button type="button" class="life-btn view-seat-btn" data-seat="0">S1</button>
+        <button type="button" class="life-btn view-seat-btn" data-seat="1">S2</button>
+        <button type="button" class="life-btn view-seat-btn" data-seat="2">S3</button>
+        <button type="button" class="life-btn view-seat-btn" data-seat="3">S4</button>
+        <button id="btnShuffleHand" type="button" class="life-btn">Shuffle</button>
+        <button id="btnMulliganHand" type="button" class="life-btn">Mulligan 7</button>
       </div>
     </div>
     <div id="handCards"></div>
@@ -295,7 +298,7 @@
   <div class="modal-box">
     <div class="modal-header">
       <strong>Import 100-Card Commander Decklist</strong>
-      <button onclick="closeModal('importModal')">&times;</button>
+      <button type="button" class="close-modal-btn" data-modal="importModal">&times;</button>
     </div>
     <p style="font-size:12px; color:var(--muted); margin-top:0;">
       Paste plain-text decklist below. Separate your <strong>Commander(s)</strong> at the top with a blank line (or prefix with <code>COMMANDER:</code>). Custom/unreleased cards automatically render high-contrast proxy frames.
@@ -307,7 +310,7 @@
         <option value="2">Load into Seat 3</option>
         <option value="3">Load into Seat 4</option>
       </select>
-      <button onclick="fillSampleDeck()">Load Sample List</button>
+      <button id="btnSampleDeck" type="button">Load Sample List</button>
     </div>
     <textarea id="decklistInput" rows="12" style="width:100%; font-family:monospace; font-size:12px;" placeholder="1 Muad'Dib, Prophet Foretold&#10;&#10;1 Sol Ring&#10;1 Arcane Signet&#10;..."></textarea>
     <div id="progressWrap">
@@ -315,8 +318,8 @@
       <div id="progressBar"><div id="progressFill"></div></div>
     </div>
     <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
-      <button onclick="closeModal('importModal')">Cancel</button>
-      <button id="importSubmitBtn" class="primary" onclick="importDeckFromModal()">Import &amp; Deal Opening 7</button>
+      <button type="button" class="close-modal-btn" data-modal="importModal">Cancel</button>
+      <button id="importSubmitBtn" type="button" class="primary">Import &amp; Deal Opening 7</button>
     </div>
   </div>
 </div>
@@ -326,7 +329,7 @@
   <div class="modal-box">
     <div class="modal-header">
       <strong id="zoneModalTitle">Zone Viewer</strong>
-      <button onclick="closeModal('zoneModal')">&times;</button>
+      <button type="button" class="close-modal-btn" data-modal="zoneModal">&times;</button>
     </div>
     <div id="zoneModalList" style="display:flex; flex-wrap:wrap; gap:8px; max-height:60vh; overflow-y:auto;"></div>
   </div>
@@ -337,7 +340,7 @@
   <div class="modal-box">
     <div class="modal-header">
       <strong>Commander Damage Tracker</strong>
-      <button onclick="closeModal('cmdDmgModal')">&times;</button>
+      <button type="button" class="close-modal-btn" data-modal="cmdDmgModal">&times;</button>
     </div>
     <div id="cmdDmgGrid" style="display:grid; gap:10px;"></div>
   </div>
@@ -348,15 +351,15 @@
   <div class="modal-box">
     <div class="modal-header">
       <strong>Serverless Room State Sync (POD1)</strong>
-      <button onclick="closeModal('syncModal')">&times;</button>
+      <button type="button" class="close-modal-btn" data-modal="syncModal">&times;</button>
     </div>
     <p style="font-size:12px; color:var(--muted); margin-top:0;">
       Works everywhere—even inside strict iframe sandboxes. Copy your table state code to share with friends, or paste a friend's code to sync instantly.
     </p>
     <textarea id="syncCodeBox" rows="5" style="width:100%; font-family:monospace; font-size:11px;" placeholder="POD1:..."></textarea>
     <div style="display:flex; gap:8px; margin-top:10px; justify-content:flex-end;">
-      <button onclick="copySyncCode()">Copy Current State</button>
-      <button class="primary" onclick="applySyncCode()">Load Pasted State</button>
+      <button id="btnCopySync" type="button">Copy Current State</button>
+      <button id="btnApplySync" type="button" class="primary">Load Pasted State</button>
     </div>
   </div>
 </div>
@@ -422,20 +425,43 @@ function uid() {
   return 'c_' + Math.random().toString(36).slice(2, 10);
 }
 
+function showTableScreen() {
+  const lobby = document.getElementById('lobby');
+  const app = document.getElementById('app');
+  if (lobby) lobby.style.display = 'none';
+  if (app) app.style.display = 'flex';
+}
+
 function launchLocalPod() {
-  const customName = document.getElementById('playerNameInput').value.trim();
-  activeSeat = parseInt(document.getElementById('seatSelect').value, 10) || 0;
-  if (customName) gameState.seats[activeSeat].name = customName;
-  roomMode = 'LOCAL';
-  document.getElementById('roomBadge').textContent = 'LOCAL POD';
-  document.getElementById('roomBadge').className = 'badge';
-  document.getElementById('lobby').style.display = 'none';
-  document.getElementById('app').style.display = 'flex';
-  renderAll();
+  try {
+    const nameEl = document.getElementById('playerNameInput');
+    const seatEl = document.getElementById('seatSelect');
+    const customName = nameEl ? nameEl.value.trim() : '';
+    activeSeat = seatEl ? (parseInt(seatEl.value, 10) || 0) : 0;
+    if (customName && gameState.seats[activeSeat]) {
+      gameState.seats[activeSeat].name = customName;
+    }
+    roomMode = 'LOCAL';
+    const badge = document.getElementById('roomBadge');
+    if (badge) {
+      badge.textContent = 'LOCAL POD';
+      badge.className = 'badge';
+    }
+    showTableScreen();
+    renderAll();
+  } catch (err) {
+    showTableScreen();
+    const b = document.getElementById('diagBanner');
+    if (b) {
+      b.style.display = 'block';
+      b.textContent = 'Launch fallback: ' + err.message;
+    }
+  }
 }
 
 function showNetBanner(msg) {
   const b = document.getElementById('netBanner');
+  if (!b) return;
   b.style.display = 'block';
   b.innerHTML = msg;
 }
@@ -459,8 +485,7 @@ function joinOrHostRoom(isHost) {
     settled = true;
     roomMode = 'SYNC';
     document.getElementById('roomBadge').textContent = 'ROOM ' + roomCode + ' (SYNC)';
-    document.getElementById('lobby').style.display = 'none';
-    document.getElementById('app').style.display = 'flex';
+    showTableScreen();
     renderAll();
   }, 3500);
 
@@ -478,8 +503,7 @@ function joinOrHostRoom(isHost) {
         roomMode = 'ONLINE';
         document.getElementById('roomBadge').textContent = 'LIVE: ' + roomCode;
         document.getElementById('roomBadge').className = 'badge live';
-        document.getElementById('lobby').style.display = 'none';
-        document.getElementById('app').style.display = 'flex';
+        showTableScreen();
 
         if (!isHost) {
           const conn = peer.connect('EDH-POD-' + roomCode);
@@ -693,7 +717,6 @@ async function fetchScryfallMetadata(uniqueNames, onProgress) {
     if (onProgress) onProgress(Math.min(80, Math.round((processed / uniqueNames.length) * 80)));
   }
 
-  // Fuzzy fallback for any misses
   const misses = uniqueNames.filter(n => !results[n.toLowerCase()]);
   for (let i = 0; i < misses.length; i++) {
     const name = misses[i];
@@ -779,20 +802,23 @@ function shuffleArray(arr) {
 /* Gameplay Actions */
 function drawCard(seatIdx) {
   const s = gameState.seats[seatIdx];
-  if (!s.library.length) return;
+  if (!s || !s.library.length) return;
   s.hand.push(s.library.pop());
   renderAll();
   broadcastState();
 }
 
 function shuffleLibrary(seatIdx) {
-  shuffleArray(gameState.seats[seatIdx].library);
+  const s = gameState.seats[seatIdx];
+  if (!s) return;
+  shuffleArray(s.library);
   renderAll();
   broadcastState();
 }
 
 function mulliganHand(seatIdx) {
   const s = gameState.seats[seatIdx];
+  if (!s) return;
   s.library.push(...s.hand);
   s.hand = [];
   shuffleArray(s.library);
@@ -802,7 +828,9 @@ function mulliganHand(seatIdx) {
 }
 
 function untapAll(seatIdx) {
-  gameState.seats[seatIdx].battlefield.forEach(c => c.tapped = false);
+  const s = gameState.seats[seatIdx];
+  if (!s) return;
+  s.battlefield.forEach(c => c.tapped = false);
   renderAll();
   broadcastState();
 }
@@ -884,6 +912,7 @@ function renderAll() {
 
 function renderPod() {
   const grid = document.getElementById('podGrid');
+  if (!grid) return;
   grid.innerHTML = '';
 
   gameState.seats.forEach((seat, idx) => {
@@ -897,20 +926,28 @@ function renderPod() {
           ${turnSeat === idx ? '<span class="badge live">TURN</span>' : ''}
         </div>
         <div class="life-ctrl">
-          <button class="life-btn" onclick="adjustLife(${idx}, -1)">-</button>
+          <button type="button" class="life-btn life-dec" data-seat="${idx}">-</button>
           <span class="life-val">${seat.life}</span>
-          <button class="life-btn" onclick="adjustLife(${idx}, 1)">+</button>
+          <button type="button" class="life-btn life-inc" data-seat="${idx}">+</button>
         </div>
         <div class="zone-pills">
-          <span class="pill" onclick="drawCard(${idx})" title="Click to Draw">Lib: ${seat.library.length}</span>
-          <span class="pill" onclick="openZoneModal(${idx}, 'hand')">Hand: ${seat.hand.length}</span>
-          <span class="pill" onclick="openZoneModal(${idx}, 'commandZone')">Cmd (${seat.cmdTax}): ${seat.commandZone.length}</span>
-          <span class="pill" onclick="openZoneModal(${idx}, 'graveyard')">GY: ${seat.graveyard.length}</span>
-          <span class="pill" onclick="openZoneModal(${idx}, 'exile')">Exile: ${seat.exile.length}</span>
+          <span class="pill zone-draw" data-seat="${idx}" title="Click to Draw">Lib: ${seat.library.length}</span>
+          <span class="pill zone-open" data-seat="${idx}" data-zone="hand">Hand: ${seat.hand.length}</span>
+          <span class="pill zone-open" data-seat="${idx}" data-zone="commandZone">Cmd (${seat.cmdTax}): ${seat.commandZone.length}</span>
+          <span class="pill zone-open" data-seat="${idx}" data-zone="graveyard">GY: ${seat.graveyard.length}</span>
+          <span class="pill zone-open" data-seat="${idx}" data-zone="exile">Exile: ${seat.exile.length}</span>
         </div>
       </div>
       <div class="battlefield" id="bf-${idx}"></div>
     `;
+
+    el.querySelector('.life-dec').addEventListener('click', () => adjustLife(idx, -1));
+    el.querySelector('.life-inc').addEventListener('click', () => adjustLife(idx, 1));
+    el.querySelector('.zone-draw').addEventListener('click', () => drawCard(idx));
+    el.querySelectorAll('.zone-open').forEach(p => {
+      p.addEventListener('click', () => openZoneModal(idx, p.getAttribute('data-zone')));
+    });
+
     grid.appendChild(el);
 
     const bf = el.querySelector('.battlefield');
@@ -922,6 +959,7 @@ function renderPod() {
 
 function renderHand() {
   const seat = gameState.seats[activeSeat];
+  if (!seat) return;
   document.getElementById('handOwnerLabel').textContent = seat.name + ' Hand';
   document.getElementById('handCountLabel').textContent = '(' + seat.hand.length + ' cards)';
   const container = document.getElementById('handCards');
@@ -938,10 +976,10 @@ function createCardEl(card, seatIdx, zone) {
   div.innerHTML = `<img src="${card.img}" alt="${card.name}" />` +
     (card.counters > 0 ? `<div class="card-counters"><span class="counter-chip">+${card.counters}</span></div>` : '');
 
-  div.onmouseenter = () => showPreview(card.img);
-  div.onmouseleave = hidePreview;
+  div.addEventListener('mouseenter', () => showPreview(card.img));
+  div.addEventListener('mouseleave', hidePreview);
 
-  div.onclick = (e) => {
+  div.addEventListener('click', (e) => {
     e.stopPropagation();
     if (zone === 'hand') {
       moveCard(seatIdx, 'hand', card.id, 'battlefield');
@@ -950,13 +988,13 @@ function createCardEl(card, seatIdx, zone) {
     } else if (zone === 'commandZone') {
       moveCard(seatIdx, 'commandZone', card.id, 'battlefield');
     }
-  };
+  });
 
-  div.oncontextmenu = (e) => {
+  div.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     e.stopPropagation();
     openContextMenu(e.clientX, e.clientY, seatIdx, zone, card);
-  };
+  });
   return div;
 }
 
@@ -990,7 +1028,7 @@ function openContextMenu(x, y, seatIdx, zone, card) {
     const row = document.createElement('div');
     row.className = 'ctx-item';
     row.textContent = it.label;
-    row.onclick = () => { menu.style.display = 'none'; it.fn(); };
+    row.addEventListener('click', () => { menu.style.display = 'none'; it.fn(); });
     menu.appendChild(row);
   });
 
@@ -1047,12 +1085,14 @@ function openCmdDamageModal() {
     gameState.seats.forEach((src, sIdx) => {
       if (sIdx === tIdx) return;
       html += `<span class="pill">${src.name}: <strong>${target.cmdDamage[sIdx]}</strong>
-        <button class="life-btn" onclick="adjCmdDmg(${tIdx},${sIdx},1)">+</button>
-        <button class="life-btn" onclick="adjCmdDmg(${tIdx},${sIdx},-1)">-</button>
+        <button type="button" class="life-btn cmd-inc" data-t="${tIdx}" data-s="${sIdx}">+</button>
+        <button type="button" class="life-btn cmd-dec" data-t="${tIdx}" data-s="${sIdx}">-</button>
       </span>`;
     });
     html += '</div>';
     row.innerHTML = html;
+    row.querySelectorAll('.cmd-inc').forEach(b => b.addEventListener('click', () => adjCmdDmg(+b.dataset.t, +b.dataset.s, 1)));
+    row.querySelectorAll('.cmd-dec').forEach(b => b.addEventListener('click', () => adjCmdDmg(+b.dataset.t, +b.dataset.s, -1)));
     grid.appendChild(row);
   });
   document.getElementById('cmdDmgModal').style.display = 'flex';
@@ -1134,6 +1174,44 @@ function fillSampleDeck() {
     "1 Taiga",
     "1 Command Tower"
   ].join("\n");
+}
+
+function wireControls() {
+  const bind = (id, fn) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('click', fn);
+  };
+  bind('btnLaunchLocal', () => launchLocalPod());
+  bind('btnJoinRoom', () => joinOrHostRoom(false));
+  bind('btnHostRoom', () => joinOrHostRoom(true));
+  bind('btnOpenImport', () => openImportModal());
+  bind('btnDrawTop', () => drawCard(activeSeat));
+  bind('btnUntapTop', () => untapAll(activeSeat));
+  bind('btnPassTurn', () => passTurn());
+  bind('btnCreateToken', () => createToken(activeSeat));
+  bind('btnRollDice', () => rollDice());
+  bind('btnCmdDmg', () => openCmdDamageModal());
+  bind('btnSyncCode', () => openSyncModal());
+  bind('btnResetTable', () => resetTable());
+  bind('btnShuffleHand', () => shuffleLibrary(activeSeat));
+  bind('btnMulliganHand', () => mulliganHand(activeSeat));
+  bind('btnSampleDeck', () => fillSampleDeck());
+  bind('importSubmitBtn', () => importDeckFromModal());
+  bind('btnCopySync', () => copySyncCode());
+  bind('btnApplySync', () => applySyncCode());
+
+  document.querySelectorAll('.view-seat-btn').forEach(btn => {
+    btn.addEventListener('click', () => switchViewingSeat(parseInt(btn.getAttribute('data-seat'), 10) || 0));
+  });
+  document.querySelectorAll('.close-modal-btn').forEach(btn => {
+    btn.addEventListener('click', () => closeModal(btn.getAttribute('data-modal')));
+  });
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', wireControls);
+} else {
+  wireControls();
 }
 
 document.addEventListener('keydown', (e) => {
