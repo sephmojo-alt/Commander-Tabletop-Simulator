@@ -29,7 +29,7 @@
   button {
     background: var(--panel-alt); color: var(--text);
     border: 1px solid var(--border); border-radius: 6px;
-    padding: 7px 12px; font-size: 13px; font-weight: 600;
+    padding: 6px 10px; font-size: 12px; font-weight: 600;
     cursor: pointer; transition: 0.15s;
   }
   button:hover { background: #243046; border-color: #3d4f70; }
@@ -37,6 +37,7 @@
   button.primary:hover { background: var(--accent-hover); }
   button.success { background: var(--success); border-color: var(--success); color: #052e16; }
   button.danger { background: rgba(239,68,68,0.16); border-color: var(--danger); color: #fca5a5; }
+  button.active-pill { background: rgba(59,130,246,0.28); border-color: var(--accent); color: #fff; }
   input, textarea, select {
     background: #090c12; color: var(--text);
     border: 1px solid var(--border); border-radius: 6px;
@@ -75,7 +76,7 @@
   /* App Shell */
   #app { display: none; width: 100%; height: 100%; flex-direction: column; }
   #topbar {
-    height: 46px; background: var(--panel); border-bottom: 1px solid var(--border);
+    height: 42px; background: var(--panel); border-bottom: 1px solid var(--border);
     display: flex; align-items: center; justify-content: space-between;
     padding: 0 10px; gap: 8px; flex-shrink: 0; overflow-x: auto;
   }
@@ -86,11 +87,42 @@
   }
   .badge.live { background: rgba(16,185,129,0.18); color: #6ee7b7; border-color: rgba(16,185,129,0.4); }
 
-  /* 4-Seat Pod Grid */
+  /* Pod Layout: Focus View vs 4-Way Grid */
   #podGrid {
-    flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;
-    gap: 6px; padding: 6px; overflow: hidden; min-height: 0;
+    flex: 1; display: grid; gap: 6px; padding: 6px; overflow: hidden; min-height: 0;
   }
+  #podGrid.layout-focus {
+    grid-template-columns: 1fr 270px;
+    grid-template-rows: repeat(3, 1fr);
+  }
+  #podGrid.layout-focus .seat.focused-seat {
+    grid-column: 1 / 2;
+    grid-row: 1 / 4;
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px rgba(59,130,246,0.28);
+  }
+  #podGrid.layout-focus .seat:not(.focused-seat) {
+    grid-column: 2 / 3;
+  }
+  #podGrid.layout-grid {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+  }
+  @media (max-width: 780px) {
+    #podGrid.layout-focus {
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-rows: 108px 1fr;
+    }
+    #podGrid.layout-focus .seat.focused-seat {
+      grid-column: 1 / 4;
+      grid-row: 2 / 3;
+    }
+    #podGrid.layout-focus .seat:not(.focused-seat) {
+      grid-column: auto;
+      grid-row: 1 / 2;
+    }
+  }
+
   .seat {
     background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
     display: flex; flex-direction: column; overflow: hidden; position: relative; min-height: 0;
@@ -101,13 +133,13 @@
     padding: 5px 8px; background: var(--panel-alt); border-bottom: 1px solid var(--border);
     gap: 6px; flex-wrap: wrap;
   }
-  .seat-name { font-weight: 700; font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  .seat-name { font-weight: 700; font-size: 12px; display: flex; align-items: center; gap: 5px; }
   .life-ctrl { display: flex; align-items: center; gap: 4px; }
   .life-val {
-    font-size: 15px; font-weight: 800; min-width: 30px; text-align: center;
+    font-size: 14px; font-weight: 800; min-width: 26px; text-align: center;
     color: #f8fafc;
   }
-  .life-btn { padding: 2px 7px; font-size: 12px; }
+  .life-btn { padding: 2px 6px; font-size: 11px; }
   .zone-pills { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
   .pill {
     font-size: 11px; padding: 2px 6px; border-radius: 5px;
@@ -115,26 +147,60 @@
   }
   .pill:hover { border-color: var(--accent); }
 
+  /* Compact Opponent Rail Styling */
+  #podGrid.layout-focus .seat:not(.focused-seat) .seat-header {
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  #podGrid.layout-focus .seat:not(.focused-seat) .battlefield {
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  #podGrid.layout-focus .seat:not(.focused-seat) .card {
+    width: 44px;
+    height: 61px;
+    border-radius: 4px;
+  }
+  #podGrid.layout-focus .seat:not(.focused-seat) .card.tapped {
+    margin: 0 8px;
+  }
+
   /* Battlefield */
   .battlefield {
-    flex: 1; position: relative; overflow: auto; padding: 8px;
+    flex: 1; position: relative; overflow: auto; padding: 10px;
     background:
       radial-gradient(circle at center, rgba(30,41,59,0.35) 0%, rgba(11,14,20,0.8) 100%),
       linear-gradient(to right, rgba(255,255,255,0.02) 1px, transparent 1px),
       linear-gradient(to bottom, rgba(255,255,255,0.02) 1px, transparent 1px);
     background-size: 100% 100%, 28px 28px, 28px 28px;
-    display: flex; flex-wrap: wrap; align-content: flex-start; gap: 8px;
+    display: flex; flex-wrap: wrap; align-content: flex-start; gap: 10px;
+  }
+
+  /* Focused Board Card Size */
+  #podGrid.layout-focus .seat.focused-seat .card {
+    width: 104px;
+    height: 145px;
+    border-radius: 7px;
+  }
+  #podGrid.layout-focus .seat.focused-seat .card.tapped {
+    margin: 0 20px;
   }
 
   /* Hand Bar */
   #handDrawer {
-    height: 148px; background: #0e131d; border-top: 1px solid var(--border);
-    display: flex; flex-direction: column; flex-shrink: 0;
+    height: 142px; background: #0e131d; border-top: 1px solid var(--border);
+    display: flex; flex-direction: column; flex-shrink: 0; transition: height 0.15s;
+  }
+  #handDrawer.collapsed {
+    height: 34px;
+  }
+  #handDrawer.collapsed #handCards {
+    display: none;
   }
   #handHeader {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 4px 10px; background: var(--panel); border-bottom: 1px solid var(--border);
-    font-size: 12px;
+    height: 34px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--border);
+    font-size: 12px; flex-shrink: 0;
   }
   #handCards {
     flex: 1; display: flex; align-items: center; gap: 8px;
@@ -191,7 +257,7 @@
   }
   .ctx-item:hover { background: var(--accent); color: #fff; }
   #cardPreview {
-    display: none; position: fixed; right: 14px; bottom: 160px; z-index: 60;
+    display: none; position: fixed; right: 288px; bottom: 154px; z-index: 60;
     width: 230px; border-radius: 10px; overflow: hidden;
     border: 2px solid var(--border); background: #000; pointer-events: none;
     box-shadow: 0 16px 40px rgba(0,0,0,0.8);
@@ -216,9 +282,9 @@
   <div class="lobby-card">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
       <h1 class="lobby-title">Commander Tabletop Simulator</h1>
-      <span class="badge">BUILD v3</span>
+      <span class="badge">BUILD v4</span>
     </div>
-    <p class="lobby-sub">4-Seat EDH / cEDH Virtual Table with Scryfall Batch Lookup, Custom Canvas Proxy Cards, Command Zone Tracking &amp; Live Room Sync.</p>
+    <p class="lobby-sub">4-Seat EDH / cEDH Virtual Table with Focus-Board View, Scryfall Batch Lookup, Custom Canvas Proxy Cards &amp; Live Room Sync.</p>
 
     <div style="display:flex; gap:8px; margin-bottom:14px;">
       <input id="playerNameInput" type="text" placeholder="Your Display Name (e.g. Joe)" style="flex:1;" />
@@ -257,9 +323,10 @@
   <div id="topbar">
     <div class="top-group">
       <span id="roomBadge" class="badge">LOCAL POD</span>
+      <button id="btnToggleLayout" type="button" class="active-pill" title="Toggle between Focus Board and 4-Way Grid">Focus View</button>
       <button id="btnOpenImport" type="button" class="primary">+ Import Deck</button>
       <button id="btnDrawTop" type="button">Draw (D)</button>
-      <button id="btnUntapTop" type="button">Untap All (U)</button>
+      <button id="btnUntapTop" type="button">Untap (U)</button>
       <button id="btnPassTurn" type="button">Pass Turn &rarr;</button>
     </div>
     <div class="top-group">
@@ -271,16 +338,17 @@
     </div>
   </div>
 
-  <div id="podGrid"></div>
+  <div id="podGrid" class="layout-focus"></div>
 
   <div id="handDrawer">
     <div id="handHeader">
-      <div>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <button id="btnToggleHand" type="button" class="life-btn" title="Minimize/Expand Hand">&#9662; Hand</button>
         <strong id="handOwnerLabel">Seat 1 Hand</strong>
-        <span id="handCountLabel" style="color:var(--muted); margin-left:6px;">(0 cards)</span>
+        <span id="handCountLabel" style="color:var(--muted);">(0 cards)</span>
       </div>
-      <div style="display:flex; gap:6px; align-items:center;">
-        <span style="color:var(--muted); font-size:11px;">Viewing Seat:</span>
+      <div style="display:flex; gap:5px; align-items:center;">
+        <span style="color:var(--muted); font-size:11px;">Focus Seat:</span>
         <button type="button" class="life-btn view-seat-btn" data-seat="0">S1</button>
         <button type="button" class="life-btn view-seat-btn" data-seat="1">S2</button>
         <button type="button" class="life-btn view-seat-btn" data-seat="2">S3</button>
@@ -389,6 +457,9 @@ const safeStorage = {
 };
 
 let activeSeat = 0;
+let focusedSeat = 0;
+let layoutMode = 'FOCUS'; // 'FOCUS' or 'GRID'
+let handCollapsed = false;
 let turnSeat = 0;
 let roomMode = 'LOCAL';
 let roomCode = '';
@@ -438,6 +509,7 @@ function launchLocalPod() {
     const seatEl = document.getElementById('seatSelect');
     const customName = nameEl ? nameEl.value.trim() : '';
     activeSeat = seatEl ? (parseInt(seatEl.value, 10) || 0) : 0;
+    focusedSeat = activeSeat;
     if (customName && gameState.seats[activeSeat]) {
       gameState.seats[activeSeat].name = customName;
     }
@@ -469,6 +541,7 @@ function showNetBanner(msg) {
 function joinOrHostRoom(isHost) {
   const customName = document.getElementById('playerNameInput').value.trim();
   activeSeat = parseInt(document.getElementById('seatSelect').value, 10) || 0;
+  focusedSeat = activeSeat;
   if (customName) gameState.seats[activeSeat].name = customName;
 
   let code = document.getElementById('roomCodeInput').value.trim().toUpperCase();
@@ -785,6 +858,7 @@ async function importDeckFromModal() {
   }
 
   activeSeat = seatIdx;
+  focusedSeat = seatIdx;
   btn.disabled = false;
   pWrap.style.display = 'none';
   closeModal('importModal');
@@ -904,43 +978,100 @@ function rollDice() {
   alert(gameState.seats[activeSeat].name + ' rolled a d20: ' + val);
 }
 
+/* Layout & Focus Controls */
+function focusSeatBoard(idx) {
+  focusedSeat = idx;
+  activeSeat = idx;
+  if (layoutMode !== 'FOCUS') {
+    layoutMode = 'FOCUS';
+    updateLayoutToggleBtn();
+  }
+  renderAll();
+}
+
+function toggleLayoutMode() {
+  layoutMode = (layoutMode === 'FOCUS') ? 'GRID' : 'FOCUS';
+  updateLayoutToggleBtn();
+  renderAll();
+}
+
+function updateLayoutToggleBtn() {
+  const btn = document.getElementById('btnToggleLayout');
+  if (!btn) return;
+  if (layoutMode === 'FOCUS') {
+    btn.textContent = 'Focus View';
+    btn.className = 'active-pill';
+  } else {
+    btn.textContent = '4-Way Grid';
+    btn.className = '';
+  }
+}
+
+function toggleHandDrawer() {
+  handCollapsed = !handCollapsed;
+  const drawer = document.getElementById('handDrawer');
+  const btn = document.getElementById('btnToggleHand');
+  if (drawer) drawer.classList.toggle('collapsed', handCollapsed);
+  if (btn) btn.innerHTML = handCollapsed ? '&#9656; Hand' : '&#9662; Hand';
+}
+
 /* Rendering */
 function renderAll() {
   renderPod();
   renderHand();
+  updateSeatButtons();
+}
+
+function updateSeatButtons() {
+  document.querySelectorAll('.view-seat-btn').forEach(btn => {
+    const s = parseInt(btn.getAttribute('data-seat'), 10);
+    btn.classList.toggle('active-pill', s === focusedSeat);
+  });
 }
 
 function renderPod() {
   const grid = document.getElementById('podGrid');
   if (!grid) return;
+  grid.className = (layoutMode === 'FOCUS') ? 'layout-focus' : 'layout-grid';
   grid.innerHTML = '';
 
-  gameState.seats.forEach((seat, idx) => {
+  const order = (layoutMode === 'FOCUS')
+    ? [focusedSeat, ...[0, 1, 2, 3].filter(i => i !== focusedSeat)]
+    : [0, 1, 2, 3];
+
+  order.forEach(idx => {
+    const seat = gameState.seats[idx];
+    const isFocused = (layoutMode === 'FOCUS' && idx === focusedSeat);
     const el = document.createElement('div');
-    el.className = 'seat' + (turnSeat === idx ? ' active-turn' : '');
+    el.className = 'seat' + (turnSeat === idx ? ' active-turn' : '') + (isFocused ? ' focused-seat' : '');
 
     el.innerHTML = `
       <div class="seat-header">
         <div class="seat-name">
           <span>${seat.name}</span>
           ${turnSeat === idx ? '<span class="badge live">TURN</span>' : ''}
+          ${isFocused ? '<span class="badge">MAIN BOARD</span>' : `<button type="button" class="life-btn focus-btn" title="Expand this player's board">Focus</button>`}
         </div>
         <div class="life-ctrl">
-          <button type="button" class="life-btn life-dec" data-seat="${idx}">-</button>
+          <button type="button" class="life-btn life-dec">-</button>
           <span class="life-val">${seat.life}</span>
-          <button type="button" class="life-btn life-inc" data-seat="${idx}">+</button>
+          <button type="button" class="life-btn life-inc">+</button>
         </div>
         <div class="zone-pills">
-          <span class="pill zone-draw" data-seat="${idx}" title="Click to Draw">Lib: ${seat.library.length}</span>
-          <span class="pill zone-open" data-seat="${idx}" data-zone="hand">Hand: ${seat.hand.length}</span>
-          <span class="pill zone-open" data-seat="${idx}" data-zone="commandZone">Cmd (${seat.cmdTax}): ${seat.commandZone.length}</span>
-          <span class="pill zone-open" data-seat="${idx}" data-zone="graveyard">GY: ${seat.graveyard.length}</span>
-          <span class="pill zone-open" data-seat="${idx}" data-zone="exile">Exile: ${seat.exile.length}</span>
+          <span class="pill zone-draw" title="Click to Draw">Lib: ${seat.library.length}</span>
+          <span class="pill zone-open" data-zone="hand">Hand: ${seat.hand.length}</span>
+          <span class="pill zone-open" data-zone="commandZone">Cmd (${seat.cmdTax}): ${seat.commandZone.length}</span>
+          <span class="pill zone-open" data-zone="graveyard">GY: ${seat.graveyard.length}</span>
+          <span class="pill zone-open" data-zone="exile">Exile: ${seat.exile.length}</span>
         </div>
       </div>
       <div class="battlefield" id="bf-${idx}"></div>
     `;
 
+    const focusBtn = el.querySelector('.focus-btn');
+    if (focusBtn) {
+      focusBtn.addEventListener('click', () => focusSeatBoard(idx));
+    }
     el.querySelector('.life-dec').addEventListener('click', () => adjustLife(idx, -1));
     el.querySelector('.life-inc').addEventListener('click', () => adjustLife(idx, 1));
     el.querySelector('.zone-draw').addEventListener('click', () => drawCard(idx));
@@ -1132,11 +1263,6 @@ function applySyncCode() {
   }
 }
 
-function switchViewingSeat(idx) {
-  activeSeat = idx;
-  renderHand();
-}
-
 function resetTable() {
   if (!confirm('Reset all 4 seats to 40 life and empty zones?')) return;
   gameState.seats = gameState.seats.map((s, i) => createDefaultSeat(i, s.name));
@@ -1184,6 +1310,8 @@ function wireControls() {
   bind('btnLaunchLocal', () => launchLocalPod());
   bind('btnJoinRoom', () => joinOrHostRoom(false));
   bind('btnHostRoom', () => joinOrHostRoom(true));
+  bind('btnToggleLayout', () => toggleLayoutMode());
+  bind('btnToggleHand', () => toggleHandDrawer());
   bind('btnOpenImport', () => openImportModal());
   bind('btnDrawTop', () => drawCard(activeSeat));
   bind('btnUntapTop', () => untapAll(activeSeat));
@@ -1201,7 +1329,7 @@ function wireControls() {
   bind('btnApplySync', () => applySyncCode());
 
   document.querySelectorAll('.view-seat-btn').forEach(btn => {
-    btn.addEventListener('click', () => switchViewingSeat(parseInt(btn.getAttribute('data-seat'), 10) || 0));
+    btn.addEventListener('click', () => focusSeatBoard(parseInt(btn.getAttribute('data-seat'), 10) || 0));
   });
   document.querySelectorAll('.close-modal-btn').forEach(btn => {
     btn.addEventListener('click', () => closeModal(btn.getAttribute('data-modal')));
@@ -1218,6 +1346,8 @@ document.addEventListener('keydown', (e) => {
   if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
   if (e.key.toLowerCase() === 'd') drawCard(activeSeat);
   if (e.key.toLowerCase() === 'u') untapAll(activeSeat);
+  if (e.key.toLowerCase() === 'f') toggleLayoutMode();
+  if (e.key.toLowerCase() === 'h') toggleHandDrawer();
 });
 </script>
 </body>
