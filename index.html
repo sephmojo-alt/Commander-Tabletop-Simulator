@@ -18,6 +18,7 @@
     --warning: #f59e0b;
     --danger: #ef4444;
     --gold: #eab308;
+    --purple: #a855f7;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
@@ -29,15 +30,17 @@
   button {
     background: var(--panel-alt); color: var(--text);
     border: 1px solid var(--border); border-radius: 6px;
-    padding: 6px 10px; font-size: 12px; font-weight: 600;
+    padding: 6px 11px; font-size: 12px; font-weight: 600;
     cursor: pointer; transition: 0.15s;
   }
   button:hover { background: #243046; border-color: #3d4f70; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.primary:hover { background: var(--accent-hover); }
   button.success { background: var(--success); border-color: var(--success); color: #052e16; }
+  button.purple { background: rgba(168,85,247,0.22); border-color: var(--purple); color: #e9d5ff; }
+  button.purple:hover { background: rgba(168,85,247,0.35); }
   button.danger { background: rgba(239,68,68,0.16); border-color: var(--danger); color: #fca5a5; }
-  button.active-pill { background: rgba(59,130,246,0.28); border-color: var(--accent); color: #fff; }
+  button.active-pill { background: var(--accent); border-color: var(--accent); color: #fff; }
   input, textarea, select {
     background: #090c12; color: var(--text);
     border: 1px solid var(--border); border-radius: 6px;
@@ -53,14 +56,14 @@
     padding: 16px; overflow-y: auto;
   }
   .lobby-card {
-    width: 100%; max-width: 560px; background: var(--panel);
+    width: 100%; max-width: 680px; background: var(--panel);
     border: 1px solid var(--border); border-radius: 14px;
     padding: 24px; box-shadow: 0 24px 60px rgba(0,0,0,0.65);
   }
   .lobby-title { font-size: 22px; font-weight: 800; margin: 0 0 6px; letter-spacing: -0.02em; }
   .lobby-sub { color: var(--muted); font-size: 13px; margin: 0 0 18px; line-height: 1.45; }
-  .lobby-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
-  @media (max-width: 520px) { .lobby-grid { grid-template-columns: 1fr; } }
+  .lobby-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px; }
+  @media (max-width: 660px) { .lobby-grid { grid-template-columns: 1fr; } }
   .mode-box {
     background: var(--panel-alt); border: 1px solid var(--border);
     border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px;
@@ -76,7 +79,7 @@
   /* App Shell */
   #app { display: none; width: 100%; height: 100%; flex-direction: column; }
   #topbar {
-    height: 42px; background: var(--panel); border-bottom: 1px solid var(--border);
+    height: 44px; background: var(--panel); border-bottom: 1px solid var(--border);
     display: flex; align-items: center; justify-content: space-between;
     padding: 0 10px; gap: 8px; flex-shrink: 0; overflow-x: auto;
   }
@@ -86,121 +89,88 @@
     background: rgba(59,130,246,0.18); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35);
   }
   .badge.live { background: rgba(16,185,129,0.18); color: #6ee7b7; border-color: rgba(16,185,129,0.4); }
+  .badge.fish { background: rgba(168,85,247,0.22); color: #e9d5ff; border-color: rgba(168,85,247,0.45); }
 
-  /* Pod Layout: Focus View vs 4-Way Grid */
+  /* 4-Seat Pod Grid + Single-Player Focus + Fishbowl Mode */
   #podGrid {
-    flex: 1; display: grid; gap: 6px; padding: 6px; overflow: hidden; min-height: 0;
+    flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;
+    gap: 6px; padding: 6px; overflow: hidden; min-height: 0;
   }
-  #podGrid.layout-focus {
-    grid-template-columns: 1fr 270px;
-    grid-template-rows: repeat(3, 1fr);
+  #podGrid.focus-mode {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr;
   }
-  #podGrid.layout-focus .seat.focused-seat {
-    grid-column: 1 / 2;
-    grid-row: 1 / 4;
-    border-color: var(--accent);
-    box-shadow: inset 0 0 0 1px rgba(59,130,246,0.28);
-  }
-  #podGrid.layout-focus .seat:not(.focused-seat) {
-    grid-column: 2 / 3;
-  }
-  #podGrid.layout-grid {
-    grid-template-columns: 1fr 1fr;
-    grid-template-rows: 1fr 1fr;
-  }
-  @media (max-width: 780px) {
-    #podGrid.layout-focus {
-      grid-template-columns: repeat(3, 1fr);
-      grid-template-rows: 108px 1fr;
-    }
-    #podGrid.layout-focus .seat.focused-seat {
-      grid-column: 1 / 4;
-      grid-row: 2 / 3;
-    }
-    #podGrid.layout-focus .seat:not(.focused-seat) {
-      grid-column: auto;
-      grid-row: 1 / 2;
-    }
-  }
-
   .seat {
     background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
     display: flex; flex-direction: column; overflow: hidden; position: relative; min-height: 0;
   }
+  #podGrid.focus-mode .seat { display: none; }
+  #podGrid.focus-mode .seat.focused-seat { display: flex; border-color: var(--accent); }
   .seat.active-turn { border-color: var(--gold); box-shadow: inset 0 0 0 1px rgba(234,179,8,0.35); }
   .seat-header {
     display: flex; align-items: center; justify-content: space-between;
     padding: 5px 8px; background: var(--panel-alt); border-bottom: 1px solid var(--border);
-    gap: 6px; flex-wrap: wrap;
+    gap: 6px; flex-wrap: wrap; flex-shrink: 0;
   }
-  .seat-name { font-weight: 700; font-size: 12px; display: flex; align-items: center; gap: 5px; }
+  .seat-name { font-weight: 700; font-size: 12px; display: flex; align-items: center; gap: 6px; }
   .life-ctrl { display: flex; align-items: center; gap: 4px; }
   .life-val {
-    font-size: 14px; font-weight: 800; min-width: 26px; text-align: center;
+    font-size: 15px; font-weight: 800; min-width: 30px; text-align: center;
     color: #f8fafc;
   }
-  .life-btn { padding: 2px 6px; font-size: 11px; }
+  .life-btn { padding: 2px 7px; font-size: 11px; }
   .zone-pills { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
   .pill {
     font-size: 11px; padding: 2px 6px; border-radius: 5px;
     background: #0d121b; border: 1px solid var(--border); cursor: pointer;
+    user-select: none;
   }
-  .pill:hover { border-color: var(--accent); }
+  .pill:hover { border-color: var(--accent); background: #162033; }
+  .pill.focus-btn { border-color: rgba(59,130,246,0.5); color: #93c5fd; font-weight: 700; }
+  .pill.focus-btn.active { background: var(--accent); color: #fff; }
+  .pill.cmd-pill { border-color: rgba(234,179,8,0.45); color: #fde047; }
 
-  /* Compact Opponent Rail Styling */
-  #podGrid.layout-focus .seat:not(.focused-seat) .seat-header {
-    padding: 4px 6px;
-    gap: 4px;
-  }
-  #podGrid.layout-focus .seat:not(.focused-seat) .battlefield {
-    padding: 4px 6px;
-    gap: 4px;
-  }
-  #podGrid.layout-focus .seat:not(.focused-seat) .card {
-    width: 44px;
-    height: 61px;
-    border-radius: 4px;
-  }
-  #podGrid.layout-focus .seat:not(.focused-seat) .card.tapped {
-    margin: 0 8px;
-  }
-
-  /* Battlefield */
-  .battlefield {
-    flex: 1; position: relative; overflow: auto; padding: 10px;
+  /* Structured Battlefield: Front (Creatures) -> Middle (Misc: Artifacts/Enchantments/Planeswalkers) -> Bottom (Lands) */
+  .battlefield-structured {
+    flex: 1; display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden;
     background:
-      radial-gradient(circle at center, rgba(30,41,59,0.35) 0%, rgba(11,14,20,0.8) 100%),
+      radial-gradient(circle at center, rgba(30,41,59,0.35) 0%, rgba(11,14,20,0.85) 100%),
       linear-gradient(to right, rgba(255,255,255,0.02) 1px, transparent 1px),
       linear-gradient(to bottom, rgba(255,255,255,0.02) 1px, transparent 1px);
     background-size: 100% 100%, 28px 28px, 28px 28px;
-    display: flex; flex-wrap: wrap; align-content: flex-start; gap: 10px;
   }
-
-  /* Focused Board Card Size */
-  #podGrid.layout-focus .seat.focused-seat .card {
-    width: 104px;
-    height: 145px;
-    border-radius: 7px;
+  .bf-lane {
+    flex: 1; min-height: 76px; padding: 5px 8px;
+    display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px;
+    position: relative; border-bottom: 1px dashed rgba(42, 54, 77, 0.7);
+    transition: background 0.15s;
   }
-  #podGrid.layout-focus .seat.focused-seat .card.tapped {
+  .bf-lane:last-child { border-bottom: none; }
+  .bf-lane.drag-over { background: rgba(59, 130, 246, 0.14); }
+  .bf-lane-label {
+    position: absolute; right: 8px; top: 4px;
+    font-size: 9px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
+    color: rgba(139, 155, 180, 0.45); pointer-events: none;
+  }
+  #podGrid.focus-mode .bf-lane {
+    min-height: 118px; padding: 8px 12px; gap: 10px;
+  }
+  #podGrid.focus-mode .bf-lane .card {
+    width: 104px; height: 145px; border-radius: 8px;
+  }
+  #podGrid.focus-mode .bf-lane .card.tapped {
     margin: 0 20px;
   }
 
   /* Hand Bar */
   #handDrawer {
-    height: 142px; background: #0e131d; border-top: 1px solid var(--border);
-    display: flex; flex-direction: column; flex-shrink: 0; transition: height 0.15s;
-  }
-  #handDrawer.collapsed {
-    height: 34px;
-  }
-  #handDrawer.collapsed #handCards {
-    display: none;
+    height: 146px; background: #0e131d; border-top: 1px solid var(--border);
+    display: flex; flex-direction: column; flex-shrink: 0;
   }
   #handHeader {
-    height: 34px; display: flex; align-items: center; justify-content: space-between;
-    padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--border);
-    font-size: 12px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 4px 10px; background: var(--panel); border-bottom: 1px solid var(--border);
+    font-size: 12px; gap: 8px; overflow-x: auto; white-space: nowrap;
   }
   #handCards {
     flex: 1; display: flex; align-items: center; gap: 8px;
@@ -209,7 +179,7 @@
 
   /* Card Visual */
   .card {
-    width: 78px; height: 109px; border-radius: 6px; position: relative;
+    width: 72px; height: 101px; border-radius: 6px; position: relative;
     background: #1e293b; border: 1px solid #475569; flex-shrink: 0;
     cursor: pointer; user-select: none; transition: transform 0.14s, box-shadow 0.14s;
     overflow: hidden; box-shadow: 0 4px 10px rgba(0,0,0,0.5);
@@ -228,36 +198,48 @@
     display: flex; justify-content: space-between; pointer-events: none;
   }
   .counter-chip {
-    background: rgba(0,0,0,0.82); color: #fde047; border: 1px solid #eab308;
+    background: rgba(0,0,0,0.85); color: #fde047; border: 1px solid #eab308;
     font-size: 10px; font-weight: 800; padding: 0 4px; border-radius: 4px;
   }
 
   /* Modals & Context Menu */
   .modal-backdrop {
     display: none; position: fixed; inset: 0; z-index: 80;
-    background: rgba(0,0,0,0.72); align-items: center; justify-content: center; padding: 16px;
+    background: rgba(0,0,0,0.75); align-items: center; justify-content: center; padding: 16px;
   }
   .modal-box {
-    width: 100%; max-width: 540px; max-height: 88vh; overflow-y: auto;
+    width: 100%; max-width: 640px; max-height: 88vh; overflow-y: auto;
     background: var(--panel); border: 1px solid var(--border);
     border-radius: 12px; padding: 18px;
   }
   .modal-header {
     display: flex; justify-content: space-between; align-items: center;
-    margin-bottom: 12px; border-bottom: 1px solid var(--border); padding-bottom: 8px;
+    margin-bottom: 12px; border-bottom: 1px solid var(--border); padding-bottom: 8px; gap: 8px;
+  }
+  .zone-card-wrap {
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    background: var(--panel-alt); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px; width: 112px;
+  }
+  .zone-card-actions {
+    display: flex; flex-wrap: wrap; gap: 3px; justify-content: center; width: 100%;
+  }
+  .zone-card-actions button {
+    padding: 2px 5px; font-size: 10px;
   }
   #ctxMenu {
-    display: none; position: fixed; z-index: 100; min-width: 175px;
+    display: none; position: fixed; z-index: 100; min-width: 195px;
     background: var(--panel); border: 1px solid var(--border);
     border-radius: 8px; padding: 4px; box-shadow: 0 12px 32px rgba(0,0,0,0.75);
   }
   .ctx-item {
-    padding: 7px 10px; font-size: 12px; border-radius: 5px; cursor: pointer;
+    padding: 6px 10px; font-size: 12px; border-radius: 5px; cursor: pointer;
     display: flex; justify-content: space-between; align-items: center;
   }
   .ctx-item:hover { background: var(--accent); color: #fff; }
+  .ctx-sep { height: 1px; background: var(--border); margin: 3px 0; }
   #cardPreview {
-    display: none; position: fixed; right: 288px; bottom: 154px; z-index: 60;
+    display: none; position: fixed; right: 14px; bottom: 160px; z-index: 60;
     width: 230px; border-radius: 10px; overflow: hidden;
     border: 2px solid var(--border); background: #000; pointer-events: none;
     box-shadow: 0 16px 40px rgba(0,0,0,0.8);
@@ -282,9 +264,9 @@
   <div class="lobby-card">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
       <h1 class="lobby-title">Commander Tabletop Simulator</h1>
-      <span class="badge">BUILD v4</span>
+      <span class="badge">BUILD v5</span>
     </div>
-    <p class="lobby-sub">4-Seat EDH / cEDH Virtual Table with Focus-Board View, Scryfall Batch Lookup, Custom Canvas Proxy Cards &amp; Live Room Sync.</p>
+    <p class="lobby-sub">EDH / cEDH Virtual Table with 3-Row Structured Board (Creatures Front, Misc Middle, Lands Bottom), Full Interactive Zones, Solo Fishbowl Goldfishing &amp; 4-Seat Pod Sync.</p>
 
     <div style="display:flex; gap:8px; margin-bottom:14px;">
       <input id="playerNameInput" type="text" placeholder="Your Display Name (e.g. Joe)" style="flex:1;" />
@@ -298,19 +280,25 @@
 
     <div class="lobby-grid">
       <div class="mode-box">
-        <h3>Local 4-Seat Pod</h3>
-        <p>Launch immediately with zero network dependencies. Control all 4 seats on one screen or over Discord screen-share.</p>
-        <button id="btnLaunchLocal" type="button" class="primary">Launch Local 4-Seat Pod</button>
+        <h3>Fish Bowl (Solo)</h3>
+        <p>Single-board goldfish mode. Load your deck, track turns &amp; storm/mana, search library, and test opening hands solo.</p>
+        <button id="btnLaunchFishbowl" type="button" class="purple">Launch Fish Bowl</button>
       </div>
 
       <div class="mode-box">
-        <h3>Online Multiplayer Room</h3>
-        <p>Auto-syncs via WebRTC PeerJS on direct hosts (GitHub Pages / Netlify) with instant fallback to State Code Sync.</p>
+        <h3>Local 4-Seat Pod</h3>
+        <p>Full 4-seat table with instant single-player board focus toggle. Control all 4 decks on one screen.</p>
+        <button id="btnLaunchLocal" type="button" class="primary">Launch 4-Seat Pod</button>
+      </div>
+
+      <div class="mode-box">
+        <h3>Online Multiplayer</h3>
+        <p>Live WebRTC PeerJS room sync on direct hosts with automatic fallback to POD1 State Code Sync.</p>
         <div style="display:flex; gap:6px;">
-          <input id="roomCodeInput" type="text" maxlength="6" placeholder="ROOM6" style="width:92px; text-transform:uppercase; font-weight:700;" />
+          <input id="roomCodeInput" type="text" maxlength="6" placeholder="ROOM6" style="width:84px; text-transform:uppercase; font-weight:700;" />
           <button id="btnJoinRoom" type="button" class="success" style="flex:1;">Join</button>
         </div>
-        <button id="btnHostRoom" type="button">+ Host New Room</button>
+        <button id="btnHostRoom" type="button">+ Host Room</button>
       </div>
     </div>
 
@@ -323,37 +311,48 @@
   <div id="topbar">
     <div class="top-group">
       <span id="roomBadge" class="badge">LOCAL POD</span>
-      <button id="btnToggleLayout" type="button" class="active-pill" title="Toggle between Focus Board and 4-Way Grid">Focus View</button>
+      <span id="turnCounterBadge" class="badge" style="background:rgba(234,179,8,0.16); color:#fde047; border-color:rgba(234,179,8,0.35);">Turn 1</span>
+      <div id="podViewControls" style="display:flex; align-items:center; gap:4px;">
+        <button id="btnViewAll" type="button" class="life-btn active-pill">All 4</button>
+        <button type="button" class="life-btn focus-seat-btn" data-seat="0">Focus S1</button>
+        <button type="button" class="life-btn focus-seat-btn" data-seat="1">Focus S2</button>
+        <button type="button" class="life-btn focus-seat-btn" data-seat="2">Focus S3</button>
+        <button type="button" class="life-btn focus-seat-btn" data-seat="3">Focus S4</button>
+      </div>
       <button id="btnOpenImport" type="button" class="primary">+ Import Deck</button>
       <button id="btnDrawTop" type="button">Draw (D)</button>
-      <button id="btnUntapTop" type="button">Untap (U)</button>
-      <button id="btnPassTurn" type="button">Pass Turn &rarr;</button>
+      <button id="btnUntapTop" type="button">Untap All (U)</button>
+      <button id="btnNextTurn" type="button">Next Turn &rarr;</button>
     </div>
     <div class="top-group">
       <button id="btnCreateToken" type="button">+ Token</button>
+      <button id="btnScryTop" type="button">Scry / Look Top</button>
       <button id="btnRollDice" type="button">Roll d20</button>
       <button id="btnCmdDmg" type="button">Cmd Dmg</button>
-      <button id="btnSyncCode" type="button">&#8644; Sync Code</button>
+      <button id="btnSyncCode" type="button">&#8644; Sync</button>
       <button id="btnResetTable" type="button" class="danger">Reset</button>
     </div>
   </div>
 
-  <div id="podGrid" class="layout-focus"></div>
+  <div id="podGrid"></div>
 
   <div id="handDrawer">
     <div id="handHeader">
-      <div style="display:flex; align-items:center; gap:8px;">
-        <button id="btnToggleHand" type="button" class="life-btn" title="Minimize/Expand Hand">&#9662; Hand</button>
+      <div>
         <strong id="handOwnerLabel">Seat 1 Hand</strong>
-        <span id="handCountLabel" style="color:var(--muted);">(0 cards)</span>
+        <span id="handCountLabel" style="color:var(--muted); margin-left:6px;">(0 cards)</span>
       </div>
-      <div style="display:flex; gap:5px; align-items:center;">
-        <span style="color:var(--muted); font-size:11px;">Focus Seat:</span>
-        <button type="button" class="life-btn view-seat-btn" data-seat="0">S1</button>
-        <button type="button" class="life-btn view-seat-btn" data-seat="1">S2</button>
-        <button type="button" class="life-btn view-seat-btn" data-seat="2">S3</button>
-        <button type="button" class="life-btn view-seat-btn" data-seat="3">S4</button>
+      <div style="display:flex; gap:6px; align-items:center;">
+        <span id="seatSwitchWrap" style="display:flex; gap:4px; align-items:center;">
+          <span style="color:var(--muted); font-size:11px;">Hand:</span>
+          <button type="button" class="life-btn view-seat-btn" data-seat="0">S1</button>
+          <button type="button" class="life-btn view-seat-btn" data-seat="1">S2</button>
+          <button type="button" class="life-btn view-seat-btn" data-seat="2">S3</button>
+          <button type="button" class="life-btn view-seat-btn" data-seat="3">S4</button>
+        </span>
+        <button id="btnSearchLibHand" type="button" class="life-btn">Search Lib (F)</button>
         <button id="btnShuffleHand" type="button" class="life-btn">Shuffle</button>
+        <button id="btnMillTopHand" type="button" class="life-btn">Mill 1</button>
         <button id="btnMulliganHand" type="button" class="life-btn">Mulligan 7</button>
       </div>
     </div>
@@ -369,7 +368,7 @@
       <button type="button" class="close-modal-btn" data-modal="importModal">&times;</button>
     </div>
     <p style="font-size:12px; color:var(--muted); margin-top:0;">
-      Paste plain-text decklist below. Separate your <strong>Commander(s)</strong> at the top with a blank line (or prefix with <code>COMMANDER:</code>). Custom/unreleased cards automatically render high-contrast proxy frames.
+      Paste plain-text decklist below. Separate your <strong>Commander(s)</strong> at the top with a blank line (or prefix with <code>COMMANDER:</code>). Scryfall automatically classifies Creatures, Lands, and Artifacts/Enchantments into their proper board rows.
     </p>
     <div style="display:flex; gap:8px; margin-bottom:8px;">
       <select id="importSeatSelect" style="flex:1;">
@@ -392,14 +391,18 @@
   </div>
 </div>
 
-<!-- ZONE VIEWER MODAL -->
+<!-- INTERACTIVE ZONE VIEWER / LIBRARY SEARCH MODAL -->
 <div id="zoneModal" class="modal-backdrop">
   <div class="modal-box">
     <div class="modal-header">
       <strong id="zoneModalTitle">Zone Viewer</strong>
-      <button type="button" class="close-modal-btn" data-modal="zoneModal">&times;</button>
+      <div style="display:flex; gap:6px; align-items:center;">
+        <input id="zoneFilterInput" type="text" placeholder="Filter cards..." style="padding:4px 8px; font-size:12px; width:160px;" />
+        <button id="btnZoneShuffle" type="button" class="life-btn" style="display:none;">Shuffle Lib</button>
+        <button type="button" class="close-modal-btn" data-modal="zoneModal">&times;</button>
+      </div>
     </div>
-    <div id="zoneModalList" style="display:flex; flex-wrap:wrap; gap:8px; max-height:60vh; overflow-y:auto;"></div>
+    <div id="zoneModalList" style="display:flex; flex-wrap:wrap; gap:8px; max-height:62vh; overflow-y:auto;"></div>
   </div>
 </div>
 
@@ -422,7 +425,7 @@
       <button type="button" class="close-modal-btn" data-modal="syncModal">&times;</button>
     </div>
     <p style="font-size:12px; color:var(--muted); margin-top:0;">
-      Works everywhere—even inside strict iframe sandboxes. Copy your table state code to share with friends, or paste a friend's code to sync instantly.
+      Copy your table state code to share with friends, or paste a friend's code to sync instantly.
     </p>
     <textarea id="syncCodeBox" rows="5" style="width:100%; font-family:monospace; font-size:11px;" placeholder="POD1:..."></textarea>
     <div style="display:flex; gap:8px; margin-top:10px; justify-content:flex-end;">
@@ -450,22 +453,19 @@ window.onerror = function(msg, src, line) {
   }
 };
 
-const safeStorage = {
-  mem: {},
-  get(k) { try { return localStorage.getItem(k); } catch (e) { return this.mem[k] || null; } },
-  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { this.mem[k] = v; } }
-};
-
 let activeSeat = 0;
-let focusedSeat = 0;
-let layoutMode = 'FOCUS'; // 'FOCUS' or 'GRID'
-let handCollapsed = false;
+let focusedSeat = null;
 let turnSeat = 0;
-let roomMode = 'LOCAL';
+let turnCount = 1;
+let roomMode = 'LOCAL'; // 'FISHBOWL' | 'LOCAL' | 'ONLINE' | 'SYNC'
 let roomCode = '';
 let peer = null;
 let connections = [];
-const cardImageCache = {};
+let draggedCardInfo = null;
+let currentZoneModal = { seatIdx: 0, zone: 'library', limit: null };
+
+// Caches { img, typeLine, row } by lowercase card name
+const cardMetaCache = {};
 
 function createDefaultSeat(idx, name) {
   return {
@@ -496,44 +496,70 @@ function uid() {
   return 'c_' + Math.random().toString(36).slice(2, 10);
 }
 
+function classifyBoardRow(typeLine, name, meta) {
+  const combined = ((typeLine || '') + ' ' + (meta || '') + ' ' + (name || '')).toLowerCase();
+  if (/\bcreature\b/.test(combined)) return 'creatures';
+  if (/\bland\b/.test(combined) || /\b(island|plains|swamp|mountain|forest|wastes|command tower|cradle|tropical|volcanic|taiga|tundra|underground|badlands|bayou|plateau|savannah|scrubland|fetch|spire|confluence|orchard)\b/.test(combined)) {
+    return 'lands';
+  }
+  return 'misc';
+}
+
 function showTableScreen() {
-  const lobby = document.getElementById('lobby');
-  const app = document.getElementById('app');
-  if (lobby) lobby.style.display = 'none';
-  if (app) app.style.display = 'flex';
+  document.getElementById('lobby').style.display = 'none';
+  document.getElementById('app').style.display = 'flex';
+}
+
+function applyModeChrome() {
+  const isFish = roomMode === 'FISHBOWL';
+  document.getElementById('podViewControls').style.display = isFish ? 'none' : 'flex';
+  document.getElementById('seatSwitchWrap').style.display = isFish ? 'none' : 'flex';
+  document.getElementById('btnCmdDmg').style.display = isFish ? 'none' : 'inline-block';
+  document.getElementById('turnCounterBadge').textContent = 'Turn ' + turnCount;
+}
+
+function launchFishbowl() {
+  const nameEl = document.getElementById('playerNameInput');
+  const customName = nameEl ? nameEl.value.trim() : '';
+  activeSeat = 0;
+  focusedSeat = 0;
+  turnSeat = 0;
+  turnCount = 1;
+  gameState.seats[0].name = customName || 'Fishbowl Pilot';
+  roomMode = 'FISHBOWL';
+  const badge = document.getElementById('roomBadge');
+  badge.textContent = 'FISH BOWL (SOLO)';
+  badge.className = 'badge fish';
+  applyModeChrome();
+  showTableScreen();
+  renderAll();
+  // Open deck importer right away if library & command zone are empty
+  if (!gameState.seats[0].library.length && !gameState.seats[0].commandZone.length) {
+    openImportModal();
+  }
 }
 
 function launchLocalPod() {
-  try {
-    const nameEl = document.getElementById('playerNameInput');
-    const seatEl = document.getElementById('seatSelect');
-    const customName = nameEl ? nameEl.value.trim() : '';
-    activeSeat = seatEl ? (parseInt(seatEl.value, 10) || 0) : 0;
-    focusedSeat = activeSeat;
-    if (customName && gameState.seats[activeSeat]) {
-      gameState.seats[activeSeat].name = customName;
-    }
-    roomMode = 'LOCAL';
-    const badge = document.getElementById('roomBadge');
-    if (badge) {
-      badge.textContent = 'LOCAL POD';
-      badge.className = 'badge';
-    }
-    showTableScreen();
-    renderAll();
-  } catch (err) {
-    showTableScreen();
-    const b = document.getElementById('diagBanner');
-    if (b) {
-      b.style.display = 'block';
-      b.textContent = 'Launch fallback: ' + err.message;
-    }
+  const nameEl = document.getElementById('playerNameInput');
+  const seatEl = document.getElementById('seatSelect');
+  const customName = nameEl ? nameEl.value.trim() : '';
+  activeSeat = seatEl ? (parseInt(seatEl.value, 10) || 0) : 0;
+  focusedSeat = null;
+  turnCount = 1;
+  if (customName && gameState.seats[activeSeat]) {
+    gameState.seats[activeSeat].name = customName;
   }
+  roomMode = 'LOCAL';
+  const badge = document.getElementById('roomBadge');
+  badge.textContent = 'LOCAL POD';
+  badge.className = 'badge';
+  applyModeChrome();
+  showTableScreen();
+  renderAll();
 }
 
 function showNetBanner(msg) {
   const b = document.getElementById('netBanner');
-  if (!b) return;
   b.style.display = 'block';
   b.innerHTML = msg;
 }
@@ -541,7 +567,7 @@ function showNetBanner(msg) {
 function joinOrHostRoom(isHost) {
   const customName = document.getElementById('playerNameInput').value.trim();
   activeSeat = parseInt(document.getElementById('seatSelect').value, 10) || 0;
-  focusedSeat = activeSeat;
+  focusedSeat = null;
   if (customName) gameState.seats[activeSeat].name = customName;
 
   let code = document.getElementById('roomCodeInput').value.trim().toUpperCase();
@@ -558,6 +584,7 @@ function joinOrHostRoom(isHost) {
     settled = true;
     roomMode = 'SYNC';
     document.getElementById('roomBadge').textContent = 'ROOM ' + roomCode + ' (SYNC)';
+    applyModeChrome();
     showTableScreen();
     renderAll();
   }, 3500);
@@ -576,6 +603,7 @@ function joinOrHostRoom(isHost) {
         roomMode = 'ONLINE';
         document.getElementById('roomBadge').textContent = 'LIVE: ' + roomCode;
         document.getElementById('roomBadge').className = 'badge live';
+        applyModeChrome();
         showTableScreen();
 
         if (!isHost) {
@@ -649,7 +677,8 @@ function restoreImagesAfterSync(state) {
     ['library','hand','battlefield','graveyard','exile','commandZone'].forEach(z => {
       s[z].forEach(c => {
         if (!c.img) {
-          c.img = cardImageCache[c.name.toLowerCase()] || generateProxyCardDataUrl(c.name, c.meta || '');
+          const cached = cardMetaCache[c.name.toLowerCase()];
+          c.img = (cached && cached.img) || generateProxyCardDataUrl(c.name, c.meta || '');
         }
       });
     });
@@ -659,7 +688,7 @@ function restoreImagesAfterSync(state) {
 /* Custom Canvas Proxy Renderer */
 function generateProxyCardDataUrl(name, meta) {
   const key = name.toLowerCase();
-  if (cardImageCache[key]) return cardImageCache[key];
+  if (cardMetaCache[key] && cardMetaCache[key].img) return cardMetaCache[key].img;
 
   const canvas = document.createElement('canvas');
   canvas.width = 300;
@@ -701,7 +730,11 @@ function generateProxyCardDataUrl(name, meta) {
   lines.slice(0, 6).forEach((ln, i) => ctx.fillText(ln, 30, 276 + i * 19));
 
   const url = canvas.toDataURL('image/png');
-  cardImageCache[key] = url;
+  cardMetaCache[key] = {
+    img: url,
+    typeLine: meta || '',
+    row: classifyBoardRow(meta || '', name, meta || '')
+  };
   return url;
 }
 
@@ -760,6 +793,18 @@ function parseDecklist(raw) {
   return { commanders, mainboard };
 }
 
+function storeScryfallCard(queryName, c) {
+  const img = c.image_uris
+    ? c.image_uris.normal
+    : (c.card_faces && c.card_faces[0].image_uris ? c.card_faces[0].image_uris.normal : '');
+  const typeLine = c.type_line || (c.card_faces && c.card_faces[0].type_line) || '';
+  const row = classifyBoardRow(typeLine, c.name || queryName, '');
+  const entry = { img, typeLine, row };
+  if (c.name) cardMetaCache[c.name.toLowerCase()] = entry;
+  if (queryName) cardMetaCache[queryName.toLowerCase()] = entry;
+  return entry;
+}
+
 async function fetchScryfallMetadata(uniqueNames, onProgress) {
   const results = {};
   const chunks = [];
@@ -778,11 +823,8 @@ async function fetchScryfallMetadata(uniqueNames, onProgress) {
       if (resp.ok) {
         const data = await resp.json();
         (data.data || []).forEach(c => {
-          const img = c.image_uris ? c.image_uris.normal : (c.card_faces && c.card_faces[0].image_uris ? c.card_faces[0].image_uris.normal : '');
-          if (img) {
-            results[c.name.toLowerCase()] = img;
-            cardImageCache[c.name.toLowerCase()] = img;
-          }
+          const entry = storeScryfallCard(c.name, c);
+          if (entry.img) results[c.name.toLowerCase()] = entry;
         });
       }
     } catch (e) {}
@@ -797,11 +839,8 @@ async function fetchScryfallMetadata(uniqueNames, onProgress) {
       const resp = await fetch('https://api.scryfall.com/cards/named?fuzzy=' + encodeURIComponent(name));
       if (resp.ok) {
         const c = await resp.json();
-        const img = c.image_uris ? c.image_uris.normal : (c.card_faces && c.card_faces[0].image_uris ? c.card_faces[0].image_uris.normal : '');
-        if (img) {
-          results[name.toLowerCase()] = img;
-          cardImageCache[name.toLowerCase()] = img;
-        }
+        const entry = storeScryfallCard(name, c);
+        if (entry.img) results[name.toLowerCase()] = entry;
       }
     } catch (e) {}
     if (onProgress) onProgress(80 + Math.round(((i + 1) / Math.max(1, misses.length)) * 20));
@@ -813,7 +852,7 @@ async function fetchScryfallMetadata(uniqueNames, onProgress) {
 async function importDeckFromModal() {
   const raw = document.getElementById('decklistInput').value.trim();
   if (!raw) return;
-  const seatIdx = parseInt(document.getElementById('importSeatSelect').value, 10) || 0;
+  const seatIdx = roomMode === 'FISHBOWL' ? 0 : (parseInt(document.getElementById('importSeatSelect').value, 10) || 0);
   const btn = document.getElementById('importSubmitBtn');
   const pWrap = document.getElementById('progressWrap');
   const pFill = document.getElementById('progressFill');
@@ -825,7 +864,7 @@ async function importDeckFromModal() {
 
   const { commanders, mainboard } = parseDecklist(raw);
   const uniqueNames = [...new Set([...commanders, ...mainboard].map(x => x.name))];
-  const imgMap = await fetchScryfallMetadata(uniqueNames, (pct) => {
+  const metaMap = await fetchScryfallMetadata(uniqueNames, (pct) => {
     pFill.style.width = pct + '%';
     pText.textContent = 'Fetching Scryfall metadata (' + pct + '%)...';
   });
@@ -839,16 +878,23 @@ async function importDeckFromModal() {
   seat.commandZone = [];
   seat.cmdTax = 0;
   seat.life = 40;
+  turnCount = 1;
 
   commanders.forEach(c => {
-    const img = imgMap[c.name.toLowerCase()] || generateProxyCardDataUrl(c.name, c.meta);
-    seat.commandZone.push({ id: uid(), name: c.name, img, meta: c.meta, isCommander: true, tapped: false, counters: 0 });
+    const found = metaMap[c.name.toLowerCase()];
+    const img = (found && found.img) || generateProxyCardDataUrl(c.name, c.meta);
+    const typeLine = (found && found.typeLine) || c.meta || '';
+    const row = (found && found.row) || classifyBoardRow(typeLine, c.name, c.meta);
+    seat.commandZone.push({ id: uid(), name: c.name, img, meta: c.meta, typeLine, row, isCommander: true, tapped: false, counters: 0 });
   });
 
   mainboard.forEach(entry => {
-    const img = imgMap[entry.name.toLowerCase()] || generateProxyCardDataUrl(entry.name, entry.meta);
+    const found = metaMap[entry.name.toLowerCase()];
+    const img = (found && found.img) || generateProxyCardDataUrl(entry.name, entry.meta);
+    const typeLine = (found && found.typeLine) || entry.meta || '';
+    const row = (found && found.row) || classifyBoardRow(typeLine, entry.name, entry.meta);
     for (let i = 0; i < entry.qty; i++) {
-      seat.library.push({ id: uid(), name: entry.name, img, meta: entry.meta, isCommander: false, tapped: false, counters: 0 });
+      seat.library.push({ id: uid(), name: entry.name, img, meta: entry.meta, typeLine, row, isCommander: false, tapped: false, counters: 0 });
     }
   });
 
@@ -858,10 +904,11 @@ async function importDeckFromModal() {
   }
 
   activeSeat = seatIdx;
-  focusedSeat = seatIdx;
+  if (focusedSeat !== null) focusedSeat = seatIdx;
   btn.disabled = false;
   pWrap.style.display = 'none';
   closeModal('importModal');
+  applyModeChrome();
   renderAll();
   broadcastState();
 }
@@ -873,11 +920,48 @@ function shuffleArray(arr) {
   }
 }
 
-/* Gameplay Actions */
+/* Focus & Seat View Controls */
+function setBoardFocus(seatIdx) {
+  if (roomMode === 'FISHBOWL') return;
+  focusedSeat = seatIdx;
+  if (seatIdx !== null) activeSeat = seatIdx;
+  renderAll();
+}
+
+function toggleSeatFocus(seatIdx) {
+  if (roomMode === 'FISHBOWL') return;
+  if (focusedSeat === seatIdx) setBoardFocus(null);
+  else setBoardFocus(seatIdx);
+}
+
+function updateFocusButtons() {
+  const allBtn = document.getElementById('btnViewAll');
+  if (allBtn) allBtn.classList.toggle('active-pill', focusedSeat === null);
+  document.querySelectorAll('.focus-seat-btn').forEach(btn => {
+    const s = parseInt(btn.getAttribute('data-seat'), 10);
+    btn.classList.toggle('active-pill', focusedSeat === s);
+  });
+  document.querySelectorAll('.view-seat-btn').forEach(btn => {
+    const s = parseInt(btn.getAttribute('data-seat'), 10);
+    btn.classList.toggle('active-pill', activeSeat === s);
+  });
+}
+
+/* Gameplay & Zone Actions */
 function drawCard(seatIdx) {
   const s = gameState.seats[seatIdx];
   if (!s || !s.library.length) return;
   s.hand.push(s.library.pop());
+  renderAll();
+  broadcastState();
+}
+
+function millCards(seatIdx, count) {
+  const s = gameState.seats[seatIdx];
+  if (!s) return;
+  for (let i = 0; i < count && s.library.length; i++) {
+    s.graveyard.push(s.library.pop());
+  }
   renderAll();
   broadcastState();
 }
@@ -909,10 +993,18 @@ function untapAll(seatIdx) {
   broadcastState();
 }
 
-function passTurn() {
-  turnSeat = (turnSeat + 1) % 4;
-  untapAll(turnSeat);
-  drawCard(turnSeat);
+function nextTurn() {
+  if (roomMode === 'FISHBOWL') {
+    turnCount += 1;
+    untapAll(0);
+    drawCard(0);
+  } else {
+    turnSeat = (turnSeat + 1) % 4;
+    if (turnSeat === 0) turnCount += 1;
+    untapAll(turnSeat);
+    drawCard(turnSeat);
+  }
+  applyModeChrome();
 }
 
 function adjustLife(seatIdx, delta) {
@@ -921,18 +1013,26 @@ function adjustLife(seatIdx, delta) {
   broadcastState();
 }
 
-function moveCard(seatIdx, fromZone, cardId, toZone) {
+function moveCard(seatIdx, fromZone, cardId, toZone, targetRow) {
   const s = gameState.seats[seatIdx];
   const idx = s[fromZone].findIndex(c => c.id === cardId);
   if (idx === -1) return;
   const [card] = s[fromZone].splice(idx, 1);
+
   if (fromZone === 'commandZone' && toZone === 'battlefield') {
     s.cmdTax += 2;
   }
-  if (toZone !== 'battlefield') {
+  if (toZone === 'battlefield') {
+    if (targetRow) {
+      card.row = targetRow;
+    } else if (!card.row) {
+      card.row = classifyBoardRow(card.typeLine, card.name, card.meta);
+    }
+  } else {
     card.tapped = false;
     card.counters = 0;
   }
+
   if (toZone === 'libraryTop') {
     s.library.push(card);
   } else if (toZone === 'libraryBottom') {
@@ -940,8 +1040,21 @@ function moveCard(seatIdx, fromZone, cardId, toZone) {
   } else {
     s[toZone].push(card);
   }
+
   renderAll();
+  if (document.getElementById('zoneModal').style.display === 'flex') {
+    renderZoneModalList();
+  }
   broadcastState();
+}
+
+function setCardBoardRow(seatIdx, cardId, newRow) {
+  const c = gameState.seats[seatIdx].battlefield.find(x => x.id === cardId);
+  if (c) {
+    c.row = newRow;
+    renderAll();
+    broadcastState();
+  }
 }
 
 function toggleTap(seatIdx, cardId) {
@@ -963,14 +1076,24 @@ function adjustCounters(seatIdx, cardId, delta) {
 }
 
 function createToken(seatIdx) {
-  const name = prompt('Token Name & P/T (e.g. Construct 0/0 or Saproling 1/1):', 'Construct 0/0');
+  const name = prompt('Token Name & P/T (e.g. Construct 0/0, Treasure, or Saproling 1/1):', 'Construct 0/0');
   if (!name) return;
-  const img = generateProxyCardDataUrl(name, 'Artifact / Creature Token');
+  const isArtifact = /\b(treasure|clue|food|blood|map|powerstone|thopter|servo|construct|golem|myr)\b/i.test(name);
+  const isCreature = /\d+\/\d+/.test(name) || /\b(token|saproling|goblin|elf|zombie|soldier|spirit|angel|dragon|beast|bird|human|knight|wizard|thopter|servo|construct|golem|myr)\b/i.test(name);
+  const row = isCreature ? 'creatures' : (isArtifact ? 'misc' : 'creatures');
+  const img = generateProxyCardDataUrl(name, isCreature ? 'Creature Token' : 'Artifact Token');
   gameState.seats[seatIdx].battlefield.push({
-    id: uid(), name, img, meta: 'Token', isCommander: false, tapped: false, counters: 0
+    id: uid(), name, img, meta: 'Token', typeLine: isCreature ? 'Token Creature' : 'Token Artifact',
+    row, isCommander: false, tapped: false, counters: 0
   });
   renderAll();
   broadcastState();
+}
+
+function scryTopCards() {
+  const n = parseInt(prompt('How many top cards of your library do you want to look at / scry?', '3'), 10);
+  if (!n || n < 1) return;
+  openZoneModal(activeSeat, 'library', n);
 }
 
 function rollDice() {
@@ -978,79 +1101,40 @@ function rollDice() {
   alert(gameState.seats[activeSeat].name + ' rolled a d20: ' + val);
 }
 
-/* Layout & Focus Controls */
-function focusSeatBoard(idx) {
-  focusedSeat = idx;
-  activeSeat = idx;
-  if (layoutMode !== 'FOCUS') {
-    layoutMode = 'FOCUS';
-    updateLayoutToggleBtn();
-  }
-  renderAll();
-}
-
-function toggleLayoutMode() {
-  layoutMode = (layoutMode === 'FOCUS') ? 'GRID' : 'FOCUS';
-  updateLayoutToggleBtn();
-  renderAll();
-}
-
-function updateLayoutToggleBtn() {
-  const btn = document.getElementById('btnToggleLayout');
-  if (!btn) return;
-  if (layoutMode === 'FOCUS') {
-    btn.textContent = 'Focus View';
-    btn.className = 'active-pill';
-  } else {
-    btn.textContent = '4-Way Grid';
-    btn.className = '';
-  }
-}
-
-function toggleHandDrawer() {
-  handCollapsed = !handCollapsed;
-  const drawer = document.getElementById('handDrawer');
-  const btn = document.getElementById('btnToggleHand');
-  if (drawer) drawer.classList.toggle('collapsed', handCollapsed);
-  if (btn) btn.innerHTML = handCollapsed ? '&#9656; Hand' : '&#9662; Hand';
-}
-
 /* Rendering */
 function renderAll() {
+  updateFocusButtons();
   renderPod();
   renderHand();
-  updateSeatButtons();
-}
-
-function updateSeatButtons() {
-  document.querySelectorAll('.view-seat-btn').forEach(btn => {
-    const s = parseInt(btn.getAttribute('data-seat'), 10);
-    btn.classList.toggle('active-pill', s === focusedSeat);
-  });
 }
 
 function renderPod() {
   const grid = document.getElementById('podGrid');
   if (!grid) return;
-  grid.className = (layoutMode === 'FOCUS') ? 'layout-focus' : 'layout-grid';
+  const effectiveFocus = roomMode === 'FISHBOWL' ? 0 : focusedSeat;
+  grid.classList.toggle('focus-mode', effectiveFocus !== null);
   grid.innerHTML = '';
 
-  const order = (layoutMode === 'FOCUS')
-    ? [focusedSeat, ...[0, 1, 2, 3].filter(i => i !== focusedSeat)]
-    : [0, 1, 2, 3];
-
-  order.forEach(idx => {
-    const seat = gameState.seats[idx];
-    const isFocused = (layoutMode === 'FOCUS' && idx === focusedSeat);
+  gameState.seats.forEach((seat, idx) => {
+    if (roomMode === 'FISHBOWL' && idx !== 0) return;
+    const isFocused = effectiveFocus === idx;
     const el = document.createElement('div');
-    el.className = 'seat' + (turnSeat === idx ? ' active-turn' : '') + (isFocused ? ' focused-seat' : '');
+    el.className = 'seat'
+      + (turnSeat === idx ? ' active-turn' : '')
+      + (isFocused ? ' focused-seat' : '');
+
+    const focusBtnHtml = roomMode === 'FISHBOWL'
+      ? ''
+      : `<span class="pill focus-btn ${isFocused ? 'active' : ''}" data-seat="${idx}" title="Expand or exit single-player board view">
+           ${isFocused ? '&#8617; Show All 4' : '&#9974; Focus Board'}
+         </span>`;
 
     el.innerHTML = `
       <div class="seat-header">
         <div class="seat-name">
           <span>${seat.name}</span>
           ${turnSeat === idx ? '<span class="badge live">TURN</span>' : ''}
-          ${isFocused ? '<span class="badge">MAIN BOARD</span>' : `<button type="button" class="life-btn focus-btn" title="Expand this player's board">Focus</button>`}
+          ${focusBtnHtml}
         </div>
         <div class="life-ctrl">
           <button type="button" class="life-btn life-dec">-</button>
@@ -1058,32 +1142,74 @@ function renderPod() {
           <button type="button" class="life-btn life-inc">+</button>
         </div>
         <div class="zone-pills">
-          <span class="pill zone-draw" title="Click to Draw">Lib: ${seat.library.length}</span>
-          <span class="pill zone-open" data-zone="hand">Hand: ${seat.hand.length}</span>
-          <span class="pill zone-open" data-zone="commandZone">Cmd (${seat.cmdTax}): ${seat.commandZone.length}</span>
-          <span class="pill zone-open" data-zone="graveyard">GY: ${seat.graveyard.length}</span>
-          <span class="pill zone-open" data-zone="exile">Exile: ${seat.exile.length}</span>
+          <span class="pill zone-open" data-zone="library" title="Click to Search / View Library">Lib: ${seat.library.length}</span>
+          <span class="pill zone-open" data-zone="hand" title="Click to View Hand">Hand: ${seat.hand.length}</span>
+          <span class="pill cmd-pill zone-open" data-zone="commandZone" title="Click to View / Cast Commander">Cmd (+${seat.cmdTax}): ${seat.commandZone.length}</span>
+          <span class="pill zone-open" data-zone="graveyard" title="Click to Interact with Graveyard">GY: ${seat.graveyard.length}</span>
+          <span class="pill zone-open" data-zone="exile" title="Click to Interact with Exile">Exile: ${seat.exile.length}</span>
         </div>
       </div>
-      <div class="battlefield" id="bf-${idx}"></div>
+      <div class="battlefield-structured">
+        <div class="bf-lane" data-row="creatures" data-seat="${idx}">
+          <span class="bf-lane-label">Front &bull; Creatures</span>
+        </div>
+        <div class="bf-lane" data-row="misc" data-seat="${idx}">
+          <span class="bf-lane-label">Misc &bull; Artifacts / Enchantments / Walkers</span>
+        </div>
+        <div class="bf-lane" data-row="lands" data-seat="${idx}">
+          <span class="bf-lane-label">Bottom &bull; Lands</span>
+        </div>
+      </div>
     `;
 
-    const focusBtn = el.querySelector('.focus-btn');
-    if (focusBtn) {
-      focusBtn.addEventListener('click', () => focusSeatBoard(idx));
+    const fBtn = el.querySelector('.focus-btn');
+    if (fBtn) {
+      fBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleSeatFocus(idx);
+      });
     }
     el.querySelector('.life-dec').addEventListener('click', () => adjustLife(idx, -1));
     el.querySelector('.life-inc').addEventListener('click', () => adjustLife(idx, 1));
-    el.querySelector('.zone-draw').addEventListener('click', () => drawCard(idx));
     el.querySelectorAll('.zone-open').forEach(p => {
       p.addEventListener('click', () => openZoneModal(idx, p.getAttribute('data-zone')));
     });
 
+    // Enable drag-and-drop between board rows & zones
+    el.querySelectorAll('.bf-lane').forEach(lane => {
+      lane.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        lane.classList.add('drag-over');
+      });
+      lane.addEventListener('dragleave', () => lane.classList.remove('drag-over'));
+      lane.addEventListener('drop', (e) => {
+        e.preventDefault();
+        lane.classList.remove('drag-over');
+        if (!draggedCardInfo) return;
+        const targetRow = lane.getAttribute('data-row');
+        if (draggedCardInfo.seatIdx === idx) {
+          if (draggedCardInfo.zone === 'battlefield') {
+            setCardBoardRow(idx, draggedCardInfo.cardId, targetRow);
+          } else {
+            moveCard(idx, draggedCardInfo.zone, draggedCardInfo.cardId, 'battlefield', targetRow);
+          }
+        }
+        draggedCardInfo = null;
+      });
+    });
+
     grid.appendChild(el);
 
-    const bf = el.querySelector('.battlefield');
+    const creatureLane = el.querySelector('.bf-lane[data-row="creatures"]');
+    const miscLane = el.querySelector('.bf-lane[data-row="misc"]');
+    const landLane = el.querySelector('.bf-lane[data-row="lands"]');
+
     seat.battlefield.forEach(card => {
-      bf.appendChild(createCardEl(card, idx, 'battlefield'));
+      const row = card.row || classifyBoardRow(card.typeLine, card.name, card.meta);
+      const cardEl = createCardEl(card, idx, 'battlefield');
+      if (row === 'creatures') creatureLane.appendChild(cardEl);
+      else if (row === 'lands') landLane.appendChild(cardEl);
+      else miscLane.appendChild(cardEl);
     });
   });
 }
@@ -1104,8 +1230,16 @@ function renderHand() {
 function createCardEl(card, seatIdx, zone) {
   const div = document.createElement('div');
   div.className = 'card' + (card.tapped ? ' tapped' : '') + (card.isCommander ? ' commander-badge' : '');
+  div.draggable = true;
   div.innerHTML = `<img src="${card.img}" alt="${card.name}" />` +
     (card.counters > 0 ? `<div class="card-counters"><span class="counter-chip">+${card.counters}</span></div>` : '');
+
+  div.addEventListener('dragstart', () => {
+    draggedCardInfo = { seatIdx, zone, cardId: card.id };
+  });
+  div.addEventListener('dragend', () => {
+    draggedCardInfo = null;
+  });
 
   div.addEventListener('mouseenter', () => showPreview(card.img));
   div.addEventListener('mouseleave', hidePreview);
@@ -1118,6 +1252,8 @@ function createCardEl(card, seatIdx, zone) {
       toggleTap(seatIdx, card.id);
     } else if (zone === 'commandZone') {
       moveCard(seatIdx, 'commandZone', card.id, 'battlefield');
+    } else {
+      openContextMenu(e.clientX, e.clientY, seatIdx, zone, card);
     }
   });
 
@@ -1137,25 +1273,45 @@ function openContextMenu(x, y, seatIdx, zone, card) {
     items.push({ label: card.tapped ? 'Untap' : 'Tap', fn: () => toggleTap(seatIdx, card.id) });
     items.push({ label: '+1 Counter', fn: () => adjustCounters(seatIdx, card.id, 1) });
     items.push({ label: '-1 Counter', fn: () => adjustCounters(seatIdx, card.id, -1) });
+    items.push({ sep: true });
+    items.push({ label: 'Move to Front (Creatures)', fn: () => setCardBoardRow(seatIdx, card.id, 'creatures') });
+    items.push({ label: 'Move to Misc (Art/Ench)', fn: () => setCardBoardRow(seatIdx, card.id, 'misc') });
+    items.push({ label: 'Move to Bottom (Lands)', fn: () => setCardBoardRow(seatIdx, card.id, 'lands') });
+    items.push({ sep: true });
+  } else {
+    items.push({ label: 'Play to Battlefield (Auto-Row)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield') });
+    items.push({ label: 'Play to Front (Creatures)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'creatures') });
+    items.push({ label: 'Play to Misc (Art/Ench)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'misc') });
+    items.push({ label: 'Play to Bottom (Lands)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'lands') });
+    items.push({ sep: true });
   }
-  if (zone !== 'battlefield') items.push({ label: 'Play to Battlefield', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield') });
-  if (zone !== 'hand') items.push({ label: 'Return to Hand', fn: () => moveCard(seatIdx, zone, card.id, 'hand') });
+
+  if (zone !== 'hand') items.push({ label: 'Put in Hand', fn: () => moveCard(seatIdx, zone, card.id, 'hand') });
   if (zone !== 'graveyard') items.push({ label: 'Move to Graveyard', fn: () => moveCard(seatIdx, zone, card.id, 'graveyard') });
   if (zone !== 'exile') items.push({ label: 'Move to Exile', fn: () => moveCard(seatIdx, zone, card.id, 'exile') });
   if (card.isCommander && zone !== 'commandZone') {
     items.push({ label: 'Send to Command Zone', fn: () => moveCard(seatIdx, zone, card.id, 'commandZone') });
   }
   items.push({ label: 'Put on Top of Library', fn: () => moveCard(seatIdx, zone, card.id, 'libraryTop') });
+  items.push({ label: 'Put on Bottom of Library', fn: () => moveCard(seatIdx, zone, card.id, 'libraryBottom') });
   items.push({ label: 'Retry Scryfall Fetch', fn: async () => {
     const res = await fetchScryfallMetadata([card.name]);
     if (res[card.name.toLowerCase()]) {
-      card.img = res[card.name.toLowerCase()];
+      card.img = res[card.name.toLowerCase()].img;
+      card.typeLine = res[card.name.toLowerCase()].typeLine;
+      card.row = res[card.name.toLowerCase()].row;
       renderAll();
     }
   }});
 
   menu.innerHTML = '';
   items.forEach(it => {
+    if (it.sep) {
+      const s = document.createElement('div');
+      s.className = 'ctx-sep';
+      menu.appendChild(s);
+      return;
+    }
     const row = document.createElement('div');
     row.className = 'ctx-item';
     row.textContent = it.label;
@@ -1164,8 +1320,8 @@ function openContextMenu(x, y, seatIdx, zone, card) {
   });
 
   menu.style.display = 'block';
-  menu.style.left = Math.min(window.innerWidth - 190, x) + 'px';
-  menu.style.top = Math.min(window.innerHeight - 240, y) + 'px';
+  menu.style.left = Math.min(window.innerWidth - 210, x) + 'px';
+  menu.style.top = Math.min(window.innerHeight - 310, y) + 'px';
 }
 
 document.addEventListener('click', () => {
@@ -1183,27 +1339,81 @@ function hidePreview() {
 
 /* Modals */
 function openImportModal() {
-  document.getElementById('importSeatSelect').value = String(activeSeat);
+  const sel = document.getElementById('importSeatSelect');
+  sel.value = roomMode === 'FISHBOWL' ? '0' : String(activeSeat);
+  sel.style.display = roomMode === 'FISHBOWL' ? 'none' : 'block';
   document.getElementById('importModal').style.display = 'flex';
 }
 function closeModal(id) {
   document.getElementById(id).style.display = 'none';
 }
 
-function openZoneModal(seatIdx, zone) {
+function openZoneModal(seatIdx, zone, limitTopN) {
+  currentZoneModal = { seatIdx, zone, limit: limitTopN || null };
+  document.getElementById('zoneFilterInput').value = '';
+  document.getElementById('btnZoneShuffle').style.display = zone === 'library' ? 'inline-block' : 'none';
+  renderZoneModalList();
+  document.getElementById('zoneModal').style.display = 'flex';
+}
+
+function renderZoneModalList() {
+  const { seatIdx, zone, limit } = currentZoneModal;
   const seat = gameState.seats[seatIdx];
-  document.getElementById('zoneModalTitle').textContent = seat.name + ' — ' + zone.toUpperCase();
+  const filter = document.getElementById('zoneFilterInput').value.trim().toLowerCase();
+  const labelMap = {
+    library: limit ? `Top ${limit} of Library` : 'Library (Top to Bottom)',
+    hand: 'Hand',
+    commandZone: 'Command Zone',
+    graveyard: 'Graveyard',
+    exile: 'Exile'
+  };
+  document.getElementById('zoneModalTitle').textContent = `${seat.name} — ${labelMap[zone] || zone.toUpperCase()} (${seat[zone].length})`;
   const list = document.getElementById('zoneModalList');
   list.innerHTML = '';
-  if (!seat[zone].length) {
-    list.innerHTML = '<span style="color:var(--muted); font-size:13px;">Zone is empty.</span>';
-  } else {
-    seat[zone].forEach(c => {
-      const el = createCardEl(c, seatIdx, zone);
-      list.appendChild(el);
-    });
+
+  // For library, index length-1 is the top card
+  let cards = zone === 'library' ? [...seat.library].reverse() : [...seat[zone]];
+  if (limit) cards = cards.slice(0, limit);
+  if (filter) cards = cards.filter(c => c.name.toLowerCase().includes(filter) || (c.typeLine || '').toLowerCase().includes(filter));
+
+  if (!cards.length) {
+    list.innerHTML = '<span style="color:var(--muted); font-size:13px;">No cards in this view.</span>';
+    return;
   }
-  document.getElementById('zoneModal').style.display = 'flex';
+
+  cards.forEach(c => {
+    const wrap = document.createElement('div');
+    wrap.className = 'zone-card-wrap';
+
+    const cardEl = createCardEl(c, seatIdx, zone);
+    wrap.appendChild(cardEl);
+
+    const actions = document.createElement('div');
+    actions.className = 'zone-card-actions';
+
+    const mkBtn = (txt, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = txt;
+      b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+      return b;
+    };
+
+    actions.appendChild(mkBtn('Play', () => moveCard(seatIdx, zone, c.id, 'battlefield')));
+    if (zone !== 'hand') actions.appendChild(mkBtn('Hand', () => moveCard(seatIdx, zone, c.id, 'hand')));
+    if (zone !== 'graveyard') actions.appendChild(mkBtn('GY', () => moveCard(seatIdx, zone, c.id, 'graveyard')));
+    if (zone !== 'exile') actions.appendChild(mkBtn('Exile', () => moveCard(seatIdx, zone, c.id, 'exile')));
+    if (zone === 'library') {
+      actions.appendChild(mkBtn('Top', () => moveCard(seatIdx, zone, c.id, 'libraryTop')));
+      actions.appendChild(mkBtn('Bot', () => moveCard(seatIdx, zone, c.id, 'libraryBottom')));
+    }
+    if (c.isCommander && zone !== 'commandZone') {
+      actions.appendChild(mkBtn('Cmd', () => moveCard(seatIdx, zone, c.id, 'commandZone')));
+    }
+
+    wrap.appendChild(actions);
+    list.appendChild(wrap);
+  });
 }
 
 function openCmdDamageModal() {
@@ -1263,9 +1473,22 @@ function applySyncCode() {
   }
 }
 
+function switchViewingSeat(idx) {
+  if (roomMode === 'FISHBOWL') return;
+  activeSeat = idx;
+  if (focusedSeat !== null) focusedSeat = idx;
+  renderAll();
+}
+
 function resetTable() {
-  if (!confirm('Reset all 4 seats to 40 life and empty zones?')) return;
+  const promptMsg = roomMode === 'FISHBOWL'
+    ? 'Reset your Fishbowl board to 40 life and Turn 1?'
+    : 'Reset all 4 seats to 40 life and empty zones?';
+  if (!confirm(promptMsg)) return;
   gameState.seats = gameState.seats.map((s, i) => createDefaultSeat(i, s.name));
+  turnSeat = 0;
+  turnCount = 1;
+  applyModeChrome();
   renderAll();
   broadcastState();
 }
@@ -1281,6 +1504,7 @@ function fillSampleDeck() {
     "1 Birds of Paradise",
     "1 Delighted Halfling",
     "1 Ragavan, Nimble Pilferer",
+    "1 Valley Floodcaller",
     "1 Rhystic Study",
     "1 Mystic Remora",
     "1 Sylvan Library",
@@ -1307,29 +1531,42 @@ function wireControls() {
     const el = document.getElementById(id);
     if (el) el.addEventListener('click', fn);
   };
+  bind('btnLaunchFishbowl', () => launchFishbowl());
   bind('btnLaunchLocal', () => launchLocalPod());
   bind('btnJoinRoom', () => joinOrHostRoom(false));
   bind('btnHostRoom', () => joinOrHostRoom(true));
-  bind('btnToggleLayout', () => toggleLayoutMode());
-  bind('btnToggleHand', () => toggleHandDrawer());
+  bind('btnViewAll', () => setBoardFocus(null));
   bind('btnOpenImport', () => openImportModal());
   bind('btnDrawTop', () => drawCard(activeSeat));
   bind('btnUntapTop', () => untapAll(activeSeat));
-  bind('btnPassTurn', () => passTurn());
+  bind('btnNextTurn', () => nextTurn());
   bind('btnCreateToken', () => createToken(activeSeat));
+  bind('btnScryTop', () => scryTopCards());
   bind('btnRollDice', () => rollDice());
   bind('btnCmdDmg', () => openCmdDamageModal());
   bind('btnSyncCode', () => openSyncModal());
   bind('btnResetTable', () => resetTable());
+  bind('btnSearchLibHand', () => openZoneModal(activeSeat, 'library'));
   bind('btnShuffleHand', () => shuffleLibrary(activeSeat));
+  bind('btnMillTopHand', () => millCards(activeSeat, 1));
   bind('btnMulliganHand', () => mulliganHand(activeSeat));
   bind('btnSampleDeck', () => fillSampleDeck());
   bind('importSubmitBtn', () => importDeckFromModal());
   bind('btnCopySync', () => copySyncCode());
   bind('btnApplySync', () => applySyncCode());
+  bind('btnZoneShuffle', () => {
+    shuffleLibrary(currentZoneModal.seatIdx);
+    renderZoneModalList();
+  });
 
+  const filterInput = document.getElementById('zoneFilterInput');
+  if (filterInput) filterInput.addEventListener('input', renderZoneModalList);
+
+  document.querySelectorAll('.focus-seat-btn').forEach(btn => {
+    btn.addEventListener('click', () => setBoardFocus(parseInt(btn.getAttribute('data-seat'), 10) || 0));
+  });
   document.querySelectorAll('.view-seat-btn').forEach(btn => {
-    btn.addEventListener('click', () => focusSeatBoard(parseInt(btn.getAttribute('data-seat'), 10) || 0));
+    btn.addEventListener('click', () => switchViewingSeat(parseInt(btn.getAttribute('data-seat'), 10) || 0));
   });
   document.querySelectorAll('.close-modal-btn').forEach(btn => {
     btn.addEventListener('click', () => closeModal(btn.getAttribute('data-modal')));
@@ -1346,8 +1583,14 @@ document.addEventListener('keydown', (e) => {
   if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
   if (e.key.toLowerCase() === 'd') drawCard(activeSeat);
   if (e.key.toLowerCase() === 'u') untapAll(activeSeat);
-  if (e.key.toLowerCase() === 'f') toggleLayoutMode();
-  if (e.key.toLowerCase() === 'h') toggleHandDrawer();
+  if (e.key.toLowerCase() === 'f') openZoneModal(activeSeat, 'library');
+  if (roomMode !== 'FISHBOWL') {
+    if (e.key === '1') setBoardFocus(0);
+    if (e.key === '2') setBoardFocus(1);
+    if (e.key === '3') setBoardFocus(2);
+    if (e.key === '4') setBoardFocus(3);
+    if (e.key === '0' || e.key === 'Escape') setBoardFocus(null);
+  }
 });
 </script>
 </body>
