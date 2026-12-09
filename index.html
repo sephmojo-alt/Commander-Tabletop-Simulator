@@ -231,7 +231,7 @@
       <div class="mode-box">
         <h3>Local 4-Seat Pod</h3>
         <p>Launch immediately with zero network dependencies. Control all 4 seats on one screen or over Discord screen-share.</p>
-        <button class="primary" onclick="launchLocalPod()">Launch Local 4-Seat Pod</button>
+        <button id="btnLaunchLocal" class="primary" onclick="launchLocalPod()">Launch Local 4-Seat Pod</button>
       </div>
 
       <div class="mode-box">
@@ -239,9 +239,9 @@
         <p>Auto-syncs via WebRTC PeerJS on direct hosts (GitHub Pages / Netlify) with instant fallback to State Code Sync.</p>
         <div style="display:flex; gap:6px;">
           <input id="roomCodeInput" type="text" maxlength="6" placeholder="ROOM6" style="width:92px; text-transform:uppercase; font-weight:700;" />
-          <button class="success" style="flex:1;" onclick="joinOrHostRoom(false)">Join</button>
+          <button id="btnJoinRoom" class="success" style="flex:1;" onclick="joinOrHostRoom(false)">Join</button>
         </div>
-        <button onclick="joinOrHostRoom(true)">+ Host New Room</button>
+        <button id="btnHostRoom" onclick="joinOrHostRoom(true)">+ Host New Room</button>
       </div>
     </div>
 
@@ -610,8 +610,7 @@ function generateProxyCardDataUrl(name, meta) {
 
 /* Deck Parsing & Scryfall Fetch */
 function parseDecklist(raw) {
-  const lines = raw.split(/?
-/);
+  const lines = raw.split(/\r?\n/);
   const commanders = [];
   const mainboard = [];
   let seenBlankAfterCards = false;
