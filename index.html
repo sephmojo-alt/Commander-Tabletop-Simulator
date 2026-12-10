@@ -620,7 +620,7 @@
   <div class="lobby-card">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
       <h1 class="lobby-title">MTG Tabletop Simulator</h1>
-      <span class="badge">BUILD v15</span>
+      <span class="badge">BUILD v16</span>
     </div>
     <p class="lobby-sub">Select a format, enter your name, and host or join with an invite code. Online tables wait until all seats are filled and every player checks Ready before rolling for turn order.</p>
 
@@ -1459,11 +1459,11 @@ function openStagingLobby() {
 
 function renderStagingLobby() {
   const fmt = getFmt();
-  const requiredSeats = fmt.maxSeats;
-  const joinedCount = stagingState.players.length;
-  const tableFull = isTableFull();
+  const requiredSeats = fmt.maxSeats; // 2 for Cali Commander & 1v1 60-Card; 4 for Commander 4-Pod
+  const joinedCount = Math.min(requiredSeats, stagingState.players.length);
+  const tableFull = stagingState.players.length >= requiredSeats;
   const readyCount = stagingState.players.filter(p => p.ready).length;
-  const allReady = areAllPlayersReady();
+  const allReady = tableFull && stagingState.players.slice(0, requiredSeats).every(p => Boolean(p.ready));
 
   const titleEl = document.getElementById('stagingModalTitle');
   titleEl.textContent = stagingState.isNewGameReset
@@ -1471,11 +1471,11 @@ function renderStagingLobby() {
     : `${fmt.label} — Pod Lobby & Seating Roll`;
 
   const fmtBadge = document.getElementById('stagingFormatBadge');
-  fmtBadge.textContent = `${fmt.label} (${fmt.startingLife} Life)`;
+  fmtBadge.textContent = `${fmt.label} (${fmt.startingLife} Life • ${requiredSeats}P)`;
   fmtBadge.className = fmt.badgeClass;
 
   const fillBadge = document.getElementById('stagingSeatFillBadge');
-  fillBadge.textContent = `${joinedCount} / ${requiredSeats} Seated`;
+  fillBadge.textContent = `${joinedCount} / ${requiredSeats} Players`;
   fillBadge.className = tableFull ? 'badge live' : 'badge';
 
   const readyBadge = document.getElementById('stagingReadyCountBadge');
@@ -1489,37 +1489,37 @@ function renderStagingLobby() {
 
   const sub = document.getElementById('stagingSubText');
   const rollBtn = document.getElementById('btnRollAndSeatNow');
-  const seatRangeText = requiredSeats === 2 ? 'both players (1v1)' : 'all 4 players';
+  const needText = requiredSeats === 2 ? '2 players (1v1)' : '4 players (4-Pod)';
 
   if (roomMode === 'ONLINE' && !isRoomHost) {
     if (!tableFull) {
-      sub.innerHTML = `Waiting for <strong>${seatRangeText}</strong> to join the table (${joinedCount}/${requiredSeats} seated). You can check your <strong>Ready</strong> box while waiting.`;
+      sub.innerHTML = `This format needs <strong>${needText}</strong> (${joinedCount}/${requiredSeats} joined). Check your <strong>Ready</strong> box while waiting for the remaining player${requiredSeats - joinedCount === 1 ? '' : 's'}.`;
       rollBtn.disabled = true;
-      rollBtn.textContent = `Waiting for Table to Fill (${joinedCount}/${requiredSeats})...`;
+      rollBtn.textContent = `Waiting for Players (${joinedCount}/${requiredSeats})`;
     } else if (!allReady) {
-      sub.innerHTML = `Table is full (${requiredSeats}/${requiredSeats})! Check your <strong>Ready</strong> box below so the host can roll for seating &amp; turn order.`;
+      sub.innerHTML = `All ${requiredSeats} players joined (${joinedCount}/${requiredSeats})! Check your <strong>Ready</strong> box (${readyCount}/${requiredSeats} Ready) so the host can roll for seating.`;
       rollBtn.disabled = true;
-      rollBtn.textContent = `Waiting for All Ready (${readyCount}/${requiredSeats})...`;
+      rollBtn.textContent = `Waiting for Ready (${readyCount}/${requiredSeats})`;
     } else {
-      sub.innerHTML = `All ${requiredSeats} players are seated and Ready! Waiting for the host to roll d20s for turn order.`;
+      sub.innerHTML = `All ${requiredSeats} players are in and Ready! Waiting for the host to roll d20s for seating &amp; turn order.`;
       rollBtn.disabled = true;
-      rollBtn.textContent = 'All Ready — Waiting for Host Roll...';
+      rollBtn.textContent = `All Ready (${readyCount}/${requiredSeats}) — Host Rolling...`;
     }
   } else {
     if (!tableFull) {
-      sub.innerHTML = `Share the invite code or link above. The table waits until <strong>${seatRangeText}</strong> have joined (${joinedCount}/${requiredSeats} seated) and checked <strong>Ready</strong> before rolling.`;
+      sub.innerHTML = `This format needs <strong>${needText}</strong> (${joinedCount}/${requiredSeats} joined). Share invite code <strong>${roomCode}</strong> until all ${requiredSeats} players join and check <strong>Ready</strong> (${readyCount}/${requiredSeats}).`;
       rollBtn.disabled = true;
-      rollBtn.textContent = `🎲 Waiting for Table to Fill (${joinedCount}/${requiredSeats})`;
+      rollBtn.textContent = `🎲 Waiting for Players (${joinedCount}/${requiredSeats})`;
     } else if (!allReady) {
-      sub.innerHTML = `Table is full (${requiredSeats}/${requiredSeats})! Waiting for every player to check their <strong>Ready</strong> box (${readyCount}/${requiredSeats} Ready).`;
+      sub.innerHTML = `All ${requiredSeats} players joined (${joinedCount}/${requiredSeats})! Waiting for everyone to check Ready (${readyCount}/${requiredSeats} Ready).`;
       rollBtn.disabled = true;
-      rollBtn.textContent = `🎲 Waiting for All Ready (${readyCount}/${requiredSeats})`;
+      rollBtn.textContent = `🎲 Waiting for Ready (${readyCount}/${requiredSeats})`;
     } else {
-      sub.innerHTML = `All ${requiredSeats} players are seated and Ready! Click <strong>Roll for Seating &amp; Start Table</strong> to assign Seats 1–${requiredSeats} and begin Turn 1.`;
+      sub.innerHTML = `All ${requiredSeats} players are in and Ready! Click below to roll d20s for Seats 1–${requiredSeats} and turn order.`;
       rollBtn.disabled = stagingState.rolling;
       rollBtn.textContent = stagingState.rolling
         ? 'Rolling d20s...'
-        : (stagingState.isNewGameReset ? '🎲 Randomize New Seating & Start Game' : '🎲 Roll for Seating & Start Table');
+        : (stagingState.isNewGameReset ? `🎲 Randomize New Seating (${requiredSeats}P)` : `🎲 Roll for Seating (${requiredSeats}P)`);
     }
   }
 
