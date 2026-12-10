@@ -19,6 +19,7 @@
     --danger: #ef4444;
     --gold: #eab308;
     --purple: #a855f7;
+    --cyan: #06b6d4;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
@@ -79,11 +80,11 @@
   /* App Shell */
   #app { display: none; width: 100%; height: 100dvh; height: 100%; flex-direction: column; }
   #topbar {
-    height: 44px; background: var(--panel); border-bottom: 1px solid var(--border);
+    height: 40px; background: var(--panel); border-bottom: 1px solid var(--border);
     display: flex; align-items: center; justify-content: space-between;
-    padding: 0 10px; gap: 8px; flex-shrink: 0; overflow-x: auto;
+    padding: 0 8px; gap: 6px; flex-shrink: 0; overflow-x: auto;
   }
-  .top-group { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .top-group { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
   .badge {
     padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
     background: rgba(59,130,246,0.18); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35);
@@ -94,7 +95,7 @@
   /* 4-Seat Pod Grid + Single-Player Focus + Fishbowl Mode */
   #podGrid {
     flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;
-    gap: 6px; padding: 6px; overflow: hidden; min-height: 0;
+    gap: 5px; padding: 5px; overflow: hidden; min-height: 0;
   }
   #podGrid.focus-mode {
     grid-template-columns: 1fr;
@@ -109,19 +110,19 @@
   .seat.active-turn { border-color: var(--gold); box-shadow: inset 0 0 0 1px rgba(234,179,8,0.35); }
   .seat-header {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 5px 8px; background: var(--panel-alt); border-bottom: 1px solid var(--border);
-    gap: 6px; flex-wrap: wrap; flex-shrink: 0;
+    padding: 4px 8px; background: var(--panel-alt); border-bottom: 1px solid var(--border);
+    gap: 6px; flex-wrap: nowrap; overflow-x: auto; flex-shrink: 0;
   }
-  .seat-name { font-weight: 700; font-size: 12px; display: flex; align-items: center; gap: 6px; }
-  .life-ctrl { display: flex; align-items: center; gap: 4px; }
+  .seat-name { font-weight: 700; font-size: 12px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .life-ctrl { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
   .life-val {
-    font-size: 15px; font-weight: 800; min-width: 30px; text-align: center;
+    font-size: 14px; font-weight: 800; min-width: 28px; text-align: center;
     color: #f8fafc;
   }
-  .life-btn { padding: 3px 8px; font-size: 11px; }
-  .zone-pills { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .life-btn { padding: 2px 7px; font-size: 11px; }
+  .zone-pills { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; white-space: nowrap; }
   .pill {
-    font-size: 11px; padding: 3px 7px; border-radius: 5px;
+    font-size: 11px; padding: 2px 6px; border-radius: 5px;
     background: #0d121b; border: 1px solid var(--border); cursor: pointer;
     user-select: none; transition: 0.12s;
   }
@@ -131,44 +132,140 @@
   .pill.focus-btn.active { background: var(--accent); color: #fff; }
   .pill.cmd-pill { border-color: rgba(234,179,8,0.45); color: #fde047; }
 
-  /* Structured Battlefield: Front (Creatures) -> Middle (Misc: Artifacts/Enchantments/Planeswalkers) -> Bottom (Lands) */
+  /* MTGA / MTGO Style Field Layout: Left 3-Row Battlefield + Right Interactive Zone Dock (Cmd, Deck, GY, Exile) */
+  .seat-board-body {
+    flex: 1; display: flex; flex-direction: row; min-height: 0; overflow: hidden;
+  }
   .battlefield-structured {
     flex: 1; display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden;
+    min-width: 0; min-height: 0;
     background:
       radial-gradient(circle at center, rgba(30,41,59,0.35) 0%, rgba(11,14,20,0.85) 100%),
       linear-gradient(to right, rgba(255,255,255,0.02) 1px, transparent 1px),
       linear-gradient(to bottom, rgba(255,255,255,0.02) 1px, transparent 1px);
     background-size: 100% 100%, 28px 28px, 28px 28px;
   }
+  .bf-lane-wrap {
+    flex: 1; min-height: 70px; position: relative;
+    display: flex; align-items: stretch;
+    border-bottom: 1px dashed rgba(42, 54, 77, 0.7);
+  }
+  .bf-lane-wrap:last-child { border-bottom: none; }
   .bf-lane {
-    flex: 1; min-height: 76px; padding: 5px 8px;
-    display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px;
-    position: relative; border-bottom: 1px dashed rgba(42, 54, 77, 0.7);
+    flex: 1; display: flex; flex-direction: row; flex-wrap: nowrap;
+    align-items: center; gap: 7px;
+    padding: 5px 40px;
+    overflow-x: auto; overflow-y: hidden;
+    scroll-behavior: smooth;
+    scrollbar-width: none;
     transition: background 0.15s, box-shadow 0.15s;
   }
-  .bf-lane:last-child { border-bottom: none; }
+  .bf-lane::-webkit-scrollbar { display: none; }
   .bf-lane.drag-over, .bf-lane.drop-active {
     background: rgba(59, 130, 246, 0.22);
     box-shadow: inset 0 0 0 2px var(--accent);
   }
   .bf-lane-label {
-    position: absolute; right: 8px; top: 4px;
+    position: absolute; left: 40px; top: 2px; z-index: 4;
     font-size: 9px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
-    color: rgba(139, 155, 180, 0.45); pointer-events: none;
+    color: rgba(180, 198, 224, 0.62); pointer-events: none;
+    background: rgba(11, 14, 20, 0.6); padding: 1px 5px; border-radius: 4px;
   }
-  #podGrid.focus-mode .bf-lane {
-    min-height: 118px; padding: 8px 12px; gap: 10px;
+
+  /* On-Field Physical Zone Dock (MTGA / MTGO Right-Side Stack Column) */
+  .field-zone-dock {
+    width: 82px; flex-shrink: 0;
+    background: #0c1018;
+    border-left: 1px solid var(--border);
+    padding: 4px;
+    display: flex; flex-direction: column; justify-content: space-between; gap: 4px;
+    overflow-y: auto; scrollbar-width: none;
   }
-  #podGrid.focus-mode .bf-lane .card {
-    width: 100px; height: 140px; border-radius: 8px;
+  .field-zone-dock::-webkit-scrollbar { display: none; }
+  #podGrid.focus-mode .field-zone-dock {
+    width: 96px; padding: 6px; gap: 6px;
   }
-  #podGrid.focus-mode .bf-lane .card.tapped {
-    margin: 0 20px;
+  .zone-pile {
+    flex: 1; min-height: 44px;
+    border-radius: 7px;
+    border: 1.5px dashed #334155;
+    background: rgba(20, 28, 42, 0.85);
+    position: relative;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    cursor: pointer; user-select: none; overflow: hidden;
+    transition: border-color 0.14s, background 0.14s, transform 0.12s;
   }
+  .zone-pile:hover { border-color: var(--accent); background: #182336; }
+  .zone-pile.drop-active, .zone-pile.drag-over {
+    border-style: solid;
+    border-color: var(--success) !important;
+    background: rgba(16, 185, 129, 0.24) !important;
+    transform: scale(1.03);
+    box-shadow: 0 0 12px rgba(16, 185, 129, 0.35);
+  }
+  .zone-pile.cmd-pile { border-color: rgba(234, 179, 8, 0.55); }
+  .zone-pile.lib-pile { border-color: rgba(59, 130, 246, 0.55); }
+  .zone-pile.gy-pile { border-color: rgba(168, 85, 247, 0.5); }
+  .zone-pile.exile-pile { border-color: rgba(6, 182, 212, 0.5); }
+
+  .zone-pile-bg {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: cover; opacity: 0.42; pointer-events: none;
+  }
+  .zone-pile.reveal-top .zone-pile-bg {
+    opacity: 0.85;
+  }
+  .zone-pile-info {
+    position: relative; z-index: 2;
+    text-align: center; padding: 2px 4px;
+    background: rgba(9, 12, 18, 0.72);
+    border-radius: 4px; width: 92%;
+  }
+  .zone-pile-title {
+    font-size: 9px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+    color: #cbd5e1; display: block; line-height: 1.1;
+  }
+  .zone-pile-count {
+    font-size: 13px; font-weight: 900; color: #f8fafc; display: block; line-height: 1.15;
+  }
+  .zone-pile-sub {
+    font-size: 8px; color: #93c5fd; display: block; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .lib-card-back {
+    position: absolute; inset: 3px; border-radius: 5px; pointer-events: none;
+    background:
+      radial-gradient(circle at center, rgba(59,130,246,0.28) 0%, rgba(15,23,42,0.92) 75%),
+      repeating-linear-gradient(45deg, rgba(255,255,255,0.03) 0px, rgba(255,255,255,0.03) 4px, transparent 4px, transparent 8px);
+    border: 1px solid rgba(96, 165, 250, 0.35);
+  }
+
+  #podGrid.focus-mode .bf-lane-wrap { min-height: 108px; }
+  #podGrid.focus-mode .bf-lane { padding: 6px 44px; gap: 9px; }
+  #podGrid.focus-mode .bf-lane .card { width: 92px; height: 128px; border-radius: 8px; }
+  #podGrid.focus-mode .bf-lane .card.tapped { margin: 0 18px; }
+
+  /* Floating Scroll Left / Scroll Right Buttons (Battlefield Lanes & Hand) */
+  .scroll-nav-btn {
+    position: absolute; top: 50%; transform: translateY(-50%); z-index: 18;
+    width: 30px; height: 48px; padding: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(19, 25, 36, 0.88);
+    border: 1px solid rgba(96, 165, 250, 0.55);
+    color: #e6edf7; font-size: 17px; font-weight: 900;
+    border-radius: 7px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.75);
+    backdrop-filter: blur(4px);
+    user-select: none; touch-action: manipulation;
+  }
+  .scroll-nav-btn:hover { background: var(--accent); border-color: #93c5fd; color: #fff; }
+  .scroll-nav-btn:active { transform: translateY(-50%) scale(0.94); background: var(--accent-hover); }
+  .scroll-nav-btn.left { left: 3px; }
+  .scroll-nav-btn.right { right: 3px; }
 
   /* Hand Bar (Also a Drop Zone for returning cards to Hand) */
   #handDrawer {
-    height: 148px; background: #0e131d; border-top: 2px solid var(--border);
+    height: 138px; background: #0e131d; border-top: 2px solid var(--border);
     display: flex; flex-direction: column; flex-shrink: 0;
     transition: background 0.15s, border-color 0.15s;
   }
@@ -178,17 +275,49 @@
   }
   #handHeader {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 4px 10px; background: var(--panel); border-bottom: 1px solid var(--border);
-    font-size: 12px; gap: 8px; overflow-x: auto; white-space: nowrap;
+    padding: 3px 10px; background: var(--panel); border-bottom: 1px solid var(--border);
+    font-size: 12px; gap: 8px; overflow-x: auto; white-space: nowrap; flex-shrink: 0;
+  }
+  #handScrollerWrap {
+    flex: 1; position: relative; display: flex; align-items: stretch; min-height: 0;
   }
   #handCards {
     flex: 1; display: flex; align-items: center; gap: 8px;
-    padding: 6px 10px; overflow-x: auto; overflow-y: hidden;
+    padding: 5px 42px; overflow-x: auto; overflow-y: hidden;
+    scroll-behavior: smooth; scrollbar-width: none;
+  }
+  #handCards::-webkit-scrollbar { display: none; }
+
+  /* Landscape Mobile Compact Optimization */
+  @media (orientation: landscape) and (max-height: 500px) {
+    #topbar { height: 34px; padding: 0 6px; }
+    #topbar button { padding: 3px 7px; font-size: 11px; }
+    #podGrid { padding: 3px; gap: 4px; }
+    .seat-header { padding: 2px 6px; }
+    .seat-name { font-size: 11px; }
+    .life-val { font-size: 13px; }
+    .life-btn, .pill { padding: 2px 5px; font-size: 10px; }
+    .field-zone-dock { width: 72px; padding: 3px; gap: 3px; }
+    #podGrid.focus-mode .field-zone-dock { width: 78px; }
+    .zone-pile { min-height: 36px; }
+    .zone-pile-title { font-size: 8px; }
+    .zone-pile-count { font-size: 11px; }
+    .bf-lane-wrap { min-height: 58px; }
+    #podGrid.focus-mode .bf-lane-wrap { min-height: 60px; }
+    #podGrid.focus-mode .bf-lane { padding: 3px 38px; gap: 6px; }
+    #podGrid.focus-mode .bf-lane .card { width: 62px; height: 86px; border-radius: 6px; }
+    #podGrid.focus-mode .bf-lane .card.tapped { margin: 0 12px; }
+    #handDrawer { height: 108px; }
+    #handHeader { padding: 2px 8px; font-size: 11px; }
+    #handCards { padding: 3px 38px; gap: 6px; }
+    .card { width: 58px; height: 81px; }
+    .card.tapped { margin: 0 11px; }
+    .scroll-nav-btn { width: 28px; height: 42px; font-size: 15px; }
   }
 
   /* Card Visual */
   .card {
-    width: 72px; height: 101px; border-radius: 6px; position: relative;
+    width: 70px; height: 98px; border-radius: 6px; position: relative;
     background: #1e293b; border: 1px solid #475569; flex-shrink: 0;
     cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
     touch-action: none;
@@ -252,7 +381,7 @@
     padding: 3px 6px; font-size: 10px;
   }
   #ctxMenu {
-    display: none; position: fixed; z-index: 110; min-width: 215px; max-width: 92vw;
+    display: none; position: fixed; z-index: 110; min-width: 220px; max-width: 92vw;
     max-height: 82vh; overflow-y: auto;
     background: var(--panel); border: 1px solid var(--border);
     border-radius: 10px; padding: 6px; box-shadow: 0 16px 40px rgba(0,0,0,0.85);
@@ -271,8 +400,8 @@
 
   /* Card Zoom Modal (Tap-to-Close) & Desktop Hover Preview */
   #cardPreview {
-    display: none; position: fixed; right: 14px; bottom: 160px; z-index: 60;
-    width: 220px; border-radius: 10px; overflow: hidden;
+    display: none; position: fixed; right: 106px; bottom: 150px; z-index: 60;
+    width: 215px; border-radius: 10px; overflow: hidden;
     border: 2px solid var(--border); background: #000; pointer-events: none;
     box-shadow: 0 16px 40px rgba(0,0,0,0.8);
   }
@@ -307,9 +436,9 @@
   <div class="lobby-card">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
       <h1 class="lobby-title">Commander Tabletop Simulator</h1>
-      <span class="badge">BUILD v6</span>
+      <span class="badge">BUILD v8</span>
     </div>
-    <p class="lobby-sub">Mobile &amp; Desktop EDH / cEDH Table with Touch Drag-and-Drop Across All Zones, 3-Row Structured Board, Interactive Zones &amp; Solo Fish Bowl Mode.</p>
+    <p class="lobby-sub">MTGO &amp; Arena-Inspired EDH / cEDH Table with On-Field Interactive Deck, Graveyard, Exile &amp; Command Zone Stacks, 3-Row Structured Board, Touch Drag-and-Drop &amp; Solo Fish Bowl.</p>
 
     <div style="display:flex; gap:8px; margin-bottom:14px;">
       <input id="playerNameInput" type="text" placeholder="Your Display Name (e.g. Joe)" style="flex:1;" />
@@ -324,7 +453,7 @@
     <div class="lobby-grid">
       <div class="mode-box">
         <h3>Fish Bowl (Solo)</h3>
-        <p>Single-board goldfish mode. Load your deck, track turns, search library, and drag cards freely across zones.</p>
+        <p>Single-board goldfish mode with interactive on-field Deck, Graveyard, Exile &amp; Command stacks.</p>
         <button id="btnLaunchFishbowl" type="button" class="purple">Launch Fish Bowl</button>
       </div>
 
@@ -384,7 +513,6 @@
       <div>
         <strong id="handOwnerLabel">Seat 1 Hand</strong>
         <span id="handCountLabel" style="color:var(--muted); margin-left:6px;">(0)</span>
-        <span style="color:var(--muted); font-size:10px; margin-left:6px;">&bull; Drag cards here or onto zones</span>
       </div>
       <div style="display:flex; gap:5px; align-items:center;">
         <span id="seatSwitchWrap" style="display:flex; gap:4px; align-items:center;">
@@ -399,7 +527,11 @@
         <button id="btnMulliganHand" type="button" class="life-btn">Mull 7</button>
       </div>
     </div>
-    <div id="handCards"></div>
+    <div id="handScrollerWrap">
+      <button id="btnHandScrollLeft" type="button" class="scroll-nav-btn left" aria-label="Scroll Hand Left">&lsaquo;</button>
+      <div id="handCards"></div>
+      <button id="btnHandScrollRight" type="button" class="scroll-nav-btn right" aria-label="Scroll Hand Right">&rsaquo;</button>
+    </div>
   </div>
 </div>
 
@@ -478,7 +610,7 @@
   </div>
 </div>
 
-<!-- CARD ACTION / CONTEXT MENU (Works on Tap/Long-Press & Right-Click) -->
+<!-- CARD & ZONE ACTION / CONTEXT MENU -->
 <div id="ctxMenu"></div>
 
 <!-- DESKTOP HOVER PREVIEW (Fine Pointer Only) -->
@@ -518,7 +650,6 @@ let connections = [];
 let draggedCardInfo = null;
 let currentZoneModal = { seatIdx: 0, zone: 'library', limit: null };
 
-// Touch drag state
 let touchDrag = {
   active: false,
   moved: false,
@@ -541,6 +672,7 @@ function createDefaultSeat(idx, name) {
     life: 40,
     cmdTax: 0,
     cmdDamage: [0, 0, 0, 0],
+    playWithTopRevealed: false,
     library: [],
     hand: [],
     battlefield: [],
@@ -570,6 +702,47 @@ function classifyBoardRow(typeLine, name, meta) {
     return 'lands';
   }
   return 'misc';
+}
+
+/* Smooth & Hold-to-Scroll Helper for Floating Left/Right Buttons */
+function bindScrollButton(btn, getTargetEl, direction) {
+  if (!btn) return;
+  let holdTimer = null;
+  let holdInterval = null;
+
+  const stepScroll = () => {
+    const el = typeof getTargetEl === 'function' ? getTargetEl() : getTargetEl;
+    if (!el) return;
+    const step = Math.max(180, Math.round(el.clientWidth * 0.65));
+    el.scrollBy({ left: direction * step, behavior: 'smooth' });
+  };
+
+  const stopHold = () => {
+    clearTimeout(holdTimer);
+    clearInterval(holdInterval);
+    holdTimer = null;
+    holdInterval = null;
+  };
+
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    stepScroll();
+  });
+
+  btn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    stopHold();
+    holdTimer = setTimeout(() => {
+      holdInterval = setInterval(() => {
+        const el = typeof getTargetEl === 'function' ? getTargetEl() : getTargetEl;
+        if (el) el.scrollLeft += direction * 28;
+      }, 24);
+    }, 260);
+  });
+
+  btn.addEventListener('pointerup', stopHold);
+  btn.addEventListener('pointerleave', stopHold);
+  btn.addEventListener('pointercancel', stopHold);
 }
 
 function showTableScreen() {
@@ -945,6 +1118,7 @@ async function importDeckFromModal() {
   seat.commandZone = [];
   seat.cmdTax = 0;
   seat.life = 40;
+  seat.playWithTopRevealed = false;
   turnCount = 1;
 
   commanders.forEach(c => {
@@ -1019,6 +1193,16 @@ function drawCard(seatIdx) {
   const s = gameState.seats[seatIdx];
   if (!s || !s.library.length) return;
   s.hand.push(s.library.pop());
+  renderAll();
+  broadcastState();
+}
+
+function exileTopCards(seatIdx, count) {
+  const s = gameState.seats[seatIdx];
+  if (!s) return;
+  for (let i = 0; i < count && s.library.length; i++) {
+    s.exile.push(s.library.pop());
+  }
   renderAll();
   broadcastState();
 }
@@ -1172,28 +1356,105 @@ function rollDice() {
   alert(gameState.seats[activeSeat].name + ' rolled a d20: ' + val);
 }
 
+/* MTGO / Arena Style Pile Quick-Action Menu (Tap or Right-Click on Deck / GY / Exile / Cmd) */
+function openZonePileMenu(x, y, seatIdx, zone) {
+  hidePreview();
+  const seat = gameState.seats[seatIdx];
+  const menu = document.getElementById('ctxMenu');
+  const items = [];
+
+  if (zone === 'library') {
+    items.push({ label: 'Draw 1 Card', fn: () => drawCard(seatIdx) });
+    items.push({ label: 'Search / View Entire Library', fn: () => openZoneModal(seatIdx, 'library') });
+    items.push({ label: 'Scry / Look at Top 3', fn: () => openZoneModal(seatIdx, 'library', 3) });
+    items.push({ label: 'Look at Top Card', fn: () => openZoneModal(seatIdx, 'library', 1) });
+    items.push({ sep: true });
+    items.push({ label: 'Mill 1 Card', fn: () => millCards(seatIdx, 1) });
+    items.push({ label: 'Mill 3 Cards', fn: () => millCards(seatIdx, 3) });
+    items.push({ label: 'Exile Top Card (Impulse)', fn: () => exileTopCards(seatIdx, 1) });
+    items.push({ sep: true });
+    items.push({
+      label: seat.playWithTopRevealed ? '✓ Hide Top Card (Courser/Oracle)' : 'Reveal Top Card (Courser/Oracle)',
+      fn: () => {
+        seat.playWithTopRevealed = !seat.playWithTopRevealed;
+        renderAll();
+        broadcastState();
+      }
+    });
+    items.push({ label: 'Shuffle Library', fn: () => shuffleLibrary(seatIdx) });
+  } else if (zone === 'commandZone') {
+    items.push({ label: 'Open Command Zone', fn: () => openZoneModal(seatIdx, 'commandZone') });
+    if (seat.commandZone.length > 0) {
+      const cmd = seat.commandZone[0];
+      items.push({ label: `Cast ${cmd.name} (+${seat.cmdTax} tax)`, fn: () => moveCard(seatIdx, 'commandZone', cmd.id, 'battlefield') });
+      items.push({ label: `Put ${cmd.name} into Hand`, fn: () => moveCard(seatIdx, 'commandZone', cmd.id, 'hand') });
+    }
+  } else if (zone === 'graveyard') {
+    items.push({ label: `Browse Graveyard (${seat.graveyard.length})`, fn: () => openZoneModal(seatIdx, 'graveyard') });
+    if (seat.graveyard.length > 0) {
+      const topGY = seat.graveyard[seat.graveyard.length - 1];
+      items.push({ label: `Inspect Top: ${topGY.name}`, fn: () => openCardZoom(topGY.img) });
+      items.push({ label: `Return Top to Hand (${topGY.name})`, fn: () => moveCard(seatIdx, 'graveyard', topGY.id, 'hand') });
+      items.push({ label: `Play Top to Field (${topGY.name})`, fn: () => moveCard(seatIdx, 'graveyard', topGY.id, 'battlefield') });
+    }
+  } else if (zone === 'exile') {
+    items.push({ label: `Browse Exile (${seat.exile.length})`, fn: () => openZoneModal(seatIdx, 'exile') });
+    if (seat.exile.length > 0) {
+      const topEx = seat.exile[seat.exile.length - 1];
+      items.push({ label: `Inspect Top: ${topEx.name}`, fn: () => openCardZoom(topEx.img) });
+      items.push({ label: `Play Top from Exile (${topEx.name})`, fn: () => moveCard(seatIdx, 'exile', topEx.id, 'battlefield') });
+      items.push({ label: `Return Top to Hand (${topEx.name})`, fn: () => moveCard(seatIdx, 'exile', topEx.id, 'hand') });
+    }
+  }
+
+  const titleMap = { library: 'Library Actions', commandZone: 'Command Zone', graveyard: 'Graveyard Actions', exile: 'Exile Zone Actions' };
+  menu.innerHTML = `<div class="ctx-title"><span>${seat.name}: ${titleMap[zone] || zone}</span><span style="cursor:pointer;padding:0 4px;" id="ctxCloseBtn">&times;</span></div>`;
+  menu.querySelector('#ctxCloseBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    menu.style.display = 'none';
+  });
+
+  items.forEach(it => {
+    if (it.sep) {
+      const s = document.createElement('div');
+      s.className = 'ctx-sep';
+      menu.appendChild(s);
+      return;
+    }
+    const row = document.createElement('div');
+    row.className = 'ctx-item';
+    row.textContent = it.label;
+    row.addEventListener('click', () => { menu.style.display = 'none'; it.fn(); });
+    menu.appendChild(row);
+  });
+
+  menu.style.display = 'block';
+  const menuW = 230;
+  const menuH = Math.min(window.innerHeight * 0.8, 360);
+  menu.style.left = Math.max(8, Math.min(window.innerWidth - menuW - 8, x)) + 'px';
+  menu.style.top = Math.max(8, Math.min(window.innerHeight - menuH - 8, y)) + 'px';
+}
+
 /* Unified Drop Handler (Supports Both Desktop HTML5 Drag & Mobile Touch Drag) */
 function handleCardDropOnTarget(targetEl, seatIdx, fromZone, cardId) {
   if (!targetEl) return;
 
-  // 1. Hand Drawer -> return to activeSeat's hand (or card owner's hand)
   const handEl = targetEl.closest('#handDrawer');
   if (handEl) {
     const destSeat = roomMode === 'FISHBOWL' ? 0 : activeSeat;
     if (seatIdx === destSeat && fromZone !== 'hand') {
       moveCard(seatIdx, fromZone, cardId, 'hand');
     } else if (seatIdx !== destSeat) {
-      // Allow moving from any seat into that seat's hand
       moveCard(seatIdx, fromZone, cardId, 'hand');
     }
     return;
   }
 
-  // 2. Battlefield Lane (creatures / misc / lands)
-  const laneEl = targetEl.closest('.bf-lane');
+  const laneEl = targetEl.closest('.bf-lane, .bf-lane-wrap');
   if (laneEl) {
-    const targetSeat = parseInt(laneEl.getAttribute('data-seat'), 10);
-    const targetRow = laneEl.getAttribute('data-row');
+    const lane = laneEl.classList.contains('bf-lane') ? laneEl : laneEl.querySelector('.bf-lane');
+    const targetSeat = parseInt(lane.getAttribute('data-seat'), 10);
+    const targetRow = lane.getAttribute('data-row');
     if (targetSeat === seatIdx) {
       if (fromZone === 'battlefield') {
         setCardBoardRow(seatIdx, cardId, targetRow);
@@ -1204,11 +1465,11 @@ function handleCardDropOnTarget(targetEl, seatIdx, fromZone, cardId) {
     return;
   }
 
-  // 3. Zone Pill (Library, Command Zone, Graveyard, Exile, Hand)
-  const pillEl = targetEl.closest('.pill[data-zone]');
-  if (pillEl) {
-    const targetSeat = parseInt(pillEl.getAttribute('data-seat'), 10);
-    const targetZone = pillEl.getAttribute('data-zone');
+  // Supports both header pills and on-field physical zone stacks (.zone-pile)
+  const zoneTargetEl = targetEl.closest('.zone-pile[data-zone], .pill[data-zone]');
+  if (zoneTargetEl) {
+    const targetSeat = parseInt(zoneTargetEl.getAttribute('data-seat'), 10);
+    const targetZone = zoneTargetEl.getAttribute('data-zone');
     if (targetSeat === seatIdx && targetZone && targetZone !== fromZone) {
       if (targetZone === 'library') {
         moveCard(seatIdx, fromZone, cardId, 'libraryTop');
@@ -1230,7 +1491,7 @@ function highlightDropUnderPoint(x, y) {
   clearDropHighlights();
   const el = document.elementFromPoint(x, y);
   if (!el) return null;
-  const zoneTarget = el.closest('.bf-lane, #handDrawer, .pill[data-zone]');
+  const zoneTarget = el.closest('.bf-lane, #handDrawer, .zone-pile[data-zone], .pill[data-zone]');
   if (zoneTarget) zoneTarget.classList.add('drop-active');
   return zoneTarget;
 }
@@ -1250,7 +1511,6 @@ function initTouchDrag(card, seatIdx, zone, cardEl) {
     touchDrag.cardObj = card;
     touchDrag.sourceEl = cardEl;
 
-    // Long-press (450ms without dragging) opens full Card Action Menu on mobile
     clearTimeout(touchDrag.longPressTimer);
     touchDrag.longPressTimer = setTimeout(() => {
       if (touchDrag.active && !touchDrag.moved) {
@@ -1336,8 +1596,13 @@ function renderPod() {
     const focusBtnHtml = roomMode === 'FISHBOWL'
       ? ''
       : `<span class="pill focus-btn ${isFocused ? 'active' : ''}" data-seat="${idx}" title="Expand or exit single-player board view">
-           ${isFocused ? '&#8617; Show All 4' : '&#9974; Focus Board'}
+           ${isFocused ? '&#8617; All 4' : '&#9974; Focus'}
          </span>`;
+
+    const topCmd = seat.commandZone.length ? seat.commandZone[seat.commandZone.length - 1] : null;
+    const topLib = seat.library.length ? seat.library[seat.library.length - 1] : null;
+    const topGY = seat.graveyard.length ? seat.graveyard[seat.graveyard.length - 1] : null;
+    const topExile = seat.exile.length ? seat.exile[seat.exile.length - 1] : null;
 
     el.innerHTML = `
       <div class="seat-header">
@@ -1352,22 +1617,71 @@ function renderPod() {
           <button type="button" class="life-btn life-inc">+</button>
         </div>
         <div class="zone-pills">
-          <span class="pill zone-open" data-seat="${idx}" data-zone="library" title="Tap to Search / Drag card here for Top of Lib">Lib: ${seat.library.length}</span>
-          <span class="pill zone-open" data-seat="${idx}" data-zone="hand" title="Tap to View / Drag card here for Hand">Hand: ${seat.hand.length}</span>
-          <span class="pill cmd-pill zone-open" data-seat="${idx}" data-zone="commandZone" title="Tap to Cast / Drag card here for Cmd Zone">Cmd (+${seat.cmdTax}): ${seat.commandZone.length}</span>
-          <span class="pill zone-open" data-seat="${idx}" data-zone="graveyard" title="Tap to View / Drag card here for GY">GY: ${seat.graveyard.length}</span>
-          <span class="pill zone-open" data-seat="${idx}" data-zone="exile" title="Tap to View / Drag card here for Exile">Exile: ${seat.exile.length}</span>
+          <span class="pill zone-open" data-seat="${idx}" data-zone="hand">Hand: ${seat.hand.length}</span>
+          <span class="pill cmd-pill zone-open" data-seat="${idx}" data-zone="commandZone">Tax: +${seat.cmdTax}</span>
         </div>
       </div>
-      <div class="battlefield-structured">
-        <div class="bf-lane" data-row="creatures" data-seat="${idx}">
-          <span class="bf-lane-label">Front &bull; Creatures</span>
+
+      <div class="seat-board-body">
+        <div class="battlefield-structured">
+          <div class="bf-lane-wrap">
+            <button type="button" class="scroll-nav-btn left lane-scroll-left" aria-label="Scroll Creatures Left">&lsaquo;</button>
+            <div class="bf-lane" data-row="creatures" data-seat="${idx}">
+              <span class="bf-lane-label">Front &bull; Creatures</span>
+            </div>
+            <button type="button" class="scroll-nav-btn right lane-scroll-right" aria-label="Scroll Creatures Right">&rsaquo;</button>
+          </div>
+          <div class="bf-lane-wrap">
+            <button type="button" class="scroll-nav-btn left lane-scroll-left" aria-label="Scroll Misc Left">&lsaquo;</button>
+            <div class="bf-lane" data-row="misc" data-seat="${idx}">
+              <span class="bf-lane-label">Misc &bull; Artifacts / Enchantments / Walkers</span>
+            </div>
+            <button type="button" class="scroll-nav-btn right lane-scroll-right" aria-label="Scroll Misc Right">&rsaquo;</button>
+          </div>
+          <div class="bf-lane-wrap">
+            <button type="button" class="scroll-nav-btn left lane-scroll-left" aria-label="Scroll Lands Left">&lsaquo;</button>
+            <div class="bf-lane" data-row="lands" data-seat="${idx}">
+              <span class="bf-lane-label">Bottom &bull; Lands</span>
+            </div>
+            <button type="button" class="scroll-nav-btn right lane-scroll-right" aria-label="Scroll Lands Right">&rsaquo;</button>
+          </div>
         </div>
-        <div class="bf-lane" data-row="misc" data-seat="${idx}">
-          <span class="bf-lane-label">Misc &bull; Artifacts / Enchantments / Walkers</span>
-        </div>
-        <div class="bf-lane" data-row="lands" data-seat="${idx}">
-          <span class="bf-lane-label">Bottom &bull; Lands</span>
+
+        <!-- On-Field Interactive Zone Stack Dock (MTGO / MTGA Style) -->
+        <div class="field-zone-dock">
+          <div class="zone-pile cmd-pile" data-seat="${idx}" data-zone="commandZone" title="Tap to Open/Cast Commander • Long-press/Right-click for Actions • Drop card here">
+            ${topCmd ? `<img class="zone-pile-bg" src="${topCmd.img}" alt="" style="opacity:0.75;" />` : ''}
+            <div class="zone-pile-info">
+              <span class="zone-pile-title">Cmd (+${seat.cmdTax})</span>
+              <span class="zone-pile-count">${seat.commandZone.length}</span>
+            </div>
+          </div>
+
+          <div class="zone-pile lib-pile ${seat.playWithTopRevealed ? 'reveal-top' : ''}" data-seat="${idx}" data-zone="library" title="Tap to Search Library • Long-press/Right-click to Draw/Mill/Scry/Reveal Top • Drop card for Top">
+            ${seat.playWithTopRevealed && topLib
+              ? `<img class="zone-pile-bg" src="${topLib.img}" alt="" />`
+              : `<div class="lib-card-back"></div>`}
+            <div class="zone-pile-info">
+              <span class="zone-pile-title">${seat.playWithTopRevealed ? 'Deck (Top)' : 'Deck'}</span>
+              <span class="zone-pile-count">${seat.library.length}</span>
+            </div>
+          </div>
+
+          <div class="zone-pile gy-pile" data-seat="${idx}" data-zone="graveyard" title="Tap to Browse Graveyard • Long-press/Right-click for Quick Reanimate • Drop card here">
+            ${topGY ? `<img class="zone-pile-bg" src="${topGY.img}" alt="" style="opacity:0.65;" />` : ''}
+            <div class="zone-pile-info">
+              <span class="zone-pile-title">Graveyard</span>
+              <span class="zone-pile-count">${seat.graveyard.length}</span>
+            </div>
+          </div>
+
+          <div class="zone-pile exile-pile" data-seat="${idx}" data-zone="exile" title="Tap to Browse Exile • Long-press/Right-click to Play from Exile • Drop card here">
+            ${topExile ? `<img class="zone-pile-bg" src="${topExile.img}" alt="" style="opacity:0.65;" />` : ''}
+            <div class="zone-pile-info">
+              <span class="zone-pile-title">Exile</span>
+              <span class="zone-pile-count">${seat.exile.length}</span>
+            </div>
+          </div>
         </div>
       </div>
     `;
@@ -1381,9 +1695,10 @@ function renderPod() {
     }
     el.querySelector('.life-dec').addEventListener('click', () => adjustLife(idx, -1));
     el.querySelector('.life-inc').addEventListener('click', () => adjustLife(idx, 1));
+
+    // Wire header zone pills
     el.querySelectorAll('.zone-open').forEach(p => {
       p.addEventListener('click', () => openZoneModal(idx, p.getAttribute('data-zone')));
-      // Desktop HTML5 drop onto zone pills
       p.addEventListener('dragover', (e) => { e.preventDefault(); p.classList.add('drop-active'); });
       p.addEventListener('dragleave', () => p.classList.remove('drop-active'));
       p.addEventListener('drop', (e) => {
@@ -1395,8 +1710,56 @@ function renderPod() {
       });
     });
 
-    // Desktop HTML5 drop onto battlefield lanes
-    el.querySelectorAll('.bf-lane').forEach(lane => {
+    // Wire On-Field Physical Zone Piles (Deck, Graveyard, Exile, Command Zone)
+    el.querySelectorAll('.zone-pile').forEach(pile => {
+      const zName = pile.getAttribute('data-zone');
+      let pilePressTimer = null;
+
+      pile.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openZoneModal(idx, zName);
+      });
+
+      pile.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openZonePileMenu(e.clientX, e.clientY, idx, zName);
+      });
+
+      pile.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1) return;
+        const t = e.touches[0];
+        clearTimeout(pilePressTimer);
+        pilePressTimer = setTimeout(() => {
+          openZonePileMenu(t.clientX, t.clientY, idx, zName);
+        }, 420);
+      }, { passive: true });
+      pile.addEventListener('touchend', () => clearTimeout(pilePressTimer));
+      pile.addEventListener('touchmove', () => clearTimeout(pilePressTimer));
+
+      // Desktop HTML5 Drag-and-Drop onto on-field zone piles
+      pile.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        pile.classList.add('drop-active');
+      });
+      pile.addEventListener('dragleave', () => pile.classList.remove('drop-active'));
+      pile.addEventListener('drop', (e) => {
+        e.preventDefault();
+        pile.classList.remove('drop-active');
+        if (!draggedCardInfo) return;
+        handleCardDropOnTarget(pile, draggedCardInfo.seatIdx, draggedCardInfo.zone, draggedCardInfo.cardId);
+        draggedCardInfo = null;
+      });
+    });
+
+    // Wire floating left/right scroll buttons + HTML5 drop on every battlefield row
+    el.querySelectorAll('.bf-lane-wrap').forEach(wrap => {
+      const lane = wrap.querySelector('.bf-lane');
+      const leftBtn = wrap.querySelector('.lane-scroll-left');
+      const rightBtn = wrap.querySelector('.lane-scroll-right');
+      bindScrollButton(leftBtn, lane, -1);
+      bindScrollButton(rightBtn, lane, 1);
+
       lane.addEventListener('dragover', (e) => {
         e.preventDefault();
         lane.classList.add('drag-over');
@@ -1460,7 +1823,6 @@ function createCardEl(card, seatIdx, zone, enableTouchDrag) {
     initTouchDrag(card, seatIdx, zone, div);
   }
 
-  // Only show hover preview on true mouse devices so mobile taps never leave a stuck overlay
   div.addEventListener('pointerenter', (e) => {
     if (e.pointerType === 'mouse' && isFinePointer()) showPreview(card.img);
   });
@@ -1555,7 +1917,7 @@ function openContextMenu(x, y, seatIdx, zone, card) {
   });
 
   menu.style.display = 'block';
-  const menuW = 220;
+  const menuW = 225;
   const menuH = Math.min(window.innerHeight * 0.8, 380);
   menu.style.left = Math.max(8, Math.min(window.innerWidth - menuW - 8, x)) + 'px';
   menu.style.top = Math.max(8, Math.min(window.innerHeight - menuH - 8, y)) + 'px';
@@ -1810,7 +2172,11 @@ function wireControls() {
     renderZoneModalList();
   });
 
-  // Hand Drawer Desktop HTML5 Drop Zone (Return cards from battlefield/zones back to Hand)
+  // Floating Left/Right Scroll Buttons on Hand Drawer
+  bindScrollButton(document.getElementById('btnHandScrollLeft'), () => document.getElementById('handCards'), -1);
+  bindScrollButton(document.getElementById('btnHandScrollRight'), () => document.getElementById('handCards'), 1);
+
+  // Hand Drawer Desktop HTML5 Drop Zone
   const handDrawer = document.getElementById('handDrawer');
   if (handDrawer) {
     handDrawer.addEventListener('dragover', (e) => {
