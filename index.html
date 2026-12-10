@@ -35,11 +35,14 @@
     cursor: pointer; transition: 0.15s;
   }
   button:hover { background: #243046; border-color: #3d4f70; }
+  button:disabled { opacity: 0.42; cursor: not-allowed; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.primary:hover { background: var(--accent-hover); }
   button.success { background: var(--success); border-color: var(--success); color: #052e16; }
   button.purple { background: rgba(168,85,247,0.22); border-color: var(--purple); color: #e9d5ff; }
   button.purple:hover { background: rgba(168,85,247,0.35); }
+  button.warning { background: rgba(245,158,11,0.22); border-color: var(--warning); color: #fde68a; }
+  button.warning:hover { background: rgba(245,158,11,0.36); }
   button.danger { background: rgba(239,68,68,0.16); border-color: var(--danger); color: #fca5a5; }
   button.active-pill { background: var(--accent); border-color: var(--accent); color: #fff; }
   input, textarea, select {
@@ -91,6 +94,22 @@
   }
   .badge.live { background: rgba(16,185,129,0.18); color: #6ee7b7; border-color: rgba(16,185,129,0.4); }
   .badge.fish { background: rgba(168,85,247,0.22); color: #e9d5ff; border-color: rgba(168,85,247,0.45); }
+  .badge.lock { background: rgba(239,68,68,0.16); color: #fca5a5; border-color: rgba(239,68,68,0.35); }
+  .badge.perm { background: rgba(16,185,129,0.18); color: #6ee7b7; border-color: rgba(16,185,129,0.45); }
+  .badge.delegated { background: rgba(245,158,11,0.2); color: #fde68a; border-color: rgba(245,158,11,0.45); }
+
+  /* Active Temporary Control Banner */
+  #controlAlertBar {
+    display: none;
+    background: linear-gradient(90deg, rgba(245,158,11,0.22), rgba(16,185,129,0.22));
+    border-bottom: 1px solid rgba(245,158,11,0.45);
+    padding: 4px 10px;
+    font-size: 12px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
 
   /* 4-Seat Pod Grid + Single-Player Focus + Fishbowl Mode */
   #podGrid {
@@ -108,12 +127,16 @@
   #podGrid.focus-mode .seat { display: none; }
   #podGrid.focus-mode .seat.focused-seat { display: flex; border-color: var(--accent); }
   .seat.active-turn { border-color: var(--gold); box-shadow: inset 0 0 0 1px rgba(234,179,8,0.35); }
+  .seat.controlled-temp { border-color: var(--success); box-shadow: inset 0 0 0 1px rgba(16,185,129,0.35); }
+  .seat.seat-locked .battlefield-structured {
+    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.14);
+  }
   .seat-header {
     display: flex; align-items: center; justify-content: space-between;
     padding: 4px 8px; background: var(--panel-alt); border-bottom: 1px solid var(--border);
     gap: 6px; flex-wrap: nowrap; overflow-x: auto; flex-shrink: 0;
   }
-  .seat-name { font-weight: 700; font-size: 12px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .seat-name { font-weight: 700; font-size: 12px; display: flex; align-items: center; gap: 5px; white-space: nowrap; }
   .life-ctrl { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
   .life-val {
     font-size: 14px; font-weight: 800; min-width: 28px; text-align: center;
@@ -130,9 +153,12 @@
   .pill.drop-active { border-color: var(--success) !important; background: rgba(16,185,129,0.28) !important; color: #fff; transform: scale(1.06); }
   .pill.focus-btn { border-color: rgba(59,130,246,0.5); color: #93c5fd; font-weight: 700; }
   .pill.focus-btn.active { background: var(--accent); color: #fff; }
+  .pill.perm-btn { border-color: rgba(245,158,11,0.55); color: #fde68a; font-weight: 700; }
+  .pill.return-btn { border-color: rgba(16,185,129,0.65); color: #6ee7b7; background: rgba(16,185,129,0.18); font-weight: 700; }
+  .pill.return-btn:hover { background: var(--success); color: #052e16; }
   .pill.cmd-pill { border-color: rgba(234,179,8,0.45); color: #fde047; }
 
-  /* MTGA / MTGO Style Field Layout: Left 3-Row Battlefield + Right Interactive Zone Dock (Cmd, Deck, GY, Exile) */
+  /* MTGA / MTGO Style Field Layout: Left 3-Row Battlefield + Right Interactive Zone Dock */
   .seat-board-body {
     flex: 1; display: flex; flex-direction: row; min-height: 0; overflow: hidden;
   }
@@ -213,12 +239,12 @@
     object-fit: cover; opacity: 0.42; pointer-events: none;
   }
   .zone-pile.reveal-top .zone-pile-bg {
-    opacity: 0.85;
+    opacity: 0.88;
   }
   .zone-pile-info {
     position: relative; z-index: 2;
     text-align: center; padding: 2px 4px;
-    background: rgba(9, 12, 18, 0.72);
+    background: rgba(9, 12, 18, 0.76);
     border-radius: 4px; width: 92%;
   }
   .zone-pile-title {
@@ -227,10 +253,6 @@
   }
   .zone-pile-count {
     font-size: 13px; font-weight: 900; color: #f8fafc; display: block; line-height: 1.15;
-  }
-  .zone-pile-sub {
-    font-size: 8px; color: #93c5fd; display: block; white-space: nowrap;
-    overflow: hidden; text-overflow: ellipsis;
   }
   .lib-card-back {
     position: absolute; inset: 3px; border-radius: 5px; pointer-events: none;
@@ -288,6 +310,22 @@
   }
   #handCards::-webkit-scrollbar { display: none; }
 
+  /* Face-Down Hidden Card Back in Private Hand */
+  .card.hidden-card {
+    cursor: default;
+    background:
+      radial-gradient(circle at center, rgba(59,130,246,0.22) 0%, rgba(15,23,42,0.96) 72%),
+      repeating-linear-gradient(45deg, rgba(255,255,255,0.03) 0px, rgba(255,255,255,0.03) 4px, transparent 4px, transparent 8px);
+    border: 1px solid #334155;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .hidden-card-emblem {
+    font-size: 10px; font-weight: 800; letter-spacing: 0.08em;
+    color: #64748b; text-transform: uppercase;
+    border: 1px solid #334155; padding: 3px 6px; border-radius: 4px;
+    background: rgba(9, 12, 18, 0.65);
+  }
+
   /* Landscape Mobile Compact Optimization */
   @media (orientation: landscape) and (max-height: 500px) {
     #topbar { height: 34px; padding: 0 6px; }
@@ -324,6 +362,7 @@
     transition: transform 0.14s, box-shadow 0.14s;
     overflow: hidden; box-shadow: 0 4px 10px rgba(0,0,0,0.5);
   }
+  .card.read-only-card { cursor: pointer; }
   @media (hover: hover) and (pointer: fine) {
     .card:hover { transform: translateY(-4px) scale(1.04); z-index: 10; border-color: var(--accent); }
     .card.tapped:hover { transform: rotate(90deg) scale(1.04); }
@@ -368,6 +407,15 @@
     display: flex; justify-content: space-between; align-items: center;
     margin-bottom: 12px; border-bottom: 1px solid var(--border); padding-bottom: 8px; gap: 8px;
   }
+  .perm-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--panel-alt); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; flex-wrap: wrap;
+  }
+  .perm-toggles { display: flex; gap: 6px; flex-wrap: wrap; }
+  .perm-toggle-btn { font-size: 11px; padding: 5px 9px; }
+  .perm-toggle-btn.on { background: rgba(16,185,129,0.22); border-color: var(--success); color: #6ee7b7; }
+  .perm-toggle-btn.ctrl-on { background: rgba(245,158,11,0.24); border-color: var(--warning); color: #fde68a; }
   .zone-card-wrap {
     display: flex; flex-direction: column; align-items: center; gap: 4px;
     background: var(--panel-alt); border: 1px solid var(--border);
@@ -397,6 +445,15 @@
   }
   .ctx-item:hover, .ctx-item:active { background: var(--accent); color: #fff; }
   .ctx-sep { height: 1px; background: var(--border); margin: 4px 0; }
+
+  /* Toast Notification */
+  #toastBanner {
+    display: none; position: fixed; top: 48px; left: 50%; transform: translateX(-50%);
+    z-index: 140; background: #1e293b; color: #f8fafc;
+    border: 1px solid var(--accent); border-radius: 999px;
+    padding: 6px 16px; font-size: 12px; font-weight: 600;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.75); pointer-events: none;
+  }
 
   /* Card Zoom Modal (Tap-to-Close) & Desktop Hover Preview */
   #cardPreview {
@@ -436,9 +493,9 @@
   <div class="lobby-card">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
       <h1 class="lobby-title">Commander Tabletop Simulator</h1>
-      <span class="badge">BUILD v8</span>
+      <span class="badge">BUILD v10</span>
     </div>
-    <p class="lobby-sub">MTGO &amp; Arena-Inspired EDH / cEDH Table with On-Field Interactive Deck, Graveyard, Exile &amp; Command Zone Stacks, 3-Row Structured Board, Touch Drag-and-Drop &amp; Solo Fish Bowl.</p>
+    <p class="lobby-sub">EDH / cEDH Virtual Table with Seat-Exclusive Board &amp; Zone Ownership, Temporary Control Delegation &amp; Return, Private Hidden Hands/Decks, On-Field Zone Stacks &amp; Solo Fish Bowl.</p>
 
     <div style="display:flex; gap:8px; margin-bottom:14px;">
       <input id="playerNameInput" type="text" placeholder="Your Display Name (e.g. Joe)" style="flex:1;" />
@@ -459,13 +516,13 @@
 
       <div class="mode-box">
         <h3>Local 4-Seat Pod</h3>
-        <p>Full 4-seat table with single-player board focus toggle. Control all 4 decks on mobile or desktop.</p>
+        <p>Pass-and-play or solo multi-deck testing on one device with full access to all 4 seats.</p>
         <button id="btnLaunchLocal" type="button" class="primary">Launch 4-Seat Pod</button>
       </div>
 
       <div class="mode-box">
         <h3>Online Multiplayer</h3>
-        <p>Live WebRTC PeerJS room sync on direct hosts with automatic fallback to POD1 State Code Sync.</p>
+        <p>Exclusive seat control: only the seated player controls their board and zones until they grant temporary control to another player (who can return it anytime).</p>
         <div style="display:flex; gap:6px;">
           <input id="roomCodeInput" type="text" maxlength="6" placeholder="ROOM6" style="width:84px; text-transform:uppercase; font-weight:700;" />
           <button id="btnJoinRoom" type="button" class="success" style="flex:1;">Join</button>
@@ -483,6 +540,7 @@
   <div id="topbar">
     <div class="top-group">
       <span id="roomBadge" class="badge">LOCAL POD</span>
+      <span id="mySeatBadge" class="badge" style="display:none;">My Seat: S1</span>
       <span id="turnCounterBadge" class="badge" style="background:rgba(234,179,8,0.16); color:#fde047; border-color:rgba(234,179,8,0.35);">Turn 1</span>
       <div id="podViewControls" style="display:flex; align-items:center; gap:4px;">
         <button id="btnViewAll" type="button" class="life-btn active-pill">All 4</button>
@@ -497,6 +555,7 @@
       <button id="btnNextTurn" type="button">Next Turn &rarr;</button>
     </div>
     <div class="top-group">
+      <button id="btnPermissions" type="button" style="border-color:rgba(245,158,11,0.55); color:#fde68a;">&#128274; Control &amp; Reveals</button>
       <button id="btnCreateToken" type="button">+ Token</button>
       <button id="btnScryTop" type="button">Scry / Top</button>
       <button id="btnRollDice" type="button">d20</button>
@@ -506,6 +565,12 @@
     </div>
   </div>
 
+  <!-- ACTIVE TEMPORARY CONTROL DELEGATION BAR -->
+  <div id="controlAlertBar">
+    <span id="controlAlertText"></span>
+    <button id="btnControlAlertAction" type="button" class="success" style="padding:3px 10px; font-size:11px;">Return Control</button>
+  </div>
+
   <div id="podGrid"></div>
 
   <div id="handDrawer" data-drop-zone="hand">
@@ -513,6 +578,7 @@
       <div>
         <strong id="handOwnerLabel">Seat 1 Hand</strong>
         <span id="handCountLabel" style="color:var(--muted); margin-left:6px;">(0)</span>
+        <span id="handPrivacyBadge" class="badge lock" style="display:none; margin-left:6px;">Private</span>
       </div>
       <div style="display:flex; gap:5px; align-items:center;">
         <span id="seatSwitchWrap" style="display:flex; gap:4px; align-items:center;">
@@ -521,6 +587,7 @@
           <button type="button" class="life-btn view-seat-btn" data-seat="2">S3</button>
           <button type="button" class="life-btn view-seat-btn" data-seat="3">S4</button>
         </span>
+        <button id="btnRevealMyHandAll" type="button" class="life-btn" style="display:none; border-color:rgba(245,158,11,0.55); color:#fde68a;">Reveal Hand to Table</button>
         <button id="btnSearchLibHand" type="button" class="life-btn">Search Lib</button>
         <button id="btnShuffleHand" type="button" class="life-btn">Shuffle</button>
         <button id="btnMillTopHand" type="button" class="life-btn">Mill 1</button>
@@ -532,6 +599,29 @@
       <div id="handCards"></div>
       <button id="btnHandScrollRight" type="button" class="scroll-nav-btn right" aria-label="Scroll Hand Right">&rsaquo;</button>
     </div>
+  </div>
+</div>
+
+<!-- SEAT CONTROL & VISIBILITY MANAGER MODAL -->
+<div id="permModal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-header">
+      <strong id="permModalTitle">Seat Control &amp; Visibility</strong>
+      <button type="button" class="close-modal-btn" data-modal="permModal">&times;</button>
+    </div>
+    <p style="font-size:12px; color:var(--muted); margin-top:0; line-height:1.45;">
+      Each seated player has exclusive control of their board and zones. You can grant <strong>Temporary Control</strong> of your seat (including your board, hand, deck, graveyard, exile, and command zone) to another player—that player holds full control until they click <strong>Return Control</strong> (or you reclaim it). You can also grant view-only access to your hand or deck.
+    </p>
+    <div id="activeDelegationBox" style="display:none; background:rgba(245,158,11,0.14); border:1px solid var(--warning); border-radius:8px; padding:10px 12px; margin-bottom:12px; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+      <span id="activeDelegationLabel" style="font-size:12px; color:#fde68a; font-weight:700;"></span>
+      <button id="btnReclaimOwnSeat" type="button" class="warning">Reclaim My Seat Control</button>
+    </div>
+    <div style="display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
+      <button id="btnToggleTableHandReveal" type="button">Reveal My Hand to All Seats</button>
+      <button id="btnToggleTableTopReveal" type="button">Reveal Top of My Deck to All Seats</button>
+      <button id="btnRevokeAllPerms" type="button" class="danger">Reset All &amp; Reclaim Control</button>
+    </div>
+    <div id="permSeatsList"></div>
   </div>
 </div>
 
@@ -625,6 +715,9 @@
 <!-- TOUCH DRAG FLOATING GHOST -->
 <div id="dragGhost"><img id="dragGhostImg" src="" alt="" /></div>
 
+<!-- TOAST NOTIFICATION -->
+<div id="toastBanner"></div>
+
 <!-- DIAGNOSTIC BANNER -->
 <div id="diagBanner"></div>
 
@@ -639,7 +732,8 @@ window.onerror = function(msg, src, line) {
 
 const isFinePointer = () => window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
-let activeSeat = 0;
+let mySeat = 0;       // The seat occupied by this client
+let activeSeat = 0;   // The seat currently being viewed in the bottom hand drawer
 let focusedSeat = null;
 let turnSeat = 0;
 let turnCount = 1;
@@ -649,6 +743,7 @@ let peer = null;
 let connections = [];
 let draggedCardInfo = null;
 let currentZoneModal = { seatIdx: 0, zone: 'library', limit: null };
+let toastTimer = null;
 
 let touchDrag = {
   active: false,
@@ -673,6 +768,13 @@ function createDefaultSeat(idx, name) {
     cmdTax: 0,
     cmdDamage: [0, 0, 0, 0],
     playWithTopRevealed: false,
+    handRevealedToAll: false,
+    // Exclusive temporary control: null = seated owner controls their own board & zones;
+    // number (0..3) = that seat temporarily holds exclusive control until they return it (or owner reclaims).
+    controlledBy: null,
+    // View-only permissions granted by the seated owner
+    handViewers: [],
+    deckViewers: [],
     library: [],
     hand: [],
     battlefield: [],
@@ -690,6 +792,91 @@ let gameState = {
     createDefaultSeat(3, 'Seat 4')
   ]
 };
+
+function showToast(msg) {
+  const t = document.getElementById('toastBanner');
+  if (!t) return;
+  t.textContent = msg;
+  t.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.style.display = 'none'; }, 2600);
+}
+
+/* Exclusive Seat Control & Temporary Delegation Helpers */
+function isMultiplayerLockedMode() {
+  return roomMode === 'ONLINE' || roomMode === 'SYNC';
+}
+
+function getEffectiveController(seatIdx) {
+  const seat = gameState.seats[seatIdx];
+  if (!seat) return seatIdx;
+  return (seat.controlledBy !== null && seat.controlledBy !== undefined) ? seat.controlledBy : seatIdx;
+}
+
+function canControlSeat(seatIdx) {
+  if (!isMultiplayerLockedMode()) return true;
+  return getEffectiveController(seatIdx) === mySeat;
+}
+
+function canViewHand(seatIdx) {
+  if (!isMultiplayerLockedMode()) return true;
+  if (seatIdx === mySeat) return true;
+  if (canControlSeat(seatIdx)) return true; // Temporary controller sees all zones of the controlled player
+  const seat = gameState.seats[seatIdx];
+  if (!seat) return false;
+  if (seat.handRevealedToAll) return true;
+  if (Array.isArray(seat.handViewers) && seat.handViewers.includes(mySeat)) return true;
+  return false;
+}
+
+function canViewDeck(seatIdx) {
+  if (!isMultiplayerLockedMode()) return true;
+  if (seatIdx === mySeat) return true;
+  if (canControlSeat(seatIdx)) return true; // Temporary controller can search/view the controlled player's deck
+  const seat = gameState.seats[seatIdx];
+  if (!seat) return false;
+  if (Array.isArray(seat.deckViewers) && seat.deckViewers.includes(mySeat)) return true;
+  return false;
+}
+
+function assertSeatControl(seatIdx) {
+  if (canControlSeat(seatIdx)) return true;
+  const seat = gameState.seats[seatIdx];
+  const controllerIdx = getEffectiveController(seatIdx);
+  const controllerName = gameState.seats[controllerIdx] ? gameState.seats[controllerIdx].name : ('Seat ' + (controllerIdx + 1));
+  if (seatIdx === mySeat && seat && seat.controlledBy !== null) {
+    showToast(`Temporary control of your seat is currently held by ${controllerName}.`);
+  } else {
+    showToast(`Locked: Only ${controllerName} currently has control of ${seat ? seat.name : 'this seat'}.`);
+  }
+  return false;
+}
+
+function grantTemporaryControlTo(targetSeatIdx) {
+  const mine = gameState.seats[mySeat];
+  if (!mine || targetSeatIdx === mySeat) return;
+  mine.controlledBy = targetSeatIdx;
+  const targetName = gameState.seats[targetSeatIdx] ? gameState.seats[targetSeatIdx].name : ('Seat ' + (targetSeatIdx + 1));
+  renderAll();
+  broadcastState();
+  showToast(`Granted temporary control of your board & zones to ${targetName}.`);
+}
+
+function returnControlOfSeat(seatIdx) {
+  const seat = gameState.seats[seatIdx];
+  if (!seat) return;
+  if (seat.controlledBy !== mySeat && seatIdx !== mySeat) return;
+  const wasReclaimed = seatIdx === mySeat;
+  seat.controlledBy = null;
+  if (activeSeat === seatIdx && wasReclaimed === false) {
+    activeSeat = mySeat;
+  }
+  renderAll();
+  broadcastState();
+  showToast(wasReclaimed
+    ? 'Reclaimed full control of your board and zones.'
+    : `Returned control of ${seat.name}'s board and zones.`);
+}
 
 function uid() {
   return 'c_' + Math.random().toString(36).slice(2, 10);
@@ -753,15 +940,64 @@ function showTableScreen() {
 
 function applyModeChrome() {
   const isFish = roomMode === 'FISHBOWL';
+  const isMulti = isMultiplayerLockedMode();
   document.getElementById('podViewControls').style.display = isFish ? 'none' : 'flex';
   document.getElementById('seatSwitchWrap').style.display = isFish ? 'none' : 'flex';
   document.getElementById('btnCmdDmg').style.display = isFish ? 'none' : 'inline-block';
+  document.getElementById('btnPermissions').style.display = isMulti ? 'inline-block' : 'none';
+  document.getElementById('btnRevealMyHandAll').style.display = isMulti ? 'inline-block' : 'none';
+  const myBadge = document.getElementById('mySeatBadge');
+  if (isMulti) {
+    myBadge.style.display = 'inline-block';
+    myBadge.textContent = 'You: S' + (mySeat + 1);
+  } else {
+    myBadge.style.display = 'none';
+  }
   document.getElementById('turnCounterBadge').textContent = 'Turn ' + turnCount;
+  updateControlAlertBar();
+}
+
+function updateControlAlertBar() {
+  const bar = document.getElementById('controlAlertBar');
+  const txt = document.getElementById('controlAlertText');
+  const btn = document.getElementById('btnControlAlertAction');
+  if (!isMultiplayerLockedMode()) {
+    bar.style.display = 'none';
+    return;
+  }
+
+  // Case 1: Another player granted me temporary control of their seat
+  const controlledByMeIdx = gameState.seats.findIndex((s, i) => i !== mySeat && s.controlledBy === mySeat);
+  if (controlledByMeIdx !== -1) {
+    const targetSeat = gameState.seats[controlledByMeIdx];
+    bar.style.display = 'flex';
+    txt.innerHTML = `<strong>Temporary Control Active:</strong> You currently control <strong>${targetSeat.name}</strong> (Seat ${controlledByMeIdx + 1})'s board and all zones.`;
+    btn.className = 'success';
+    btn.textContent = `Return Control to ${targetSeat.name}`;
+    btn.onclick = () => returnControlOfSeat(controlledByMeIdx);
+    return;
+  }
+
+  // Case 2: I granted temporary control of my own seat to another player
+  const mySeatObj = gameState.seats[mySeat];
+  if (mySeatObj && mySeatObj.controlledBy !== null && mySeatObj.controlledBy !== mySeat) {
+    const holder = gameState.seats[mySeatObj.controlledBy];
+    const holderName = holder ? holder.name : ('Seat ' + (mySeatObj.controlledBy + 1));
+    bar.style.display = 'flex';
+    txt.innerHTML = `<strong>Seat Delegated:</strong> <strong>${holderName}</strong> temporarily controls your board and zones until they return control.`;
+    btn.className = 'warning';
+    btn.textContent = 'Reclaim My Control';
+    btn.onclick = () => returnControlOfSeat(mySeat);
+    return;
+  }
+
+  bar.style.display = 'none';
 }
 
 function launchFishbowl() {
   const nameEl = document.getElementById('playerNameInput');
   const customName = nameEl ? nameEl.value.trim() : '';
+  mySeat = 0;
   activeSeat = 0;
   focusedSeat = 0;
   turnSeat = 0;
@@ -783,11 +1019,12 @@ function launchLocalPod() {
   const nameEl = document.getElementById('playerNameInput');
   const seatEl = document.getElementById('seatSelect');
   const customName = nameEl ? nameEl.value.trim() : '';
-  activeSeat = seatEl ? (parseInt(seatEl.value, 10) || 0) : 0;
+  mySeat = seatEl ? (parseInt(seatEl.value, 10) || 0) : 0;
+  activeSeat = mySeat;
   focusedSeat = null;
   turnCount = 1;
-  if (customName && gameState.seats[activeSeat]) {
-    gameState.seats[activeSeat].name = customName;
+  if (customName && gameState.seats[mySeat]) {
+    gameState.seats[mySeat].name = customName;
   }
   roomMode = 'LOCAL';
   const badge = document.getElementById('roomBadge');
@@ -806,9 +1043,10 @@ function showNetBanner(msg) {
 
 function joinOrHostRoom(isHost) {
   const customName = document.getElementById('playerNameInput').value.trim();
-  activeSeat = parseInt(document.getElementById('seatSelect').value, 10) || 0;
+  mySeat = parseInt(document.getElementById('seatSelect').value, 10) || 0;
+  activeSeat = mySeat;
   focusedSeat = null;
-  if (customName) gameState.seats[activeSeat].name = customName;
+  if (customName) gameState.seats[mySeat].name = customName;
 
   let code = document.getElementById('roomCodeInput').value.trim().toUpperCase();
   if (isHost || !code) {
@@ -857,15 +1095,21 @@ function joinOrHostRoom(isHost) {
         if (!settled) {
           settled = true;
           clearTimeout(fallbackTimer);
-          launchLocalPod();
+          roomMode = 'SYNC';
           document.getElementById('roomBadge').textContent = 'ROOM ' + roomCode + ' (SYNC)';
+          applyModeChrome();
+          showTableScreen();
+          renderAll();
         }
       });
     } catch (err) {
       if (!settled) {
         settled = true;
         clearTimeout(fallbackTimer);
-        launchLocalPod();
+        roomMode = 'SYNC';
+        applyModeChrome();
+        showTableScreen();
+        renderAll();
       }
     }
   };
@@ -873,8 +1117,11 @@ function joinOrHostRoom(isHost) {
     if (!settled) {
       settled = true;
       clearTimeout(fallbackTimer);
-      launchLocalPod();
+      roomMode = 'SYNC';
       document.getElementById('roomBadge').textContent = 'ROOM ' + roomCode + ' (SYNC)';
+      applyModeChrome();
+      showTableScreen();
+      renderAll();
     }
   };
   document.head.appendChild(script);
@@ -888,7 +1135,23 @@ function setupPeerConn(conn) {
   conn.on('data', (msg) => {
     if (msg && msg.type === 'STATE' && msg.payload) {
       restoreImagesAfterSync(msg.payload);
-      gameState = msg.payload;
+      msg.payload.seats.forEach((inc, i) => {
+        inc.handViewers = inc.handViewers || [];
+        inc.deckViewers = inc.deckViewers || [];
+        if (inc.controlledBy === undefined) inc.controlledBy = null;
+
+        if (i !== mySeat) {
+          gameState.seats[i] = inc;
+        } else {
+          // If another player currently holds temporary control of mySeat, accept their board/zone actions
+          // (including when they return control back to null)
+          if (gameState.seats[mySeat].controlledBy !== null) {
+            gameState.seats[mySeat] = inc;
+          } else {
+            gameState.seats[mySeat].cmdDamage = inc.cmdDamage;
+          }
+        }
+      });
       renderAll();
     }
   });
@@ -1092,7 +1355,11 @@ async function fetchScryfallMetadata(uniqueNames, onProgress) {
 async function importDeckFromModal() {
   const raw = document.getElementById('decklistInput').value.trim();
   if (!raw) return;
-  const seatIdx = roomMode === 'FISHBOWL' ? 0 : (parseInt(document.getElementById('importSeatSelect').value, 10) || 0);
+  const seatIdx = roomMode === 'FISHBOWL'
+    ? 0
+    : (isMultiplayerLockedMode() ? mySeat : (parseInt(document.getElementById('importSeatSelect').value, 10) || 0));
+  if (!assertSeatControl(seatIdx)) return;
+
   const btn = document.getElementById('importSubmitBtn');
   const pWrap = document.getElementById('progressWrap');
   const pFill = document.getElementById('progressFill');
@@ -1119,6 +1386,7 @@ async function importDeckFromModal() {
   seat.cmdTax = 0;
   seat.life = 40;
   seat.playWithTopRevealed = false;
+  seat.handRevealedToAll = false;
   turnCount = 1;
 
   commanders.forEach(c => {
@@ -1188,8 +1456,9 @@ function updateFocusButtons() {
   });
 }
 
-/* Gameplay & Zone Actions */
+/* Gameplay & Zone Actions (Enforcing Exclusive Seat Control) */
 function drawCard(seatIdx) {
+  if (!assertSeatControl(seatIdx)) return;
   const s = gameState.seats[seatIdx];
   if (!s || !s.library.length) return;
   s.hand.push(s.library.pop());
@@ -1198,6 +1467,7 @@ function drawCard(seatIdx) {
 }
 
 function exileTopCards(seatIdx, count) {
+  if (!assertSeatControl(seatIdx)) return;
   const s = gameState.seats[seatIdx];
   if (!s) return;
   for (let i = 0; i < count && s.library.length; i++) {
@@ -1208,6 +1478,7 @@ function exileTopCards(seatIdx, count) {
 }
 
 function millCards(seatIdx, count) {
+  if (!assertSeatControl(seatIdx)) return;
   const s = gameState.seats[seatIdx];
   if (!s) return;
   for (let i = 0; i < count && s.library.length; i++) {
@@ -1218,6 +1489,7 @@ function millCards(seatIdx, count) {
 }
 
 function shuffleLibrary(seatIdx) {
+  if (!assertSeatControl(seatIdx)) return;
   const s = gameState.seats[seatIdx];
   if (!s) return;
   shuffleArray(s.library);
@@ -1226,6 +1498,7 @@ function shuffleLibrary(seatIdx) {
 }
 
 function mulliganHand(seatIdx) {
+  if (!assertSeatControl(seatIdx)) return;
   const s = gameState.seats[seatIdx];
   if (!s) return;
   s.library.push(...s.hand);
@@ -1237,6 +1510,7 @@ function mulliganHand(seatIdx) {
 }
 
 function untapAll(seatIdx) {
+  if (!assertSeatControl(seatIdx)) return;
   const s = gameState.seats[seatIdx];
   if (!s) return;
   s.battlefield.forEach(c => c.tapped = false);
@@ -1249,6 +1523,16 @@ function nextTurn() {
     turnCount += 1;
     untapAll(0);
     drawCard(0);
+  } else if (isMultiplayerLockedMode()) {
+    turnSeat = (turnSeat + 1) % 4;
+    if (turnSeat === 0) turnCount += 1;
+    if (canControlSeat(turnSeat)) {
+      untapAll(turnSeat);
+      drawCard(turnSeat);
+    } else {
+      renderAll();
+      broadcastState();
+    }
   } else {
     turnSeat = (turnSeat + 1) % 4;
     if (turnSeat === 0) turnCount += 1;
@@ -1259,12 +1543,14 @@ function nextTurn() {
 }
 
 function adjustLife(seatIdx, delta) {
+  if (!assertSeatControl(seatIdx)) return;
   gameState.seats[seatIdx].life += delta;
   renderAll();
   broadcastState();
 }
 
 function moveCard(seatIdx, fromZone, cardId, toZone, targetRow) {
+  if (!assertSeatControl(seatIdx)) return;
   hidePreview();
   const s = gameState.seats[seatIdx];
   if (!s || !s[fromZone]) return;
@@ -1302,6 +1588,7 @@ function moveCard(seatIdx, fromZone, cardId, toZone, targetRow) {
 }
 
 function setCardBoardRow(seatIdx, cardId, newRow) {
+  if (!assertSeatControl(seatIdx)) return;
   hidePreview();
   const c = gameState.seats[seatIdx].battlefield.find(x => x.id === cardId);
   if (c) {
@@ -1312,6 +1599,7 @@ function setCardBoardRow(seatIdx, cardId, newRow) {
 }
 
 function toggleTap(seatIdx, cardId) {
+  if (!assertSeatControl(seatIdx)) return;
   hidePreview();
   const c = gameState.seats[seatIdx].battlefield.find(x => x.id === cardId);
   if (c) {
@@ -1322,6 +1610,7 @@ function toggleTap(seatIdx, cardId) {
 }
 
 function adjustCounters(seatIdx, cardId, delta) {
+  if (!assertSeatControl(seatIdx)) return;
   const c = gameState.seats[seatIdx].battlefield.find(x => x.id === cardId);
   if (c) {
     c.counters = Math.max(0, (c.counters || 0) + delta);
@@ -1331,6 +1620,7 @@ function adjustCounters(seatIdx, cardId, delta) {
 }
 
 function createToken(seatIdx) {
+  if (!assertSeatControl(seatIdx)) return;
   const name = prompt('Token Name & P/T (e.g. Construct 0/0, Treasure, or Saproling 1/1):', 'Construct 0/0');
   if (!name) return;
   const isArtifact = /\b(treasure|clue|food|blood|map|powerstone|thopter|servo|construct|golem|myr)\b/i.test(name);
@@ -1346,69 +1636,164 @@ function createToken(seatIdx) {
 }
 
 function scryTopCards() {
+  if (!assertSeatControl(activeSeat)) return;
   const n = parseInt(prompt('How many top cards of your library do you want to look at / scry?', '3'), 10);
   if (!n || n < 1) return;
   openZoneModal(activeSeat, 'library', n);
 }
 
 function rollDice() {
+  const seat = gameState.seats[mySeat] || gameState.seats[activeSeat];
   const val = Math.floor(Math.random() * 20) + 1;
-  alert(gameState.seats[activeSeat].name + ' rolled a d20: ' + val);
+  alert(seat.name + ' rolled a d20: ' + val);
 }
 
-/* MTGO / Arena Style Pile Quick-Action Menu (Tap or Right-Click on Deck / GY / Exile / Cmd) */
+/* Control Delegation & Visibility Manager Modal (Owned by mySeat) */
+function openPermissionsModal() {
+  const owner = gameState.seats[mySeat];
+  document.getElementById('permModalTitle').textContent = `${owner.name} (Seat ${mySeat + 1}) — Temporary Control & Visibility`;
+
+  const delBox = document.getElementById('activeDelegationBox');
+  const delLabel = document.getElementById('activeDelegationLabel');
+  if (owner.controlledBy !== null && owner.controlledBy !== mySeat) {
+    const holder = gameState.seats[owner.controlledBy];
+    delBox.style.display = 'flex';
+    delLabel.textContent = `Temporary control is currently held by ${holder ? holder.name : ('Seat ' + (owner.controlledBy + 1))}.`;
+  } else {
+    delBox.style.display = 'none';
+  }
+
+  const btnHandAll = document.getElementById('btnToggleTableHandReveal');
+  const btnTopAll = document.getElementById('btnToggleTableTopReveal');
+  btnHandAll.classList.toggle('active-pill', Boolean(owner.handRevealedToAll));
+  btnHandAll.textContent = owner.handRevealedToAll ? '✓ Hand Revealed to All' : 'Reveal My Hand to All Seats';
+  btnTopAll.classList.toggle('active-pill', Boolean(owner.playWithTopRevealed));
+  btnTopAll.textContent = owner.playWithTopRevealed ? '✓ Top of Deck Revealed' : 'Reveal Top of My Deck to All';
+
+  const list = document.getElementById('permSeatsList');
+  list.innerHTML = '';
+
+  gameState.seats.forEach((other, idx) => {
+    if (idx === mySeat) return;
+    const canHand = owner.handViewers.includes(idx);
+    const canDeck = owner.deckViewers.includes(idx);
+    const isTempController = owner.controlledBy === idx;
+
+    const row = document.createElement('div');
+    row.className = 'perm-row';
+    row.innerHTML = `
+      <div>
+        <strong>${other.name}</strong> <span style="color:var(--muted); font-size:11px;">(Seat ${idx + 1})</span>
+      </div>
+      <div class="perm-toggles">
+        <button type="button" class="perm-toggle-btn ${isTempController ? 'ctrl-on' : ''}" data-action="tempCtrl">
+          ${isTempController ? '✓ Holds Temp Control' : 'Grant Temp Control'}
+        </button>
+        <button type="button" class="perm-toggle-btn ${canHand ? 'on' : ''}" data-perm="handViewers">
+          ${canHand ? '✓ Can See Hand' : 'View Hand Only'}
+        </button>
+        <button type="button" class="perm-toggle-btn ${canDeck ? 'on' : ''}" data-perm="deckViewers">
+          ${canDeck ? '✓ Can See Deck' : 'View Deck Only'}
+        </button>
+      </div>
+    `;
+
+    row.querySelector('[data-action="tempCtrl"]').addEventListener('click', () => {
+      if (owner.controlledBy === idx) {
+        returnControlOfSeat(mySeat);
+      } else {
+        grantTemporaryControlTo(idx);
+      }
+      openPermissionsModal();
+    });
+
+    row.querySelectorAll('.perm-toggle-btn[data-perm]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-perm');
+        const arr = owner[key];
+        const pos = arr.indexOf(idx);
+        if (pos === -1) arr.push(idx);
+        else arr.splice(pos, 1);
+        openPermissionsModal();
+        renderAll();
+        broadcastState();
+      });
+    });
+
+    list.appendChild(row);
+  });
+
+  document.getElementById('permModal').style.display = 'flex';
+}
+
+/* MTGO / Arena Style Pile Quick-Action Menu (Respects Exclusive Control) */
 function openZonePileMenu(x, y, seatIdx, zone) {
   hidePreview();
   const seat = gameState.seats[seatIdx];
+  const hasCtrl = canControlSeat(seatIdx);
   const menu = document.getElementById('ctxMenu');
   const items = [];
 
   if (zone === 'library') {
-    items.push({ label: 'Draw 1 Card', fn: () => drawCard(seatIdx) });
-    items.push({ label: 'Search / View Entire Library', fn: () => openZoneModal(seatIdx, 'library') });
-    items.push({ label: 'Scry / Look at Top 3', fn: () => openZoneModal(seatIdx, 'library', 3) });
-    items.push({ label: 'Look at Top Card', fn: () => openZoneModal(seatIdx, 'library', 1) });
-    items.push({ sep: true });
-    items.push({ label: 'Mill 1 Card', fn: () => millCards(seatIdx, 1) });
-    items.push({ label: 'Mill 3 Cards', fn: () => millCards(seatIdx, 3) });
-    items.push({ label: 'Exile Top Card (Impulse)', fn: () => exileTopCards(seatIdx, 1) });
-    items.push({ sep: true });
-    items.push({
-      label: seat.playWithTopRevealed ? '✓ Hide Top Card (Courser/Oracle)' : 'Reveal Top Card (Courser/Oracle)',
-      fn: () => {
-        seat.playWithTopRevealed = !seat.playWithTopRevealed;
-        renderAll();
-        broadcastState();
+    if (hasCtrl) {
+      items.push({ label: 'Draw 1 Card', fn: () => drawCard(seatIdx) });
+    }
+    if (canViewDeck(seatIdx)) {
+      items.push({ label: 'Search / View Entire Library', fn: () => openZoneModal(seatIdx, 'library') });
+      if (hasCtrl) {
+        items.push({ label: 'Scry / Look at Top 3', fn: () => openZoneModal(seatIdx, 'library', 3) });
+        items.push({ label: 'Look at Top Card', fn: () => openZoneModal(seatIdx, 'library', 1) });
       }
-    });
-    items.push({ label: 'Shuffle Library', fn: () => shuffleLibrary(seatIdx) });
+    } else {
+      items.push({ label: '🔒 Library Private (Permission Required)', fn: () => showToast(`${seat.name} has not granted deck visibility or control.`) });
+    }
+    if (hasCtrl) {
+      items.push({ sep: true });
+      items.push({ label: 'Mill 1 Card', fn: () => millCards(seatIdx, 1) });
+      items.push({ label: 'Mill 3 Cards', fn: () => millCards(seatIdx, 3) });
+      items.push({ label: 'Exile Top Card (Impulse)', fn: () => exileTopCards(seatIdx, 1) });
+      items.push({ sep: true });
+      items.push({
+        label: seat.playWithTopRevealed ? '✓ Hide Top Card (Courser/Oracle)' : 'Reveal Top Card to Table',
+        fn: () => {
+          seat.playWithTopRevealed = !seat.playWithTopRevealed;
+          renderAll();
+          broadcastState();
+        }
+      });
+      items.push({ label: 'Shuffle Library', fn: () => shuffleLibrary(seatIdx) });
+    }
   } else if (zone === 'commandZone') {
     items.push({ label: 'Open Command Zone', fn: () => openZoneModal(seatIdx, 'commandZone') });
-    if (seat.commandZone.length > 0) {
+    if (hasCtrl && seat.commandZone.length > 0) {
       const cmd = seat.commandZone[0];
       items.push({ label: `Cast ${cmd.name} (+${seat.cmdTax} tax)`, fn: () => moveCard(seatIdx, 'commandZone', cmd.id, 'battlefield') });
       items.push({ label: `Put ${cmd.name} into Hand`, fn: () => moveCard(seatIdx, 'commandZone', cmd.id, 'hand') });
     }
   } else if (zone === 'graveyard') {
-    items.push({ label: `Browse Graveyard (${seat.graveyard.length})`, fn: () => openZoneModal(seatIdx, 'graveyard') });
+    items.push({ label: `Browse Public Graveyard (${seat.graveyard.length})`, fn: () => openZoneModal(seatIdx, 'graveyard') });
     if (seat.graveyard.length > 0) {
       const topGY = seat.graveyard[seat.graveyard.length - 1];
       items.push({ label: `Inspect Top: ${topGY.name}`, fn: () => openCardZoom(topGY.img) });
-      items.push({ label: `Return Top to Hand (${topGY.name})`, fn: () => moveCard(seatIdx, 'graveyard', topGY.id, 'hand') });
-      items.push({ label: `Play Top to Field (${topGY.name})`, fn: () => moveCard(seatIdx, 'graveyard', topGY.id, 'battlefield') });
+      if (hasCtrl) {
+        items.push({ label: `Return Top to Hand (${topGY.name})`, fn: () => moveCard(seatIdx, 'graveyard', topGY.id, 'hand') });
+        items.push({ label: `Play Top to Field (${topGY.name})`, fn: () => moveCard(seatIdx, 'graveyard', topGY.id, 'battlefield') });
+      }
     }
   } else if (zone === 'exile') {
-    items.push({ label: `Browse Exile (${seat.exile.length})`, fn: () => openZoneModal(seatIdx, 'exile') });
+    items.push({ label: `Browse Public Exile (${seat.exile.length})`, fn: () => openZoneModal(seatIdx, 'exile') });
     if (seat.exile.length > 0) {
       const topEx = seat.exile[seat.exile.length - 1];
       items.push({ label: `Inspect Top: ${topEx.name}`, fn: () => openCardZoom(topEx.img) });
-      items.push({ label: `Play Top from Exile (${topEx.name})`, fn: () => moveCard(seatIdx, 'exile', topEx.id, 'battlefield') });
-      items.push({ label: `Return Top to Hand (${topEx.name})`, fn: () => moveCard(seatIdx, 'exile', topEx.id, 'hand') });
+      if (hasCtrl) {
+        items.push({ label: `Play Top from Exile (${topEx.name})`, fn: () => moveCard(seatIdx, 'exile', topEx.id, 'battlefield') });
+        items.push({ label: `Return Top to Hand (${topEx.name})`, fn: () => moveCard(seatIdx, 'exile', topEx.id, 'hand') });
+      }
     }
   }
 
-  const titleMap = { library: 'Library Actions', commandZone: 'Command Zone', graveyard: 'Graveyard Actions', exile: 'Exile Zone Actions' };
-  menu.innerHTML = `<div class="ctx-title"><span>${seat.name}: ${titleMap[zone] || zone}</span><span style="cursor:pointer;padding:0 4px;" id="ctxCloseBtn">&times;</span></div>`;
+  const titleMap = { library: 'Library', commandZone: 'Command Zone', graveyard: 'Graveyard', exile: 'Exile' };
+  menu.innerHTML = `<div class="ctx-title"><span>${seat.name}: ${titleMap[zone] || zone}${hasCtrl ? '' : ' (View Only)'}</span><span style="cursor:pointer;padding:0 4px;" id="ctxCloseBtn">&times;</span></div>`;
   menu.querySelector('#ctxCloseBtn').addEventListener('click', (e) => {
     e.stopPropagation();
     menu.style.display = 'none';
@@ -1429,22 +1814,20 @@ function openZonePileMenu(x, y, seatIdx, zone) {
   });
 
   menu.style.display = 'block';
-  const menuW = 230;
+  const menuW = 240;
   const menuH = Math.min(window.innerHeight * 0.8, 360);
   menu.style.left = Math.max(8, Math.min(window.innerWidth - menuW - 8, x)) + 'px';
   menu.style.top = Math.max(8, Math.min(window.innerHeight - menuH - 8, y)) + 'px';
 }
 
-/* Unified Drop Handler (Supports Both Desktop HTML5 Drag & Mobile Touch Drag) */
+/* Unified Drop Handler (Enforces Exclusive Seat Control) */
 function handleCardDropOnTarget(targetEl, seatIdx, fromZone, cardId) {
   if (!targetEl) return;
+  if (!assertSeatControl(seatIdx)) return;
 
   const handEl = targetEl.closest('#handDrawer');
   if (handEl) {
-    const destSeat = roomMode === 'FISHBOWL' ? 0 : activeSeat;
-    if (seatIdx === destSeat && fromZone !== 'hand') {
-      moveCard(seatIdx, fromZone, cardId, 'hand');
-    } else if (seatIdx !== destSeat) {
+    if (fromZone !== 'hand') {
       moveCard(seatIdx, fromZone, cardId, 'hand');
     }
     return;
@@ -1461,11 +1844,12 @@ function handleCardDropOnTarget(targetEl, seatIdx, fromZone, cardId) {
       } else {
         moveCard(seatIdx, fromZone, cardId, 'battlefield', targetRow);
       }
+    } else {
+      showToast('You can only move cards within the seat you currently control.');
     }
     return;
   }
 
-  // Supports both header pills and on-field physical zone stacks (.zone-pile)
   const zoneTargetEl = targetEl.closest('.zone-pile[data-zone], .pill[data-zone]');
   if (zoneTargetEl) {
     const targetSeat = parseInt(zoneTargetEl.getAttribute('data-seat'), 10);
@@ -1497,6 +1881,8 @@ function highlightDropUnderPoint(x, y) {
 }
 
 function initTouchDrag(card, seatIdx, zone, cardEl) {
+  const hasCtrl = canControlSeat(seatIdx);
+
   cardEl.addEventListener('touchstart', (e) => {
     if (e.touches.length !== 1) return;
     hidePreview();
@@ -1522,6 +1908,7 @@ function initTouchDrag(card, seatIdx, zone, cardEl) {
 
   cardEl.addEventListener('touchmove', (e) => {
     if (!touchDrag.active || e.touches.length !== 1) return;
+    if (!hasCtrl) return;
     const t = e.touches[0];
     const dx = t.clientX - touchDrag.startX;
     const dy = t.clientY - touchDrag.startY;
@@ -1552,7 +1939,7 @@ function initTouchDrag(card, seatIdx, zone, cardEl) {
     document.getElementById('dragGhost').style.display = 'none';
     clearDropHighlights();
 
-    if (wasMoved && e.changedTouches && e.changedTouches.length) {
+    if (wasMoved && hasCtrl && e.changedTouches && e.changedTouches.length) {
       e.preventDefault();
       const t = e.changedTouches[0];
       const targetEl = document.elementFromPoint(t.clientX, t.clientY);
@@ -1573,6 +1960,7 @@ function initTouchDrag(card, seatIdx, zone, cardEl) {
 /* Rendering */
 function renderAll() {
   hidePreview();
+  updateControlAlertBar();
   updateFocusButtons();
   renderPod();
   renderHand();
@@ -1588,16 +1976,50 @@ function renderPod() {
   gameState.seats.forEach((seat, idx) => {
     if (roomMode === 'FISHBOWL' && idx !== 0) return;
     const isFocused = effectiveFocus === idx;
+    const hasCtrl = canControlSeat(idx);
+    const controllerIdx = getEffectiveController(idx);
+    const controllerName = gameState.seats[controllerIdx] ? gameState.seats[controllerIdx].name : ('S' + (controllerIdx + 1));
+
+    const isMine = isMultiplayerLockedMode() && idx === mySeat;
+    const isTempControlledByMe = isMultiplayerLockedMode() && idx !== mySeat && hasCtrl;
+    const isMySeatDelegatedOut = isMine && seat.controlledBy !== null && seat.controlledBy !== mySeat;
+
     const el = document.createElement('div');
     el.className = 'seat'
       + (turnSeat === idx ? ' active-turn' : '')
-      + (isFocused ? ' focused-seat' : '');
+      + (isFocused ? ' focused-seat' : '')
+      + (isTempControlledByMe ? ' controlled-temp' : '')
+      + (!hasCtrl ? ' seat-locked' : '');
 
     const focusBtnHtml = roomMode === 'FISHBOWL'
       ? ''
       : `<span class="pill focus-btn ${isFocused ? 'active' : ''}" data-seat="${idx}" title="Expand or exit single-player board view">
            ${isFocused ? '&#8617; All 4' : '&#9974; Focus'}
          </span>`;
+
+    let statusBadgeHtml = '';
+    if (isMultiplayerLockedMode()) {
+      if (isMine && !isMySeatDelegatedOut) {
+        statusBadgeHtml = `<span class="badge">YOU</span>`;
+      } else if (isMySeatDelegatedOut) {
+        statusBadgeHtml = `<span class="badge delegated">CTRL &rarr; ${controllerName}</span>`;
+      } else if (isTempControlledByMe) {
+        statusBadgeHtml = `<span class="badge perm">TEMP CONTROL</span>`;
+      } else if (seat.controlledBy !== null) {
+        statusBadgeHtml = `<span class="badge lock">&#128274; ${controllerName}</span>`;
+      } else {
+        statusBadgeHtml = `<span class="badge lock">&#128274;</span>`;
+      }
+    }
+
+    let actionPillHtml = '';
+    if (isMultiplayerLockedMode()) {
+      if (isTempControlledByMe) {
+        actionPillHtml = `<span class="pill return-btn" data-return-seat="${idx}" title="Return temporary control back to ${seat.name}">Return Control</span>`;
+      } else if (isMine) {
+        actionPillHtml = `<span class="pill perm-btn" data-seat="${idx}" title="Grant temporary control or visibility of your seat to another player">Control / Share</span>`;
+      }
+    }
 
     const topCmd = seat.commandZone.length ? seat.commandZone[seat.commandZone.length - 1] : null;
     const topLib = seat.library.length ? seat.library[seat.library.length - 1] : null;
@@ -1608,16 +2030,18 @@ function renderPod() {
       <div class="seat-header">
         <div class="seat-name">
           <span>${seat.name}</span>
+          ${statusBadgeHtml}
           ${turnSeat === idx ? '<span class="badge live">TURN</span>' : ''}
           ${focusBtnHtml}
+          ${actionPillHtml}
         </div>
         <div class="life-ctrl">
-          <button type="button" class="life-btn life-dec">-</button>
+          <button type="button" class="life-btn life-dec" ${hasCtrl ? '' : 'disabled'}>-</button>
           <span class="life-val">${seat.life}</span>
-          <button type="button" class="life-btn life-inc">+</button>
+          <button type="button" class="life-btn life-inc" ${hasCtrl ? '' : 'disabled'}>+</button>
         </div>
         <div class="zone-pills">
-          <span class="pill zone-open" data-seat="${idx}" data-zone="hand">Hand: ${seat.hand.length}</span>
+          <span class="pill zone-open" data-seat="${idx}" data-zone="hand">Hand: ${seat.hand.length}${canViewHand(idx) ? '' : ' 🔒'}</span>
           <span class="pill cmd-pill zone-open" data-seat="${idx}" data-zone="commandZone">Tax: +${seat.cmdTax}</span>
         </div>
       </div>
@@ -1649,7 +2073,7 @@ function renderPod() {
 
         <!-- On-Field Interactive Zone Stack Dock (MTGO / MTGA Style) -->
         <div class="field-zone-dock">
-          <div class="zone-pile cmd-pile" data-seat="${idx}" data-zone="commandZone" title="Tap to Open/Cast Commander • Long-press/Right-click for Actions • Drop card here">
+          <div class="zone-pile cmd-pile" data-seat="${idx}" data-zone="commandZone">
             ${topCmd ? `<img class="zone-pile-bg" src="${topCmd.img}" alt="" style="opacity:0.75;" />` : ''}
             <div class="zone-pile-info">
               <span class="zone-pile-title">Cmd (+${seat.cmdTax})</span>
@@ -1657,17 +2081,17 @@ function renderPod() {
             </div>
           </div>
 
-          <div class="zone-pile lib-pile ${seat.playWithTopRevealed ? 'reveal-top' : ''}" data-seat="${idx}" data-zone="library" title="Tap to Search Library • Long-press/Right-click to Draw/Mill/Scry/Reveal Top • Drop card for Top">
+          <div class="zone-pile lib-pile ${seat.playWithTopRevealed ? 'reveal-top' : ''}" data-seat="${idx}" data-zone="library">
             ${seat.playWithTopRevealed && topLib
               ? `<img class="zone-pile-bg" src="${topLib.img}" alt="" />`
               : `<div class="lib-card-back"></div>`}
             <div class="zone-pile-info">
-              <span class="zone-pile-title">${seat.playWithTopRevealed ? 'Deck (Top)' : 'Deck'}</span>
+              <span class="zone-pile-title">${seat.playWithTopRevealed ? 'Deck (Top)' : (canViewDeck(idx) ? 'Deck' : 'Deck 🔒')}</span>
               <span class="zone-pile-count">${seat.library.length}</span>
             </div>
           </div>
 
-          <div class="zone-pile gy-pile" data-seat="${idx}" data-zone="graveyard" title="Tap to Browse Graveyard • Long-press/Right-click for Quick Reanimate • Drop card here">
+          <div class="zone-pile gy-pile" data-seat="${idx}" data-zone="graveyard">
             ${topGY ? `<img class="zone-pile-bg" src="${topGY.img}" alt="" style="opacity:0.65;" />` : ''}
             <div class="zone-pile-info">
               <span class="zone-pile-title">Graveyard</span>
@@ -1675,7 +2099,7 @@ function renderPod() {
             </div>
           </div>
 
-          <div class="zone-pile exile-pile" data-seat="${idx}" data-zone="exile" title="Tap to Browse Exile • Long-press/Right-click to Play from Exile • Drop card here">
+          <div class="zone-pile exile-pile" data-seat="${idx}" data-zone="exile">
             ${topExile ? `<img class="zone-pile-bg" src="${topExile.img}" alt="" style="opacity:0.65;" />` : ''}
             <div class="zone-pile-info">
               <span class="zone-pile-title">Exile</span>
@@ -1693,13 +2117,38 @@ function renderPod() {
         toggleSeatFocus(idx);
       });
     }
+    const permBtn = el.querySelector('.perm-btn');
+    if (permBtn) {
+      permBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openPermissionsModal();
+      });
+    }
+    const returnBtn = el.querySelector('.return-btn');
+    if (returnBtn) {
+      returnBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        returnControlOfSeat(idx);
+      });
+    }
     el.querySelector('.life-dec').addEventListener('click', () => adjustLife(idx, -1));
     el.querySelector('.life-inc').addEventListener('click', () => adjustLife(idx, 1));
 
     // Wire header zone pills
     el.querySelectorAll('.zone-open').forEach(p => {
-      p.addEventListener('click', () => openZoneModal(idx, p.getAttribute('data-zone')));
-      p.addEventListener('dragover', (e) => { e.preventDefault(); p.classList.add('drop-active'); });
+      const zName = p.getAttribute('data-zone');
+      p.addEventListener('click', () => {
+        if (zName === 'hand') {
+          switchViewingSeat(idx);
+        } else {
+          openZoneModal(idx, zName);
+        }
+      });
+      p.addEventListener('dragover', (e) => {
+        if (!hasCtrl) return;
+        e.preventDefault();
+        p.classList.add('drop-active');
+      });
       p.addEventListener('dragleave', () => p.classList.remove('drop-active'));
       p.addEventListener('drop', (e) => {
         e.preventDefault();
@@ -1717,6 +2166,10 @@ function renderPod() {
 
       pile.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (zName === 'library' && !canViewDeck(idx)) {
+          showToast(`🔒 ${seat.name}'s library is hidden until they grant visibility or temporary control.`);
+          return;
+        }
         openZoneModal(idx, zName);
       });
 
@@ -1737,8 +2190,8 @@ function renderPod() {
       pile.addEventListener('touchend', () => clearTimeout(pilePressTimer));
       pile.addEventListener('touchmove', () => clearTimeout(pilePressTimer));
 
-      // Desktop HTML5 Drag-and-Drop onto on-field zone piles
       pile.addEventListener('dragover', (e) => {
+        if (!hasCtrl) return;
         e.preventDefault();
         pile.classList.add('drop-active');
       });
@@ -1761,6 +2214,7 @@ function renderPod() {
       bindScrollButton(rightBtn, lane, 1);
 
       lane.addEventListener('dragover', (e) => {
+        if (!hasCtrl) return;
         e.preventDefault();
         lane.classList.add('drag-over');
       });
@@ -1793,10 +2247,63 @@ function renderPod() {
 function renderHand() {
   const seat = gameState.seats[activeSeat];
   if (!seat) return;
+  const visible = canViewHand(activeSeat);
+  const controllable = canControlSeat(activeSeat);
+
   document.getElementById('handOwnerLabel').textContent = seat.name + ' Hand';
   document.getElementById('handCountLabel').textContent = '(' + seat.hand.length + ')';
+
+  const privBadge = document.getElementById('handPrivacyBadge');
+  if (isMultiplayerLockedMode()) {
+    privBadge.style.display = 'inline-block';
+    if (activeSeat === mySeat && controllable) {
+      privBadge.className = seat.handRevealedToAll || seat.handViewers.length ? 'badge perm' : 'badge';
+      privBadge.textContent = seat.handRevealedToAll
+        ? 'Revealed to Table'
+        : (seat.handViewers.length ? `Shared (${seat.handViewers.length})` : 'Private (Yours)');
+    } else if (activeSeat !== mySeat && controllable) {
+      privBadge.className = 'badge perm';
+      privBadge.textContent = 'Temp Control';
+    } else if (visible) {
+      privBadge.className = 'badge perm';
+      privBadge.textContent = 'Revealed to You';
+    } else {
+      privBadge.className = 'badge lock';
+      privBadge.textContent = '🔒 Hidden';
+    }
+  } else {
+    privBadge.style.display = 'none';
+  }
+
+  ['btnShuffleHand', 'btnMillTopHand', 'btnMulliganHand'].forEach(id => {
+    const b = document.getElementById(id);
+    if (b) b.disabled = !controllable;
+  });
+  const searchBtn = document.getElementById('btnSearchLibHand');
+  if (searchBtn) searchBtn.disabled = !canViewDeck(activeSeat);
+
+  const revealHandBtn = document.getElementById('btnRevealMyHandAll');
+  if (revealHandBtn && isMultiplayerLockedMode()) {
+    const mine = gameState.seats[mySeat];
+    revealHandBtn.classList.toggle('active-pill', Boolean(mine.handRevealedToAll));
+    revealHandBtn.textContent = mine.handRevealedToAll ? '✓ Hand Revealed' : 'Reveal Hand';
+  }
+
   const container = document.getElementById('handCards');
   container.innerHTML = '';
+
+  if (!visible) {
+    for (let i = 0; i < seat.hand.length; i++) {
+      const back = document.createElement('div');
+      back.className = 'card hidden-card';
+      back.innerHTML = '<span class="hidden-card-emblem">HIDDEN</span>';
+      back.addEventListener('click', () => {
+        showToast(`🔒 ${seat.name}'s hand is private until they reveal it or grant control.`);
+      });
+      container.appendChild(back);
+    }
+    return;
+  }
 
   seat.hand.forEach(card => {
     container.appendChild(createCardEl(card, activeSeat, 'hand', true));
@@ -1804,20 +2311,26 @@ function renderHand() {
 }
 
 function createCardEl(card, seatIdx, zone, enableTouchDrag) {
+  const hasCtrl = canControlSeat(seatIdx);
   const div = document.createElement('div');
-  div.className = 'card' + (card.tapped ? ' tapped' : '') + (card.isCommander ? ' commander-badge' : '');
-  div.draggable = true;
+  div.className = 'card'
+    + (card.tapped ? ' tapped' : '')
+    + (card.isCommander ? ' commander-badge' : '')
+    + (!hasCtrl ? ' read-only-card' : '');
+  div.draggable = hasCtrl;
   div.innerHTML = `<img src="${card.img}" alt="${card.name}" />` +
     (card.counters > 0 ? `<div class="card-counters"><span class="counter-chip">+${card.counters}</span></div>` : '');
 
-  div.addEventListener('dragstart', () => {
-    hidePreview();
-    draggedCardInfo = { seatIdx, zone, cardId: card.id };
-  });
-  div.addEventListener('dragend', () => {
-    draggedCardInfo = null;
-    clearDropHighlights();
-  });
+  if (hasCtrl) {
+    div.addEventListener('dragstart', () => {
+      hidePreview();
+      draggedCardInfo = { seatIdx, zone, cardId: card.id };
+    });
+    div.addEventListener('dragend', () => {
+      draggedCardInfo = null;
+      clearDropHighlights();
+    });
+  }
 
   if (enableTouchDrag) {
     initTouchDrag(card, seatIdx, zone, div);
@@ -1833,6 +2346,10 @@ function createCardEl(card, seatIdx, zone, enableTouchDrag) {
   div.addEventListener('click', (e) => {
     e.stopPropagation();
     hidePreview();
+    if (!hasCtrl) {
+      openCardZoom(card.img);
+      return;
+    }
     if (zone === 'hand') {
       moveCard(seatIdx, 'hand', card.id, 'battlefield');
     } else if (zone === 'battlefield') {
@@ -1855,46 +2372,57 @@ function createCardEl(card, seatIdx, zone, enableTouchDrag) {
 
 function openContextMenu(x, y, seatIdx, zone, card) {
   hidePreview();
+  const hasCtrl = canControlSeat(seatIdx);
+  const controllerIdx = getEffectiveController(seatIdx);
+  const controllerName = gameState.seats[controllerIdx] ? gameState.seats[controllerIdx].name : ('Seat ' + (controllerIdx + 1));
   const menu = document.getElementById('ctxMenu');
   const items = [];
 
   items.push({ label: '🔍 Inspect Full Card', fn: () => openCardZoom(card.img) });
-  items.push({ sep: true });
 
-  if (zone === 'battlefield') {
-    items.push({ label: card.tapped ? 'Untap' : 'Tap', fn: () => toggleTap(seatIdx, card.id) });
-    items.push({ label: '+1 Counter', fn: () => adjustCounters(seatIdx, card.id, 1) });
-    items.push({ label: '-1 Counter', fn: () => adjustCounters(seatIdx, card.id, -1) });
+  if (!hasCtrl) {
     items.push({ sep: true });
-    items.push({ label: 'Move to Front (Creatures)', fn: () => setCardBoardRow(seatIdx, card.id, 'creatures') });
-    items.push({ label: 'Move to Misc (Art/Ench)', fn: () => setCardBoardRow(seatIdx, card.id, 'misc') });
-    items.push({ label: 'Move to Bottom (Lands)', fn: () => setCardBoardRow(seatIdx, card.id, 'lands') });
-    items.push({ sep: true });
+    items.push({
+      label: `🔒 Controlled by ${controllerName}`,
+      fn: () => showToast(`Only ${controllerName} can act on ${gameState.seats[seatIdx].name}'s cards right now.`)
+    });
   } else {
-    items.push({ label: 'Play to Battlefield (Auto)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield') });
-    items.push({ label: 'Play to Front (Creatures)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'creatures') });
-    items.push({ label: 'Play to Misc (Art/Ench)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'misc') });
-    items.push({ label: 'Play to Bottom (Lands)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'lands') });
     items.push({ sep: true });
-  }
-
-  if (zone !== 'hand') items.push({ label: 'Return to Hand', fn: () => moveCard(seatIdx, zone, card.id, 'hand') });
-  if (zone !== 'graveyard') items.push({ label: 'Move to Graveyard', fn: () => moveCard(seatIdx, zone, card.id, 'graveyard') });
-  if (zone !== 'exile') items.push({ label: 'Move to Exile', fn: () => moveCard(seatIdx, zone, card.id, 'exile') });
-  if (card.isCommander && zone !== 'commandZone') {
-    items.push({ label: 'Send to Command Zone', fn: () => moveCard(seatIdx, zone, card.id, 'commandZone') });
-  }
-  items.push({ label: 'Put on Top of Library', fn: () => moveCard(seatIdx, zone, card.id, 'libraryTop') });
-  items.push({ label: 'Put on Bottom of Library', fn: () => moveCard(seatIdx, zone, card.id, 'libraryBottom') });
-  items.push({ label: 'Retry Scryfall Fetch', fn: async () => {
-    const res = await fetchScryfallMetadata([card.name]);
-    if (res[card.name.toLowerCase()]) {
-      card.img = res[card.name.toLowerCase()].img;
-      card.typeLine = res[card.name.toLowerCase()].typeLine;
-      card.row = res[card.name.toLowerCase()].row;
-      renderAll();
+    if (zone === 'battlefield') {
+      items.push({ label: card.tapped ? 'Untap' : 'Tap', fn: () => toggleTap(seatIdx, card.id) });
+      items.push({ label: '+1 Counter', fn: () => adjustCounters(seatIdx, card.id, 1) });
+      items.push({ label: '-1 Counter', fn: () => adjustCounters(seatIdx, card.id, -1) });
+      items.push({ sep: true });
+      items.push({ label: 'Move to Front (Creatures)', fn: () => setCardBoardRow(seatIdx, card.id, 'creatures') });
+      items.push({ label: 'Move to Misc (Art/Ench)', fn: () => setCardBoardRow(seatIdx, card.id, 'misc') });
+      items.push({ label: 'Move to Bottom (Lands)', fn: () => setCardBoardRow(seatIdx, card.id, 'lands') });
+      items.push({ sep: true });
+    } else {
+      items.push({ label: 'Play to Battlefield (Auto)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield') });
+      items.push({ label: 'Play to Front (Creatures)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'creatures') });
+      items.push({ label: 'Play to Misc (Art/Ench)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'misc') });
+      items.push({ label: 'Play to Bottom (Lands)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'lands') });
+      items.push({ sep: true });
     }
-  }});
+
+    if (zone !== 'hand') items.push({ label: 'Return to Hand', fn: () => moveCard(seatIdx, zone, card.id, 'hand') });
+    if (zone !== 'graveyard') items.push({ label: 'Move to Graveyard', fn: () => moveCard(seatIdx, zone, card.id, 'graveyard') });
+    if (zone !== 'exile') items.push({ label: 'Move to Exile', fn: () => moveCard(seatIdx, zone, card.id, 'exile') });
+    if (card.isCommander && zone !== 'commandZone') {
+      items.push({ label: 'Send to Command Zone', fn: () => moveCard(seatIdx, zone, card.id, 'commandZone') });
+    }
+    items.push({ label: 'Put on Top of Library', fn: () => moveCard(seatIdx, zone, card.id, 'libraryTop') });
+    items.push({ label: 'Put on Bottom of Library', fn: () => moveCard(seatIdx, zone, card.id, 'libraryBottom') });
+    items.push({ label: 'Retry Scryfall Fetch', fn: async () => {
+      const res = await fetchScryfallMetadata([card.name]);
+      if (res[card.name.toLowerCase()]) {
+        card.img = res[card.name.toLowerCase()].img;
+        card.typeLine = res[card.name.toLowerCase()].typeLine;
+        card.row = res[card.name.toLowerCase()].row;
+        renderAll();
+      }
+    }});
+  }
 
   menu.innerHTML = `<div class="ctx-title"><span>${card.name}</span><span style="cursor:pointer;padding:0 4px;" id="ctxCloseBtn">&times;</span></div>`;
   menu.querySelector('#ctxCloseBtn').addEventListener('click', (e) => {
@@ -1952,8 +2480,16 @@ function closeCardZoom() {
 function openImportModal() {
   hidePreview();
   const sel = document.getElementById('importSeatSelect');
-  sel.value = roomMode === 'FISHBOWL' ? '0' : String(activeSeat);
-  sel.style.display = roomMode === 'FISHBOWL' ? 'none' : 'block';
+  if (roomMode === 'FISHBOWL') {
+    sel.value = '0';
+    sel.style.display = 'none';
+  } else if (isMultiplayerLockedMode()) {
+    sel.value = String(mySeat);
+    sel.style.display = 'none';
+  } else {
+    sel.value = String(activeSeat);
+    sel.style.display = 'block';
+  }
   document.getElementById('importModal').style.display = 'flex';
 }
 function closeModal(id) {
@@ -1962,9 +2498,18 @@ function closeModal(id) {
 
 function openZoneModal(seatIdx, zone, limitTopN) {
   hidePreview();
+  if (zone === 'library' && !canViewDeck(seatIdx)) {
+    showToast(`🔒 ${gameState.seats[seatIdx].name}'s deck is private unless they grant visibility or temporary control.`);
+    return;
+  }
+  if (zone === 'hand' && !canViewHand(seatIdx)) {
+    showToast(`🔒 ${gameState.seats[seatIdx].name}'s hand is private unless they reveal it.`);
+    return;
+  }
   currentZoneModal = { seatIdx, zone, limit: limitTopN || null };
   document.getElementById('zoneFilterInput').value = '';
-  document.getElementById('btnZoneShuffle').style.display = zone === 'library' ? 'inline-block' : 'none';
+  const hasCtrl = canControlSeat(seatIdx);
+  document.getElementById('btnZoneShuffle').style.display = (zone === 'library' && hasCtrl) ? 'inline-block' : 'none';
   renderZoneModalList();
   document.getElementById('zoneModal').style.display = 'flex';
 }
@@ -1972,6 +2517,7 @@ function openZoneModal(seatIdx, zone, limitTopN) {
 function renderZoneModalList() {
   const { seatIdx, zone, limit } = currentZoneModal;
   const seat = gameState.seats[seatIdx];
+  const hasCtrl = canControlSeat(seatIdx);
   const filter = document.getElementById('zoneFilterInput').value.trim().toLowerCase();
   const labelMap = {
     library: limit ? `Top ${limit} of Library` : 'Library (Top to Bottom)',
@@ -1980,7 +2526,7 @@ function renderZoneModalList() {
     graveyard: 'Graveyard',
     exile: 'Exile'
   };
-  document.getElementById('zoneModalTitle').textContent = `${seat.name} — ${labelMap[zone] || zone.toUpperCase()} (${seat[zone].length})`;
+  document.getElementById('zoneModalTitle').textContent = `${seat.name} — ${labelMap[zone] || zone.toUpperCase()} (${seat[zone].length})${hasCtrl ? '' : ' • View Only'}`;
   const list = document.getElementById('zoneModalList');
   list.innerHTML = '';
 
@@ -2012,16 +2558,18 @@ function renderZoneModalList() {
     };
 
     actions.appendChild(mkBtn('Zoom', () => openCardZoom(c.img)));
-    actions.appendChild(mkBtn('Play', () => moveCard(seatIdx, zone, c.id, 'battlefield')));
-    if (zone !== 'hand') actions.appendChild(mkBtn('Hand', () => moveCard(seatIdx, zone, c.id, 'hand')));
-    if (zone !== 'graveyard') actions.appendChild(mkBtn('GY', () => moveCard(seatIdx, zone, c.id, 'graveyard')));
-    if (zone !== 'exile') actions.appendChild(mkBtn('Exile', () => moveCard(seatIdx, zone, c.id, 'exile')));
-    if (zone === 'library') {
-      actions.appendChild(mkBtn('Top', () => moveCard(seatIdx, zone, c.id, 'libraryTop')));
-      actions.appendChild(mkBtn('Bot', () => moveCard(seatIdx, zone, c.id, 'libraryBottom')));
-    }
-    if (c.isCommander && zone !== 'commandZone') {
-      actions.appendChild(mkBtn('Cmd', () => moveCard(seatIdx, zone, c.id, 'commandZone')));
+    if (hasCtrl) {
+      actions.appendChild(mkBtn('Play', () => moveCard(seatIdx, zone, c.id, 'battlefield')));
+      if (zone !== 'hand') actions.appendChild(mkBtn('Hand', () => moveCard(seatIdx, zone, c.id, 'hand')));
+      if (zone !== 'graveyard') actions.appendChild(mkBtn('GY', () => moveCard(seatIdx, zone, c.id, 'graveyard')));
+      if (zone !== 'exile') actions.appendChild(mkBtn('Exile', () => moveCard(seatIdx, zone, c.id, 'exile')));
+      if (zone === 'library') {
+        actions.appendChild(mkBtn('Top', () => moveCard(seatIdx, zone, c.id, 'libraryTop')));
+        actions.appendChild(mkBtn('Bot', () => moveCard(seatIdx, zone, c.id, 'libraryBottom')));
+      }
+      if (c.isCommander && zone !== 'commandZone') {
+        actions.appendChild(mkBtn('Cmd', () => moveCard(seatIdx, zone, c.id, 'commandZone')));
+      }
     }
 
     wrap.appendChild(actions);
@@ -2053,6 +2601,7 @@ function openCmdDamageModal() {
 }
 
 function adjCmdDmg(tIdx, sIdx, delta) {
+  if (!assertSeatControl(tIdx)) return;
   gameState.seats[tIdx].cmdDamage[sIdx] = Math.max(0, gameState.seats[tIdx].cmdDamage[sIdx] + delta);
   gameState.seats[tIdx].life -= delta;
   openCmdDamageModal();
@@ -2070,6 +2619,7 @@ function copySyncCode() {
   const box = document.getElementById('syncCodeBox');
   box.select();
   navigator.clipboard && navigator.clipboard.writeText(box.value);
+  showToast('Copied POD1 state code to clipboard.');
 }
 
 function applySyncCode() {
@@ -2078,9 +2628,15 @@ function applySyncCode() {
   try {
     const parsed = JSON.parse(decodeURIComponent(escape(atob(raw.slice(5)))));
     restoreImagesAfterSync(parsed);
+    parsed.seats.forEach(s => {
+      s.handViewers = s.handViewers || [];
+      s.deckViewers = s.deckViewers || [];
+      if (s.controlledBy === undefined) s.controlledBy = null;
+    });
     gameState = parsed;
     closeModal('syncModal');
     renderAll();
+    showToast('Loaded POD1 state.');
   } catch (e) {
     alert('Could not decode state string.');
   }
@@ -2094,6 +2650,14 @@ function switchViewingSeat(idx) {
 }
 
 function resetTable() {
+  if (isMultiplayerLockedMode()) {
+    if (!confirm(`Reset your seat (${gameState.seats[mySeat].name}) to 40 life and empty zones?`)) return;
+    const prevName = gameState.seats[mySeat].name;
+    gameState.seats[mySeat] = createDefaultSeat(mySeat, prevName);
+    renderAll();
+    broadcastState();
+    return;
+  }
   const promptMsg = roomMode === 'FISHBOWL'
     ? 'Reset your Fishbowl board to 40 life and Turn 1?'
     : 'Reset all 4 seats to 40 life and empty zones?';
@@ -2153,6 +2717,7 @@ function wireControls() {
   bind('btnDrawTop', () => drawCard(activeSeat));
   bind('btnUntapTop', () => untapAll(activeSeat));
   bind('btnNextTurn', () => nextTurn());
+  bind('btnPermissions', () => openPermissionsModal());
   bind('btnCreateToken', () => createToken(activeSeat));
   bind('btnScryTop', () => scryTopCards());
   bind('btnRollDice', () => rollDice());
@@ -2172,6 +2737,48 @@ function wireControls() {
     renderZoneModalList();
   });
 
+  bind('btnReclaimOwnSeat', () => {
+    returnControlOfSeat(mySeat);
+    openPermissionsModal();
+  });
+
+  // Quick toggle for revealing own hand to entire table
+  bind('btnRevealMyHandAll', () => {
+    const owner = gameState.seats[mySeat];
+    owner.handRevealedToAll = !owner.handRevealedToAll;
+    renderAll();
+    broadcastState();
+    showToast(owner.handRevealedToAll ? 'Your hand is now revealed to the table.' : 'Your hand is now private.');
+  });
+
+  // Permissions Modal global buttons
+  bind('btnToggleTableHandReveal', () => {
+    const owner = gameState.seats[mySeat];
+    owner.handRevealedToAll = !owner.handRevealedToAll;
+    openPermissionsModal();
+    renderAll();
+    broadcastState();
+  });
+  bind('btnToggleTableTopReveal', () => {
+    const owner = gameState.seats[mySeat];
+    owner.playWithTopRevealed = !owner.playWithTopRevealed;
+    openPermissionsModal();
+    renderAll();
+    broadcastState();
+  });
+  bind('btnRevokeAllPerms', () => {
+    const owner = gameState.seats[mySeat];
+    owner.handRevealedToAll = false;
+    owner.playWithTopRevealed = false;
+    owner.controlledBy = null;
+    owner.handViewers = [];
+    owner.deckViewers = [];
+    openPermissionsModal();
+    renderAll();
+    broadcastState();
+    showToast('Reset all visibility permissions and reclaimed seat control.');
+  });
+
   // Floating Left/Right Scroll Buttons on Hand Drawer
   bindScrollButton(document.getElementById('btnHandScrollLeft'), () => document.getElementById('handCards'), -1);
   bindScrollButton(document.getElementById('btnHandScrollRight'), () => document.getElementById('handCards'), 1);
@@ -2180,6 +2787,7 @@ function wireControls() {
   const handDrawer = document.getElementById('handDrawer');
   if (handDrawer) {
     handDrawer.addEventListener('dragover', (e) => {
+      if (!canControlSeat(activeSeat)) return;
       e.preventDefault();
       handDrawer.classList.add('drag-over');
     });
