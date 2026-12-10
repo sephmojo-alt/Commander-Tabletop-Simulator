@@ -106,7 +106,7 @@
     align-items: center; justify-content: center; padding: 16px; overflow-y: auto;
   }
   .staging-card {
-    width: 100%; max-width: 640px; background: var(--panel);
+    width: 100%; max-width: 660px; background: var(--panel);
     border: 1px solid var(--border); border-radius: 14px;
     padding: 22px; box-shadow: 0 24px 60px rgba(0,0,0,0.75);
   }
@@ -128,6 +128,12 @@
   .staging-player-row.is-ready {
     border-color: rgba(16, 185, 129, 0.6);
     background: rgba(16, 185, 129, 0.08);
+  }
+  .staging-player-row.empty-slot {
+    background: rgba(13, 18, 27, 0.65);
+    border-style: dashed;
+    border-color: #263248;
+    opacity: 0.78;
   }
   .ready-check-label {
     display: inline-flex; align-items: center; gap: 7px;
@@ -162,6 +168,35 @@
   @keyframes pulseRoll {
     from { transform: scale(0.96); opacity: 0.7; }
     to { transform: scale(1.05); opacity: 1; }
+  }
+
+  /* Voice Channel Controls & Speaking Indicators */
+  .voice-btn {
+    border-color: rgba(16, 185, 129, 0.5);
+    color: #a7f3d0;
+  }
+  .voice-btn.connected {
+    background: rgba(16, 185, 129, 0.22);
+    border-color: var(--success);
+    color: #6ee7b7;
+  }
+  .voice-btn.muted {
+    background: rgba(239, 68, 68, 0.22);
+    border-color: var(--danger);
+    color: #fca5a5;
+  }
+  .voice-dot {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: #475569; flex-shrink: 0;
+  }
+  .voice-dot.live { background: #10b981; }
+  .voice-dot.speaking {
+    background: #34d399;
+    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.38);
+  }
+  .voice-dot.muted { background: #ef4444; }
+  .seat.is-speaking {
+    box-shadow: inset 0 0 0 2px rgba(16, 185, 129, 0.75);
   }
 
   /* App Shell */
@@ -585,9 +620,9 @@
   <div class="lobby-card">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
       <h1 class="lobby-title">MTG Tabletop Simulator</h1>
-      <span class="badge">BUILD v14</span>
+      <span class="badge">BUILD v15</span>
     </div>
-    <p class="lobby-sub">Select a format, enter your name, and host or join with an invite code. Players import their own decks by pasting a decklist or uploading a <code>.txt</code> file.</p>
+    <p class="lobby-sub">Select a format, enter your name, and host or join with an invite code. Online tables wait until all seats are filled and every player checks Ready before rolling for turn order.</p>
 
     <!-- FORMAT SELECTOR -->
     <div class="format-grid" id="formatSelector">
@@ -596,7 +631,7 @@
           <span>Commander (4-Pod)</span>
           <span class="badge">40 Life</span>
         </div>
-        <div class="fmt-card-desc">100-card singleton, Command Zone + tax, 21 commander damage, 4-seat pod.</div>
+        <div class="fmt-card-desc">4 players, 100-card singleton, Command Zone + tax, 21 commander damage.</div>
       </div>
 
       <div class="fmt-card" data-format="CALI">
@@ -604,7 +639,7 @@
           <span>Cali Commander</span>
           <span class="badge cali">30 Life &bull; 1v1</span>
         </div>
-        <div class="fmt-card-desc">1v1 100-card Commander at 30 starting life, 21 cmd dmg, 1st player skips T1 draw.</div>
+        <div class="fmt-card-desc">2 players, 100-card Commander at 30 starting life, 21 cmd dmg, 1st player skips T1 draw.</div>
       </div>
 
       <div class="fmt-card" data-format="DUEL60">
@@ -612,7 +647,7 @@
           <span>1v1 60-Card</span>
           <span class="badge duel">20 Life &bull; SB</span>
         </div>
-        <div class="fmt-card-desc">60-card constructed at 20 starting life with a 15-card Sideboard zone.</div>
+        <div class="fmt-card-desc">2 players, 60-card constructed at 20 starting life with a 15-card Sideboard zone.</div>
       </div>
     </div>
 
@@ -641,7 +676,7 @@
 
       <div class="mode-box">
         <h3>Online Multiplayer</h3>
-        <p>Host a room to generate a shareable 6-character invite code (or direct invite link), or enter an invite code to join.</p>
+        <p>Host a room to generate a 6-character invite code, wait for all seats to fill &amp; check Ready, then roll for seating.</p>
         <div style="display:flex; gap:6px;">
           <input id="roomCodeInput" type="text" maxlength="6" placeholder="INVITE" style="width:88px; text-transform:uppercase; font-weight:700;" />
           <button id="btnJoinRoom" type="button" class="success" style="flex:1;">Join</button>
@@ -659,26 +694,28 @@
   <div class="staging-card">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
       <h2 id="stagingModalTitle" style="margin:0; font-size:19px;">Pod Ready Check &amp; Seating Roll</h2>
-      <div style="display:flex; align-items:center; gap:6px;">
+      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
         <span id="stagingFormatBadge" class="badge">EDH 4-POD</span>
-        <span id="stagingReadyCountBadge" class="badge">0 / 1 Ready</span>
+        <span id="stagingSeatFillBadge" class="badge">1 / 4 Seated</span>
+        <span id="stagingReadyCountBadge" class="badge">0 / 4 Ready</span>
       </div>
     </div>
 
     <div class="invite-bar">
-      <div style="display:flex; align-items:center; gap:8px;">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
         <span style="font-size:11px; color:var(--muted); font-weight:700; text-transform:uppercase;">Invite Code:</span>
         <span id="stagingInviteCode" class="invite-code-text">------</span>
         <span id="stagingRoomStatus" class="badge live">LIVE</span>
       </div>
-      <div style="display:flex; gap:6px;">
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button id="btnStagingVoice" type="button" class="life-btn voice-btn">&#127908; Join Voice</button>
         <button id="btnCopyInviteCode" type="button" class="life-btn">Copy Code</button>
         <button id="btnCopyInviteLink" type="button" class="life-btn primary">Copy Invite Link</button>
       </div>
     </div>
 
     <p id="stagingSubText" style="font-size:12px; color:var(--muted); margin:0 0 12px; line-height:1.45;">
-      Share the invite code or link above. Every player must check their <strong>Ready</strong> box before the host can roll d20s to randomize seating and turn order.
+      Waiting for all seats to fill and every player to check Ready before rolling d20s for turn order.
     </p>
 
     <div id="stagingPlayersList" style="margin-bottom:14px;"></div>
@@ -686,7 +723,7 @@
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
       <button id="btnLeaveStaging" type="button" class="danger">&larr; Leave Room</button>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-        <button id="btnRollAndSeatNow" type="button" class="primary" disabled>&#127922; Waiting for All Players Ready...</button>
+        <button id="btnRollAndSeatNow" type="button" class="primary" disabled>&#127922; Waiting for Table to Fill...</button>
       </div>
     </div>
   </div>
@@ -713,6 +750,8 @@
       <button id="btnNextTurn" type="button">Next Turn &rarr;</button>
     </div>
     <div class="top-group">
+      <button id="btnVoiceToggle" type="button" class="voice-btn" style="display:none;" title="Join or leave room voice channel">&#127908; Voice</button>
+      <button id="btnVoiceMute" type="button" class="voice-btn" style="display:none;" title="Mute or unmute microphone">&#128263; Mute</button>
       <button id="btnNewGameReRoll" type="button" class="warning" style="display:none;" title="Reset boards, open Ready Check for all players, and re-randomize seating & turn order">&#127922; New Game / Re-Seat</button>
       <button id="btnPermissions" type="button" style="border-color:rgba(245,158,11,0.55); color:#fde68a;">&#128274; Control &amp; Reveals</button>
       <button id="btnCreateToken" type="button">+ Token</button>
@@ -876,6 +915,9 @@
 <!-- TOUCH DRAG FLOATING GHOST -->
 <div id="dragGhost"><img id="dragGhostImg" src="" alt="" /></div>
 
+<!-- HIDDEN AUDIO CONTAINER FOR REMOTE VOICE STREAMS -->
+<div id="voiceAudioSink" style="display:none;"></div>
+
 <!-- TOAST NOTIFICATION -->
 <div id="toastBanner"></div>
 
@@ -941,6 +983,7 @@ let roomMode = 'LOCAL'; // 'FISHBOWL' | 'LOCAL' | 'ONLINE' | 'SYNC'
 let isRoomHost = false;
 let roomCode = '';
 let peer = null;
+let myPeerId = '';
 let connections = [];
 let draggedCardInfo = null;
 let currentZoneModal = { seatIdx: 0, zone: 'library', limit: null };
@@ -952,7 +995,20 @@ let stagingState = {
   isNewGameReset: false,
   gameNumber: 1,
   rolling: false,
-  players: []
+  players: [] // [{ id, peerId, name, isHost, ready, roll, tieBreak, assignedSeat }]
+};
+
+/* WebRTC PeerJS Voice Channel State */
+const voiceState = {
+  joined: false,
+  muted: false,
+  localStream: null,
+  calls: {},        // remotePeerId -> MediaConnection
+  audioEls: {},     // remotePeerId -> HTMLAudioElement
+  speakingMap: {},  // clientId -> boolean
+  audioCtx: null,
+  localAnalyser: null,
+  meterTimer: null
 };
 
 let touchDrag = {
@@ -1042,6 +1098,202 @@ function showToast(msg) {
   toastTimer = setTimeout(() => { t.style.display = 'none'; }, 3000);
 }
 
+/* Voice Channel (WebRTC Audio via PeerJS) */
+function updateVoiceUI() {
+  const isMulti = isMultiplayerLockedMode();
+  const vBtn = document.getElementById('btnVoiceToggle');
+  const mBtn = document.getElementById('btnVoiceMute');
+  const stgVBtn = document.getElementById('btnStagingVoice');
+
+  if (vBtn) {
+    vBtn.style.display = isMulti ? 'inline-block' : 'none';
+    vBtn.classList.toggle('connected', voiceState.joined);
+    vBtn.textContent = voiceState.joined ? '🟢 In Voice' : '🎤 Voice';
+  }
+  if (mBtn) {
+    mBtn.style.display = (isMulti && voiceState.joined) ? 'inline-block' : 'none';
+    mBtn.classList.toggle('muted', voiceState.muted);
+    mBtn.textContent = voiceState.muted ? '🔇 Muted' : '🎙️ Mic On';
+  }
+  if (stgVBtn) {
+    stgVBtn.style.display = isMulti ? 'inline-block' : 'none';
+    stgVBtn.classList.toggle('connected', voiceState.joined);
+    stgVBtn.textContent = voiceState.joined
+      ? (voiceState.muted ? '🔇 Voice (Muted)' : '🟢 Voice Connected')
+      : '🎤 Join Voice';
+  }
+}
+
+function attachRemoteAudioStream(remotePeerId, stream) {
+  let audio = voiceState.audioEls[remotePeerId];
+  if (!audio) {
+    audio = document.createElement('audio');
+    audio.autoplay = true;
+    audio.playsInline = true;
+    document.getElementById('voiceAudioSink').appendChild(audio);
+    voiceState.audioEls[remotePeerId] = audio;
+  }
+  audio.srcObject = stream;
+  audio.play().catch(() => {});
+}
+
+function wireMediaCall(call) {
+  if (!call || !call.peer) return;
+  voiceState.calls[call.peer] = call;
+  call.on('stream', (remoteStream) => {
+    attachRemoteAudioStream(call.peer, remoteStream);
+  });
+  call.on('close', () => {
+    delete voiceState.calls[call.peer];
+    if (voiceState.audioEls[call.peer]) {
+      voiceState.audioEls[call.peer].remove();
+      delete voiceState.audioEls[call.peer];
+    }
+  });
+}
+
+async function joinVoiceChannel() {
+  if (voiceState.joined) return;
+  if (roomMode !== 'ONLINE' || !peer) {
+    showToast('Voice channel requires an active Online Multiplayer room connection.');
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showToast('Microphone access is not supported in this browser.');
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false
+    });
+    voiceState.localStream = stream;
+    voiceState.joined = true;
+    voiceState.muted = false;
+
+    // Call all peers currently in the room
+    const knownPeerIds = new Set();
+    connections.forEach(c => { if (c.peer) knownPeerIds.add(c.peer); });
+    stagingState.players.forEach(p => { if (p.peerId && p.peerId !== myPeerId) knownPeerIds.add(p.peerId); });
+
+    knownPeerIds.forEach(rPeerId => {
+      if (!voiceState.calls[rPeerId]) {
+        const call = peer.call(rPeerId, stream, { metadata: { clientId: localClientId } });
+        wireMediaCall(call);
+      }
+    });
+
+    startLocalVoiceActivityMonitor(stream);
+    updateVoiceUI();
+    broadcastVoiceStatus();
+    renderStagingLobby();
+    renderPod();
+    showToast('Joined room voice channel.');
+  } catch (err) {
+    showToast('Could not access microphone: ' + (err.message || 'Permission denied'));
+  }
+}
+
+function leaveVoiceChannel() {
+  if (voiceState.meterTimer) {
+    clearInterval(voiceState.meterTimer);
+    voiceState.meterTimer = null;
+  }
+  if (voiceState.audioCtx) {
+    voiceState.audioCtx.close().catch(() => {});
+    voiceState.audioCtx = null;
+  }
+  Object.values(voiceState.calls).forEach(c => { try { c.close(); } catch (e) {} });
+  voiceState.calls = {};
+  Object.values(voiceState.audioEls).forEach(a => a.remove());
+  voiceState.audioEls = {};
+
+  if (voiceState.localStream) {
+    voiceState.localStream.getTracks().forEach(t => t.stop());
+    voiceState.localStream = null;
+  }
+  voiceState.joined = false;
+  voiceState.muted = false;
+  voiceState.speakingMap[localClientId] = false;
+  updateVoiceUI();
+  broadcastVoiceStatus();
+  renderStagingLobby();
+  renderPod();
+  showToast('Left voice channel.');
+}
+
+function toggleVoiceChannel() {
+  if (voiceState.joined) leaveVoiceChannel();
+  else joinVoiceChannel();
+}
+
+function toggleVoiceMute() {
+  if (!voiceState.joined || !voiceState.localStream) return;
+  voiceState.muted = !voiceState.muted;
+  voiceState.localStream.getAudioTracks().forEach(t => { t.enabled = !voiceState.muted; });
+  if (voiceState.muted) voiceState.speakingMap[localClientId] = false;
+  updateVoiceUI();
+  broadcastVoiceStatus();
+  renderStagingLobby();
+  renderPod();
+}
+
+function startLocalVoiceActivityMonitor(stream) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const src = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 256;
+    src.connect(analyser);
+    voiceState.audioCtx = ctx;
+    voiceState.localAnalyser = analyser;
+
+    const buf = new Uint8Array(analyser.frequencyBinCount);
+    voiceState.meterTimer = setInterval(() => {
+      if (!voiceState.joined || voiceState.muted) return;
+      analyser.getByteFrequencyData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) sum += buf[i];
+      const avg = sum / buf.length;
+      const speaking = avg > 16;
+      if (Boolean(voiceState.speakingMap[localClientId]) !== speaking) {
+        voiceState.speakingMap[localClientId] = speaking;
+        broadcastVoiceStatus();
+        updateSpeakingIndicatorsOnly();
+      }
+    }, 180);
+  } catch (e) {}
+}
+
+function broadcastVoiceStatus() {
+  if (roomMode !== 'ONLINE' || !connections.length) return;
+  const payload = {
+    type: 'VOICE_STATUS',
+    clientId: localClientId,
+    peerId: myPeerId,
+    joined: voiceState.joined,
+    muted: voiceState.muted,
+    speaking: Boolean(voiceState.speakingMap[localClientId])
+  };
+  connections.forEach(c => { if (c.open) c.send(payload); });
+}
+
+const remoteVoiceState = {}; // clientId -> { peerId, joined, muted, speaking }
+
+function updateSpeakingIndicatorsOnly() {
+  document.querySelectorAll('[data-voice-client]').forEach(el => {
+    const cid = el.getAttribute('data-voice-client');
+    const st = cid === localClientId
+      ? { joined: voiceState.joined, muted: voiceState.muted, speaking: voiceState.speakingMap[localClientId] }
+      : remoteVoiceState[cid];
+    el.className = 'voice-dot'
+      + (st && st.joined ? (st.muted ? ' muted' : (st.speaking ? ' speaking' : ' live')) : '');
+  });
+}
+
 /* Invite Code & URL Deep-Link Helpers */
 function buildInviteUrl() {
   const url = new URL(window.location.href.split('#')[0]);
@@ -1078,13 +1330,18 @@ function checkUrlInviteParams() {
   } catch (e) {}
 }
 
-/* Ready-Check Gated High-Roll Seating & Turn Order Assignment */
+/* Full-Table & Ready-Check Gated High-Roll Seating Assignment */
 function rollD20Value() {
   return Math.floor(Math.random() * 20) + 1;
 }
 
+function isTableFull() {
+  const fmt = getFmt();
+  return stagingState.players.length >= fmt.maxSeats;
+}
+
 function areAllPlayersReady() {
-  return stagingState.players.length > 0 && stagingState.players.every(p => Boolean(p.ready));
+  return isTableFull() && stagingState.players.every(p => Boolean(p.ready));
 }
 
 function setLocalPlayerReady(isReady) {
@@ -1120,6 +1377,7 @@ function hostStartNewGameReset() {
       if (s.ownerId) {
         stagingState.players.push({
           id: s.ownerId,
+          peerId: s.ownerId === localClientId ? myPeerId : null,
           name: s.name,
           isHost: s.ownerId === localClientId,
           ready: false,
@@ -1195,71 +1453,108 @@ function openStagingLobby() {
   document.getElementById('lobby').style.display = 'none';
   document.getElementById('app').style.display = 'none';
   document.getElementById('stagingModal').style.display = 'flex';
+  updateVoiceUI();
   renderStagingLobby();
 }
 
 function renderStagingLobby() {
   const fmt = getFmt();
+  const requiredSeats = fmt.maxSeats;
+  const joinedCount = stagingState.players.length;
+  const tableFull = isTableFull();
+  const readyCount = stagingState.players.filter(p => p.ready).length;
+  const allReady = areAllPlayersReady();
+
   const titleEl = document.getElementById('stagingModalTitle');
   titleEl.textContent = stagingState.isNewGameReset
     ? `New Game #${stagingState.gameNumber} — Ready Check & Re-Seating`
-    : `${fmt.label} — Ready Check & Seating Roll`;
+    : `${fmt.label} — Pod Lobby & Seating Roll`;
 
   const fmtBadge = document.getElementById('stagingFormatBadge');
   fmtBadge.textContent = `${fmt.label} (${fmt.startingLife} Life)`;
   fmtBadge.className = fmt.badgeClass;
+
+  const fillBadge = document.getElementById('stagingSeatFillBadge');
+  fillBadge.textContent = `${joinedCount} / ${requiredSeats} Seated`;
+  fillBadge.className = tableFull ? 'badge live' : 'badge';
+
+  const readyBadge = document.getElementById('stagingReadyCountBadge');
+  readyBadge.textContent = `${readyCount} / ${requiredSeats} Ready`;
+  readyBadge.className = allReady ? 'badge live' : 'badge';
 
   document.getElementById('stagingInviteCode').textContent = roomCode;
   const statusBadge = document.getElementById('stagingRoomStatus');
   statusBadge.textContent = roomMode === 'ONLINE' ? 'LIVE' : 'SYNC';
   statusBadge.className = roomMode === 'ONLINE' ? 'badge live' : 'badge';
 
-  const readyCount = stagingState.players.filter(p => p.ready).length;
-  const totalCount = stagingState.players.length;
-  const allReady = areAllPlayersReady();
-
-  const readyBadge = document.getElementById('stagingReadyCountBadge');
-  readyBadge.textContent = `${readyCount} / ${totalCount} Ready`;
-  readyBadge.className = allReady ? 'badge live' : 'badge';
-
   const sub = document.getElementById('stagingSubText');
   const rollBtn = document.getElementById('btnRollAndSeatNow');
-  const seatRangeText = fmt.maxSeats === 2 ? 'Seats 1–2 (1v1)' : 'Seats 1–4';
+  const seatRangeText = requiredSeats === 2 ? 'both players (1v1)' : 'all 4 players';
 
   if (roomMode === 'ONLINE' && !isRoomHost) {
-    sub.innerHTML = stagingState.isNewGameReset
-      ? `The host initiated a <strong>New Game</strong> reset! Check your <strong>Ready</strong> box below—once every player checks Ready, the host will roll d20s to randomize ${seatRangeText} and turn order.`
-      : `Check your <strong>Ready</strong> box below! Once every player is Ready, the host will roll d20s to assign ${seatRangeText} and turn order.`;
-    rollBtn.disabled = true;
-    rollBtn.textContent = allReady
-      ? 'All Players Ready — Waiting for Host Roll...'
-      : `Waiting for Ready (${readyCount}/${totalCount})...`;
-  } else {
-    sub.innerHTML = stagingState.isNewGameReset
-      ? `<strong>New Game Reset:</strong> Every player must check their <strong>Ready</strong> box before you can randomize ${seatRangeText} and turn order.`
-      : `Share the invite code or link above. Every player (up to ${fmt.maxSeats}) must check their <strong>Ready</strong> box before you roll d20s to assign ${seatRangeText} and turn order.`;
-    rollBtn.disabled = stagingState.rolling || !allReady;
-    if (stagingState.rolling) {
-      rollBtn.textContent = 'Rolling d20s...';
+    if (!tableFull) {
+      sub.innerHTML = `Waiting for <strong>${seatRangeText}</strong> to join the table (${joinedCount}/${requiredSeats} seated). You can check your <strong>Ready</strong> box while waiting.`;
+      rollBtn.disabled = true;
+      rollBtn.textContent = `Waiting for Table to Fill (${joinedCount}/${requiredSeats})...`;
     } else if (!allReady) {
-      rollBtn.textContent = `🎲 Waiting for All Players Ready (${readyCount}/${totalCount})`;
+      sub.innerHTML = `Table is full (${requiredSeats}/${requiredSeats})! Check your <strong>Ready</strong> box below so the host can roll for seating &amp; turn order.`;
+      rollBtn.disabled = true;
+      rollBtn.textContent = `Waiting for All Ready (${readyCount}/${requiredSeats})...`;
     } else {
-      rollBtn.textContent = stagingState.isNewGameReset
-        ? '🎲 Randomize New Seating & Start Game'
-        : '🎲 Roll for Seating & Start Table';
+      sub.innerHTML = `All ${requiredSeats} players are seated and Ready! Waiting for the host to roll d20s for turn order.`;
+      rollBtn.disabled = true;
+      rollBtn.textContent = 'All Ready — Waiting for Host Roll...';
+    }
+  } else {
+    if (!tableFull) {
+      sub.innerHTML = `Share the invite code or link above. The table waits until <strong>${seatRangeText}</strong> have joined (${joinedCount}/${requiredSeats} seated) and checked <strong>Ready</strong> before rolling.`;
+      rollBtn.disabled = true;
+      rollBtn.textContent = `🎲 Waiting for Table to Fill (${joinedCount}/${requiredSeats})`;
+    } else if (!allReady) {
+      sub.innerHTML = `Table is full (${requiredSeats}/${requiredSeats})! Waiting for every player to check their <strong>Ready</strong> box (${readyCount}/${requiredSeats} Ready).`;
+      rollBtn.disabled = true;
+      rollBtn.textContent = `🎲 Waiting for All Ready (${readyCount}/${requiredSeats})`;
+    } else {
+      sub.innerHTML = `All ${requiredSeats} players are seated and Ready! Click <strong>Roll for Seating &amp; Start Table</strong> to assign Seats 1–${requiredSeats} and begin Turn 1.`;
+      rollBtn.disabled = stagingState.rolling;
+      rollBtn.textContent = stagingState.rolling
+        ? 'Rolling d20s...'
+        : (stagingState.isNewGameReset ? '🎲 Randomize New Seating & Start Game' : '🎲 Roll for Seating & Start Table');
     }
   }
 
   const list = document.getElementById('stagingPlayersList');
   list.innerHTML = '';
 
-  stagingState.players.forEach((p) => {
+  // Render all required seat slots (1..maxSeats) so empty open slots are clearly visible
+  for (let slot = 0; slot < requiredSeats; slot++) {
+    const p = stagingState.players[slot];
+    if (!p) {
+      const emptyRow = document.createElement('div');
+      emptyRow.className = 'staging-player-row empty-slot';
+      emptyRow.innerHTML = `
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="color:var(--muted); font-weight:700;">Player Slot ${slot + 1}</span>
+          <span class="badge lock">Open Seat</span>
+        </div>
+        <span style="font-size:11px; color:var(--muted);">Waiting for player to join with code <strong>${roomCode}</strong>...</span>
+      `;
+      list.appendChild(emptyRow);
+      continue;
+    }
+
     const isMe = p.id === localClientId;
+    const vSt = isMe
+      ? { joined: voiceState.joined, muted: voiceState.muted, speaking: voiceState.speakingMap[localClientId] }
+      : remoteVoiceState[p.id];
+    const voiceDotClass = vSt && vSt.joined ? (vSt.muted ? 'muted' : (vSt.speaking ? 'speaking' : 'live')) : '';
+
     const row = document.createElement('div');
     row.className = 'staging-player-row' + (p.ready ? ' is-ready' : '');
 
     const leftHtml = `
       <div style="display:flex; align-items:center; gap:8px;">
+        <span class="voice-dot ${voiceDotClass}" data-voice-client="${p.id}" title="Voice status"></span>
         <strong>${p.name}</strong>
         ${isMe ? '<span class="badge">YOU</span>' : ''}
         ${p.isHost ? '<span class="badge live">HOST</span>' : ''}
@@ -1299,13 +1594,17 @@ function renderStagingLobby() {
     row.innerHTML = leftHtml;
     row.appendChild(rightWrap);
     list.appendChild(row);
-  });
+  }
 }
 
 function executeMultiplayerSeatingRoll() {
   if (stagingState.rolling) return;
   if (roomMode === 'ONLINE' && !isRoomHost) {
     showToast('Only the host can roll for seating.');
+    return;
+  }
+  if (!isTableFull()) {
+    showToast(`Waiting for all ${getFmt().maxSeats} players to join before rolling.`);
     return;
   }
   if (!areAllPlayersReady()) {
@@ -1500,6 +1799,8 @@ function applyModeChrome() {
   document.getElementById('btnRevealMyHandAll').style.display = isMulti ? 'inline-block' : 'none';
   document.getElementById('btnNewGameReRoll').style.display = canHostNewGame ? 'inline-block' : 'none';
 
+  updateVoiceUI();
+
   document.querySelectorAll('.focus-seat-btn, .view-seat-btn').forEach(btn => {
     const s = parseInt(btn.getAttribute('data-seat'), 10);
     btn.style.display = s < fmt.maxSeats ? 'inline-block' : 'none';
@@ -1624,7 +1925,7 @@ function joinOrHostRoom(isHost) {
     isNewGameReset: false,
     gameNumber: 1,
     rolling: false,
-    players: [{ id: localClientId, name: customName, isHost, ready: false, roll: null, tieBreak: 0, assignedSeat: null }]
+    players: [{ id: localClientId, peerId: '', name: customName, isHost, ready: false, roll: null, tieBreak: 0, assignedSeat: null }]
   };
 
   showNetBanner('Connecting to room <strong>' + code + '</strong>...');
@@ -1645,10 +1946,13 @@ function joinOrHostRoom(isHost) {
     try {
       const peerId = isHost ? ('EDH-POD-' + roomCode) : undefined;
       peer = new Peer(peerId);
-      peer.on('open', () => {
+      peer.on('open', (assignedPeerId) => {
         if (settled) return;
         settled = true;
         clearTimeout(fallbackTimer);
+        myPeerId = assignedPeerId || peerId || '';
+        if (stagingState.players[0]) stagingState.players[0].peerId = myPeerId;
+
         roomMode = 'ONLINE';
         document.getElementById('roomBadge').textContent = 'CODE: ' + roomCode;
         document.getElementById('roomBadge').className = 'badge live';
@@ -1659,6 +1963,17 @@ function joinOrHostRoom(isHost) {
           setupPeerConn(conn, customName);
         }
       });
+
+      // Handle incoming WebRTC voice calls from room peers
+      peer.on('call', (incomingCall) => {
+        if (voiceState.joined && voiceState.localStream) {
+          incomingCall.answer(voiceState.localStream);
+        } else {
+          incomingCall.answer();
+        }
+        wireMediaCall(incomingCall);
+      });
+
       peer.on('connection', (conn) => setupPeerConn(conn, customName));
       peer.on('error', () => {
         if (!settled) {
@@ -1697,7 +2012,7 @@ function setupPeerConn(conn, localName) {
     if (!isRoomHost) {
       conn.send({
         type: 'JOIN_STAGING',
-        player: { id: localClientId, name: localName, isHost: false, ready: false, roll: null, tieBreak: 0, assignedSeat: null }
+        player: { id: localClientId, peerId: myPeerId, name: localName, isHost: false, ready: false, roll: null, tieBreak: 0, assignedSeat: null }
       });
     } else {
       conn.send({ type: 'STAGING_SYNC', payload: stagingState });
@@ -1705,10 +2020,26 @@ function setupPeerConn(conn, localName) {
         conn.send({ type: 'STATE', payload: stripImagesForSync(gameState), turnSeat, turnCount });
       }
     }
+    if (voiceState.joined) broadcastVoiceStatus();
   });
 
   conn.on('data', (msg) => {
     if (!msg) return;
+
+    if (msg.type === 'VOICE_STATUS' && msg.clientId) {
+      remoteVoiceState[msg.clientId] = {
+        peerId: msg.peerId,
+        joined: Boolean(msg.joined),
+        muted: Boolean(msg.muted),
+        speaking: Boolean(msg.speaking)
+      };
+      if (msg.joined && msg.peerId && voiceState.joined && voiceState.localStream && !voiceState.calls[msg.peerId]) {
+        const call = peer.call(msg.peerId, voiceState.localStream, { metadata: { clientId: localClientId } });
+        wireMediaCall(call);
+      }
+      updateSpeakingIndicatorsOnly();
+      return;
+    }
 
     if (msg.type === 'JOIN_STAGING' && isRoomHost && msg.player) {
       const maxP = getFmt().maxSeats;
@@ -2673,11 +3004,18 @@ function renderPod() {
     const isTempControlledByMe = isMultiplayerLockedMode() && idx !== mySeat && hasCtrl;
     const isMySeatDelegatedOut = isMine && seat.controlledBy !== null && seat.controlledBy !== mySeat;
 
+    const vSt = isMine
+      ? { joined: voiceState.joined, muted: voiceState.muted, speaking: voiceState.speakingMap[localClientId] }
+      : (seat.ownerId ? remoteVoiceState[seat.ownerId] : null);
+    const voiceDotClass = vSt && vSt.joined ? (vSt.muted ? 'muted' : (vSt.speaking ? 'speaking' : 'live')) : '';
+    const isSpeakingNow = Boolean(vSt && vSt.joined && !vSt.muted && vSt.speaking);
+
     const el = document.createElement('div');
     el.className = 'seat'
       + (turnSeat === idx ? ' active-turn' : '')
       + (isFocused ? ' focused-seat' : '')
       + (isTempControlledByMe ? ' controlled-temp' : '')
+      + (isSpeakingNow ? ' is-speaking' : '')
       + (!hasCtrl ? ' seat-locked' : '');
 
     const focusBtnHtml = roomMode === 'FISHBOWL'
@@ -2688,6 +3026,10 @@ function renderPod() {
 
     const rollTagHtml = (isMultiplayerLockedMode() && seat.seatingRoll)
       ? `<span style="font-size:10px; color:#fde047;" title="Seating High Roll">&#127922;${seat.seatingRoll}</span>`
+      : '';
+
+    const voiceDotHtml = (isMultiplayerLockedMode() && seat.ownerId)
+      ? `<span class="voice-dot ${voiceDotClass}" data-voice-client="${seat.ownerId}" title="Voice channel status"></span>`
       : '';
 
     let statusBadgeHtml = '';
@@ -2741,6 +3083,7 @@ function renderPod() {
     el.innerHTML = `
       <div class="seat-header">
         <div class="seat-name">
+          ${voiceDotHtml}
           <span>S${idx + 1}: ${seat.name}</span>
           ${rollTagHtml}
           ${statusBadgeHtml}
@@ -3103,10 +3446,11 @@ function openContextMenu(x, y, seatIdx, zone, card) {
       items.push({ label: 'Move to Bottom (Lands)', fn: () => setCardBoardRow(seatIdx, card.id, 'lands') });
       items.push({ sep: true });
     } else {
-      items.push({ label: 'Play to Battlefield (Auto)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield') });
-      items.push({ label: 'Play to Front (Creatures)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'creatures') });
-      items.push({ label: 'Play to Misc (Art/Ench)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'misc') });
-      items.push({ label: 'Play to Bottom (Lands)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'lands') });
+      items.push({ label: '⚔️ Put on Stack', fn: () => castToStack(seatIdx, zone, card.id) });
+      items.push({ label: 'Play Direct to Battlefield (Auto)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield') });
+      items.push({ label: 'Play Direct to Front (Creatures)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'creatures') });
+      items.push({ label: 'Play Direct to Misc (Art/Ench)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'misc') });
+      items.push({ label: 'Play Direct to Bottom (Lands)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'lands') });
       items.push({ sep: true });
     }
 
@@ -3421,12 +3765,16 @@ function wireControls() {
   bind('btnHostRoom', () => joinOrHostRoom(true));
   bind('btnCopyInviteCode', () => copyInviteCodeOnly());
   bind('btnCopyInviteLink', () => copyInviteLink());
+  bind('btnStagingVoice', () => toggleVoiceChannel());
+  bind('btnVoiceToggle', () => toggleVoiceChannel());
+  bind('btnVoiceMute', () => toggleVoiceMute());
   bind('roomBadge', () => {
     if (isMultiplayerLockedMode() && roomCode) copyInviteCodeOnly();
   });
   bind('btnRollAndSeatNow', () => executeMultiplayerSeatingRoll());
   bind('btnNewGameReRoll', () => hostStartNewGameReset());
   bind('btnLeaveStaging', () => {
+    leaveVoiceChannel();
     document.getElementById('stagingModal').style.display = 'none';
     document.getElementById('lobby').style.display = 'flex';
   });
@@ -3447,7 +3795,6 @@ function wireControls() {
   bind('btnMillTopHand', () => millCards(activeSeat, 1));
   bind('btnMulliganHand', () => mulliganHand(activeSeat));
 
-  // Deck Import via Paste or .txt File Upload
   bind('btnImportTxtFile', () => {
     const fInput = document.getElementById('deckFileInput');
     if (fInput) fInput.click();
