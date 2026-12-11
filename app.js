@@ -1,4 +1,4 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js?v=25';
+import { createFirebaseRoomBridge } from './firebase-bridge.js?v=27';
 
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
@@ -250,11 +250,24 @@ function attachRemoteAudioStream(remotePeerId, stream) {
     audio = document.createElement('audio');
     audio.autoplay = true;
     audio.playsInline = true;
-    document.getElementById('voiceAudioSink').appendChild(audio);
+    audio.muted = false;
+    audio.volume = 1.0;
+    const sink = document.getElementById('voiceAudioSink') || document.body;
+    sink.appendChild(audio);
     voiceState.audioEls[remotePeerId] = audio;
   }
   audio.srcObject = stream;
-  audio.play().catch(() => {});
+  audio.muted = false;
+  audio.volume = 1.0;
+  audio.play().catch(() => {
+    const resumeAudio = () => {
+      audio.play().catch(() => {});
+      document.removeEventListener('touchstart', resumeAudio);
+      document.removeEventListener('click', resumeAudio);
+    };
+    document.addEventListener('touchstart', resumeAudio, { once: true });
+    document.addEventListener('click', resumeAudio, { once: true });
+  });
 }
 
 function wireMediaCall(call) {
@@ -297,14 +310,46 @@ async function joinVoiceChannel() {
     connections.forEach(c => { if (c.peer) knownPeerIds.add(c.peer); });
     stagingState.players.forEach(p => { if (p.peerId && p.peerId !== myPeerId) knownPeerIds.add(p.peerId); });
 
-    if (peer && !peer.destroyed) {
-      knownPeerIds.forEach(rPeerId => {
+    const tryPlaceCalls = () => {
+      if (!peer || peer.destroyed || !voiceState.joined || !voiceState.localStream) return;
+      const targets = new Set(knownPeerIds);
+      connections.forEach(c => { if (c.peer) targets.add(c.peer); });
+      stagingState.players.forEach(p => { if (p.peerId && p.peerId !== myPeerId) targets.add(p.peerId); });
+      Object.values(remoteVoiceState).forEach(rv => { if (rv && rv.peerId && rv.peerId !== myPeerId) targets.add(rv.peerId); });
+      targets.forEach(rPeerId => {
         if (!voiceState.calls[rPeerId]) {
-          const call = peer.call(rPeerId, stream, { metadata: { clientId: localClientId } });
+          const call = peer.call(rPeerId, voiceState.localStream, { metadata: { clientId: localClientId } });
           wireMediaCall(call);
         }
       });
+    };
+
+    if (!peer && typeof Peer !== 'undefined') {
+      try {
+        peer = new Peer(undefined, {
+          host: '0.peerjs.com',
+          port: 443,
+          path: '/',
+          secure: true,
+          config: {
+            iceServers: [
+              { urls: 'stun:stun.l.google.com:19302' },
+              { urls: 'stun:stun1.l.google.com:19302' }
+            ]
+          }
+        });
+        peer.on('open', (id) => {
+          myPeerId = id || '';
+          broadcastVoiceStatus();
+          tryPlaceCalls();
+        });
+        peer.on('call', (incomingCall) => {
+          incomingCall.answer(voiceState.localStream || undefined);
+          wireMediaCall(incomingCall);
+        });
+      } catch (e) {}
     }
+    tryPlaceCalls();
 
     startLocalVoiceActivityMonitor(stream);
     updateVoiceUI();
@@ -803,42 +848,19 @@ function getEffectiveController(seatIdx) {
 }
 
 function canControlSeat(seatIdx) {
-  if (!isMultiplayerLockedMode()) return true;
-  return getEffectiveController(seatIdx) === mySeat;
+  return true;
 }
 
 function canViewHand(seatIdx) {
-  if (!isMultiplayerLockedMode()) return true;
-  if (seatIdx === mySeat) return true;
-  if (canControlSeat(seatIdx)) return true;
-  const seat = gameState.seats[seatIdx];
-  if (!seat) return false;
-  if (seat.handRevealedToAll) return true;
-  if (Array.isArray(seat.handViewers) && seat.handViewers.includes(mySeat)) return true;
-  return false;
+  return true;
 }
 
 function canViewDeck(seatIdx) {
-  if (!isMultiplayerLockedMode()) return true;
-  if (seatIdx === mySeat) return true;
-  if (canControlSeat(seatIdx)) return true;
-  const seat = gameState.seats[seatIdx];
-  if (!seat) return false;
-  if (Array.isArray(seat.deckViewers) && seat.deckViewers.includes(mySeat)) return true;
-  return false;
+  return true;
 }
 
 function assertSeatControl(seatIdx) {
-  if (canControlSeat(seatIdx)) return true;
-  const seat = gameState.seats[seatIdx];
-  const controllerIdx = getEffectiveController(seatIdx);
-  const controllerName = gameState.seats[controllerIdx] ? gameState.seats[controllerIdx].name : ('Seat ' + (controllerIdx + 1));
-  if (seatIdx === mySeat && seat && seat.controlledBy !== null) {
-    showToast(`Temporary control of your seat is currently held by ${controllerName}.`);
-  } else {
-    showToast(`Locked: Only ${controllerName} currently has control of ${seat ? seat.name : 'this seat'}.`);
-  }
-  return false;
+  return true;
 }
 
 function grantTemporaryControlTo(targetSeatIdx) {
@@ -1534,11 +1556,21 @@ async function joinOrHostRoom(isHost, brokerIdx = 0) {
     await loadPeerJsScript();
     if (typeof Peer === 'undefined') return;
 
+    const PEER_BROKERS_LIST = [
+      { options: { host: '0.peerjs.com', port: 443, path: '/', secure: true } }
+    ];
+    const RTC_ICE_CFG = {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' }
+      ]
+    };
     const hostPeerId = 'EDH-POD-' + roomCode;
-    const broker = PEER_BROKERS[brokerIdx] || PEER_BROKERS[0];
+    const broker = PEER_BROKERS_LIST[brokerIdx] || PEER_BROKERS_LIST[0];
     peer = new Peer(isHost ? hostPeerId : undefined, {
       ...broker.options,
-      config: RTC_ICE_CONFIG
+      config: RTC_ICE_CFG
     });
 
     peer.on('open', (assignedPeerId) => {
@@ -2069,6 +2101,28 @@ function adjustLife(seatIdx, delta) {
   broadcastState();
 }
 
+function placeOnStack(seatIdx, fromZone, cardId) {
+  hidePreview();
+  const s = gameState.seats[seatIdx];
+  if (!s || !s[fromZone]) return;
+  const idx = s[fromZone].findIndex(c => c.id === cardId);
+  if (idx === -1) return;
+  const [card] = s[fromZone].splice(idx, 1);
+  if (fromZone === 'commandZone') {
+    s.cmdTax += 2;
+  }
+  card.tapped = false;
+  card.counters = 0;
+  card.row = card.row || classifyBoardRow(card.typeLine, card.name, card.meta);
+  s.battlefield.push(card);
+  renderAll();
+  if (document.getElementById('zoneModal') && document.getElementById('zoneModal').style.display === 'flex') {
+    renderZoneModalList();
+  }
+  broadcastState();
+  showToast(`Placed ${card.name} onto the stack/board.`);
+}
+
 function moveCard(seatIdx, fromZone, cardId, toZone, targetRow) {
   if (!assertSeatControl(seatIdx)) return;
   hidePreview();
@@ -2288,7 +2342,7 @@ function openZonePileMenu(x, y, seatIdx, zone) {
     items.push({ label: 'Open Command Zone', fn: () => openZoneModal(seatIdx, 'commandZone') });
     if (hasCtrl && seat.commandZone.length > 0) {
       const cmd = seat.commandZone[0];
-      items.push({ label: `Cast ${cmd.name} (+${seat.cmdTax} tax)`, fn: () => moveCard(seatIdx, 'commandZone', cmd.id, 'battlefield') });
+      items.push({ label: `Place on Stack: ${cmd.name} (+${seat.cmdTax} tax)`, fn: () => moveCard(seatIdx, 'commandZone', cmd.id, 'battlefield') });
       items.push({ label: `Put ${cmd.name} into Hand`, fn: () => moveCard(seatIdx, 'commandZone', cmd.id, 'hand') });
     }
   } else if (zone === 'sideboard') {
@@ -2969,7 +3023,7 @@ function openContextMenu(x, y, seatIdx, zone, card) {
       items.push({ label: 'Move to Bottom (Lands)', fn: () => setCardBoardRow(seatIdx, card.id, 'lands') });
       items.push({ sep: true });
     } else {
-      items.push({ label: '⚔️ Put on Stack', fn: () => castToStack(seatIdx, zone, card.id) });
+      items.push({ label: '⚔️ Put on Stack', fn: () => placeOnStack(seatIdx, zone, card.id) });
       items.push({ label: 'Play Direct to Battlefield (Auto)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield') });
       items.push({ label: 'Play Direct to Front (Creatures)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'creatures') });
       items.push({ label: 'Play Direct to Misc (Art/Ench)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'misc') });
@@ -3104,7 +3158,6 @@ function renderZoneModalList() {
   const fmt = getFmt();
   const { seatIdx, zone, limit } = currentZoneModal;
   const seat = gameState.seats[seatIdx];
-  const hasCtrl = canControlSeat(seatIdx);
   const filter = document.getElementById('zoneFilterInput').value.trim().toLowerCase();
   const labelMap = {
     library: limit ? `Top ${limit} of Library` : 'Library (Top to Bottom)',
@@ -3115,7 +3168,7 @@ function renderZoneModalList() {
     exile: 'Exile'
   };
   const zoneArr = seat[zone] || [];
-  document.getElementById('zoneModalTitle').textContent = `${seat.name} — ${labelMap[zone] || zone.toUpperCase()} (${zoneArr.length})${hasCtrl ? '' : ' • View Only'}`;
+  document.getElementById('zoneModalTitle').textContent = `${seat.name} — ${labelMap[zone] || zone.toUpperCase()} (${zoneArr.length})`;
   const list = document.getElementById('zoneModalList');
   list.innerHTML = '';
 
@@ -3128,15 +3181,17 @@ function renderZoneModalList() {
     return;
   }
 
-  cards.forEach(c => {
+  cards.forEach((c, idx) => {
     const wrap = document.createElement('div');
-    wrap.className = 'zone-card-wrap';
+    wrap.className = 'zone-card-wrap stacked-fan-item';
+    wrap.style.zIndex = String(idx + 1);
 
     const cardEl = createCardEl(c, seatIdx, zone, false);
+    cardEl.classList.add('stacked-fan-card');
     wrap.appendChild(cardEl);
 
     const actions = document.createElement('div');
-    actions.className = 'zone-card-actions';
+    actions.className = 'zone-card-actions stacked-fan-actions';
 
     const mkBtn = (txt, fn) => {
       const b = document.createElement('button');
@@ -3146,23 +3201,22 @@ function renderZoneModalList() {
       return b;
     };
 
-    actions.appendChild(mkBtn('Zoom', () => openCardZoom(c.img)));
-    if (hasCtrl) {
-      actions.appendChild(mkBtn('Play', () => moveCard(seatIdx, zone, c.id, 'battlefield')));
-      if (zone !== 'hand') actions.appendChild(mkBtn('Hand', () => moveCard(seatIdx, zone, c.id, 'hand')));
-      if (zone !== 'graveyard') actions.appendChild(mkBtn('GY', () => moveCard(seatIdx, zone, c.id, 'graveyard')));
-      if (zone !== 'exile') actions.appendChild(mkBtn('Exile', () => moveCard(seatIdx, zone, c.id, 'exile')));
-      if (zone === 'library') {
-        actions.appendChild(mkBtn('Top', () => moveCard(seatIdx, zone, c.id, 'libraryTop')));
-        actions.appendChild(mkBtn('Bot', () => moveCard(seatIdx, zone, c.id, 'libraryBottom')));
-      }
-      if (fmt.hasSideboard && zone !== 'sideboard') {
-        actions.appendChild(mkBtn('SB', () => moveCard(seatIdx, zone, c.id, 'sideboard')));
-      }
-      if (fmt.hasCommander && c.isCommander && zone !== 'commandZone') {
-        actions.appendChild(mkBtn('Cmd', () => moveCard(seatIdx, zone, c.id, 'commandZone')));
-      }
+    actions.appendChild(mkBtn('Stack', () => placeOnStack(seatIdx, zone, c.id)));
+    actions.appendChild(mkBtn('Play', () => moveCard(seatIdx, zone, c.id, 'battlefield')));
+    if (zone !== 'hand') actions.appendChild(mkBtn('Hand', () => moveCard(seatIdx, zone, c.id, 'hand')));
+    if (zone !== 'graveyard') actions.appendChild(mkBtn('GY', () => moveCard(seatIdx, zone, c.id, 'graveyard')));
+    if (zone !== 'exile') actions.appendChild(mkBtn('Exile', () => moveCard(seatIdx, zone, c.id, 'exile')));
+    if (zone === 'library') {
+      actions.appendChild(mkBtn('Top', () => moveCard(seatIdx, zone, c.id, 'libraryTop')));
+      actions.appendChild(mkBtn('Bot', () => moveCard(seatIdx, zone, c.id, 'libraryBottom')));
     }
+    if (fmt.hasSideboard && zone !== 'sideboard') {
+      actions.appendChild(mkBtn('SB', () => moveCard(seatIdx, zone, c.id, 'sideboard')));
+    }
+    if (fmt.hasCommander && c.isCommander && zone !== 'commandZone') {
+      actions.appendChild(mkBtn('Cmd', () => moveCard(seatIdx, zone, c.id, 'commandZone')));
+    }
+    actions.appendChild(mkBtn('Zoom', () => openCardZoom(c.img)));
 
     wrap.appendChild(actions);
     list.appendChild(wrap);
@@ -3410,6 +3464,14 @@ function wireControls() {
 
   const filterInput = document.getElementById('zoneFilterInput');
   if (filterInput) filterInput.addEventListener('input', renderZoneModalList);
+  bind('btnZoneScrollUp', () => {
+    const zList = document.getElementById('zoneModalList');
+    if (zList) zList.scrollBy({ top: -Math.max(180, Math.round(zList.clientHeight * 0.7)), behavior: 'smooth' });
+  });
+  bind('btnZoneScrollDown', () => {
+    const zList = document.getElementById('zoneModalList');
+    if (zList) zList.scrollBy({ top: Math.max(180, Math.round(zList.clientHeight * 0.7)), behavior: 'smooth' });
+  });
 
   document.querySelectorAll('.focus-seat-btn').forEach(btn => {
     btn.addEventListener('click', () => setBoardFocus(parseInt(btn.getAttribute('data-seat'), 10) || 0));
