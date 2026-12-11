@@ -19,6 +19,17 @@ export const FIREBASE_FORMAT_RULES = {
 };
 
 const CARD_ZONES = ['library', 'hand', 'battlefield', 'graveyard', 'exile', 'commandZone', 'sideboard'];
+const MANA_TYPES = ['W', 'U', 'B', 'R', 'G', 'C'];
+
+function sanitizeManaPoolForFirebase(pool) {
+  const clean = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 };
+  if (!pool || typeof pool !== 'object') return clean;
+  MANA_TYPES.forEach(k => {
+    const n = Number(pool[k]);
+    clean[k] = Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0;
+  });
+  return clean;
+}
 
 function getFormatRules(formatId) {
   return FIREBASE_FORMAT_RULES[formatId] || FIREBASE_FORMAT_RULES.EDH4;
@@ -89,6 +100,7 @@ export function sanitizeGameStateForFirebase(payload, fallbackFormat = 'EDH4') {
       life: (typeof s.life === 'number' && Number.isFinite(s.life)) ? Math.trunc(s.life) : rules.startingLife,
       cmdTax: rules.hasCommander && typeof s.cmdTax === 'number' && Number.isFinite(s.cmdTax) ? Math.max(0, Math.trunc(s.cmdTax)) : 0,
       cmdDamage,
+      manaPool: sanitizeManaPoolForFirebase(s.manaPool),
       playWithTopRevealed: Boolean(s.playWithTopRevealed),
       handRevealedToAll: Boolean(s.handRevealedToAll),
       handViewers: toCleanArray(s.handViewers).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < rules.maxSeats),

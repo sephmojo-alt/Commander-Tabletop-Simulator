@@ -158,6 +158,22 @@ let touchDrag = {
 
 const cardMetaCache = {};
 
+const MANA_TYPES = ['W', 'U', 'B', 'R', 'G', 'C'];
+
+function createEmptyManaPool() {
+  return { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 };
+}
+
+function normalizeManaPool(pool) {
+  const out = createEmptyManaPool();
+  if (!pool || typeof pool !== 'object') return out;
+  MANA_TYPES.forEach(k => {
+    const n = Number(pool[k]);
+    out[k] = Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0;
+  });
+  return out;
+}
+
 function createDefaultSeat(idx, name, ownerId) {
   const fmt = getFmt();
   return {
@@ -168,6 +184,7 @@ function createDefaultSeat(idx, name, ownerId) {
     life: fmt.startingLife,
     cmdTax: 0,
     cmdDamage: [0, 0, 0, 0],
+    manaPool: createEmptyManaPool(),
     playWithTopRevealed: false,
     handRevealedToAll: false,
     controlledBy: null,
@@ -1293,6 +1310,7 @@ function applyIncomingGameState(msg) {
     inc.commandZone = Array.isArray(inc.commandZone) ? inc.commandZone : [];
     inc.sideboard = Array.isArray(inc.sideboard) ? inc.sideboard : [];
     inc.cmdDamage = Array.isArray(inc.cmdDamage) ? inc.cmdDamage : [0, 0, 0, 0];
+    inc.manaPool = normalizeManaPool(inc.manaPool);
     inc.handViewers = Array.isArray(inc.handViewers) ? inc.handViewers : [];
     inc.deckViewers = Array.isArray(inc.deckViewers) ? inc.deckViewers : [];
     if (inc.controlledBy === undefined) inc.controlledBy = null;
@@ -2136,6 +2154,38 @@ function adjustLife(seatIdx, delta) {
   gameState.seats[seatIdx].life += delta;
   renderAll();
   broadcastState();
+}
+
+function adjustFloatingMana(seatIdx, manaType, delta) {
+  if (!MANA_TYPES.includes(manaType)) return;
+  if (!assertSeatControl(seatIdx)) return;
+  const seat = gameState.seats[seatIdx];
+  if (!seat) return;
+  seat.manaPool = normalizeManaPool(seat.manaPool);
+  const nextVal = Math.max(0, (seat.manaPool[manaType] || 0) + delta);
+  if (nextVal === seat.manaPool[manaType]) return;
+  seat.manaPool[manaType] = nextVal;
+  renderHand();
+  broadcastState({
+    source: 'mana-pool',
+    action: delta > 0 ? 'addMana' : 'subMana',
+    zone: 'hand',
+    seatIdx
+  });
+}
+
+function clearFloatingMana(seatIdx) {
+  if (!assertSeatControl(seatIdx)) return;
+  const seat = gameState.seats[seatIdx];
+  if (!seat) return;
+  seat.manaPool = createEmptyManaPool();
+  renderHand();
+  broadcastState({
+    source: 'mana-pool',
+    action: 'clearMana',
+    zone: 'hand',
+    seatIdx
+  });
 }
 
 function placeOnStack(seatIdx, fromZone, cardId, syncMeta = null) {
@@ -2993,6 +3043,34 @@ function renderPod() {
   });
 }
 
+function renderFloatingMana(seat, controllable) {
+  const panel = document.getElementById('floatingManaPanel');
+  if (!panel || !seat) return;
+  seat.manaPool = normalizeManaPool(seat.manaPool);
+  let total = 0;
+
+  MANA_TYPES.forEach(type => {
+    const val = seat.manaPool[type] || 0;
+    total += val;
+    const chip = panel.querySelector(`.mana-chip[data-mana="${type}"]`);
+    if (!chip) return;
+    chip.classList.toggle('has-mana', val > 0);
+    const countEl = chip.querySelector(`[data-mana-count="${type}"]`);
+    if (countEl) countEl.textContent = String(val);
+    const decBtn = chip.querySelector('.mana-dec');
+    const incBtn = chip.querySelector('.mana-inc');
+    const symBtn = chip.querySelector('.mana-symbol-btn');
+    if (decBtn) decBtn.disabled = !controllable || val <= 0;
+    if (incBtn) incBtn.disabled = !controllable;
+    if (symBtn) symBtn.disabled = !controllable;
+  });
+
+  const totalEl = document.getElementById('floatingManaTotal');
+  if (totalEl) totalEl.textContent = String(total);
+  const clearBtn = document.getElementById('btnClearManaPool');
+  if (clearBtn) clearBtn.disabled = !controllable || total === 0;
+}
+
 function renderHand() {
   const seat = gameState.seats[activeSeat];
   if (!seat) return;
@@ -3000,8 +3078,10 @@ function renderHand() {
   seat.library = Array.isArray(seat.library) ? seat.library : [];
   seat.handViewers = Array.isArray(seat.handViewers) ? seat.handViewers : [];
   seat.deckViewers = Array.isArray(seat.deckViewers) ? seat.deckViewers : [];
+  seat.manaPool = normalizeManaPool(seat.manaPool);
   const visible = canViewHand(activeSeat);
   const controllable = canControlSeat(activeSeat);
+  renderFloatingMana(seat, controllable);
 
   document.getElementById('handOwnerLabel').textContent = seat.name + ' Hand';
   document.getElementById('handCountLabel').textContent = '(' + seat.hand.length + ')';
@@ -4017,6 +4097,7 @@ function applySyncCode() {
       s.handViewers = s.handViewers || [];
       s.deckViewers = s.deckViewers || [];
       s.sideboard = s.sideboard || [];
+      s.manaPool = normalizeManaPool(s.manaPool);
       if (s.controlledBy === undefined) s.controlledBy = null;
       if (s.ownerId === localClientId) mySeat = i;
     });
@@ -4120,6 +4201,19 @@ function wireControls() {
   bind('btnShuffleHand', () => shuffleLibrary(activeSeat));
   bind('btnMillTopHand', () => millCards(activeSeat, 1));
   bind('btnMulliganHand', () => mulliganHand(activeSeat));
+  bind('btnClearManaPool', () => clearFloatingMana(activeSeat));
+  const manaGrid = document.getElementById('floatingManaGrid');
+  if (manaGrid) {
+    manaGrid.addEventListener('click', (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('button[data-mana][data-delta]') : null;
+      if (!btn || btn.disabled) return;
+      e.stopPropagation();
+      const manaType = btn.getAttribute('data-mana');
+      const delta = parseInt(btn.getAttribute('data-delta'), 10);
+      if (!manaType || !Number.isFinite(delta)) return;
+      adjustFloatingMana(activeSeat, manaType, delta);
+    });
+  }
 
   bind('btnImportTxtFile', () => {
     const fInput = document.getElementById('deckFileInput');

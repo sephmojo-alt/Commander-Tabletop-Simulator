@@ -239,8 +239,152 @@ button.danger { background: var(--danger); border-color: #ef4444; }
 .hand-drawer { background: var(--panel); border-top: 1px solid var(--border); padding: 8px 12px; }
 .hand-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .hand-bar-left, .hand-bar-right { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.hand-scroll-wrap { position: relative; display: flex; align-items: center; }
-.hand-cards { display: flex; gap: 8px; overflow-x: auto; padding: 4px 28px; flex: 1; }
+.hand-main-row { display: flex; align-items: stretch; gap: 10px; min-width: 0; }
+.hand-scroll-wrap { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; }
+.hand-cards { display: flex; gap: 8px; overflow-x: auto; padding: 4px 28px; flex: 1; min-height: 103px; align-items: center; }
+
+/* Floating Mana Pool (Next to Hand) */
+.floating-mana-panel {
+  flex-shrink: 0;
+  width: 318px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+.floating-mana-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.floating-mana-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.floating-mana-total {
+  font-size: 11px;
+  font-weight: 800;
+  color: #93c5fd;
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+.mana-clear-btn {
+  margin-left: auto;
+  padding: 2px 7px;
+  font-size: 10px;
+  border-radius: 999px;
+  background: #0f172a;
+  border-color: #334155;
+  color: var(--muted);
+}
+.mana-clear-btn:hover:not(:disabled) {
+  color: #fff;
+  border-color: #60a5fa;
+}
+.floating-mana-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.mana-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: #0f172a;
+  border: 1px solid #26344d;
+  transition: border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+.mana-chip.has-mana {
+  background: #132038;
+}
+.mana-chip.mana-w.has-mana { border-color: #fde68a; box-shadow: 0 0 0 1px rgba(253, 230, 138, 0.25); }
+.mana-chip.mana-u.has-mana { border-color: #38bdf8; box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.28); }
+.mana-chip.mana-b.has-mana { border-color: #a855f7; box-shadow: 0 0 0 1px rgba(168, 85, 247, 0.3); }
+.mana-chip.mana-r.has-mana { border-color: #f87171; box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.3); }
+.mana-chip.mana-g.has-mana { border-color: #34d399; box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.28); }
+.mana-chip.mana-c.has-mana { border-color: #cbd5e1; box-shadow: 0 0 0 1px rgba(203, 213, 225, 0.25); }
+
+.mana-adj-btn {
+  width: 21px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.mana-adj-btn:hover:not(:disabled) {
+  background: var(--primary);
+  border-color: #60a5fa;
+  color: #fff;
+}
+.mana-symbol-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 3px;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 6px;
+}
+.mana-symbol-btn:hover:not(:disabled) {
+  background: rgba(148, 163, 184, 0.12);
+}
+.mana-pip {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid rgba(15, 23, 42, 0.55);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.35);
+}
+.mana-pip-w { background: #fef3c7; color: #78350f; }
+.mana-pip-u { background: #38bdf8; color: #082f49; }
+.mana-pip-b { background: #4c1d95; color: #f3e8ff; border-color: #a855f7; }
+.mana-pip-r { background: #ef4444; color: #fef2f2; }
+.mana-pip-g { background: #22c55e; color: #052e16; }
+.mana-pip-c { background: #cbd5e1; color: #0f172a; }
+.mana-count {
+  font-size: 12px;
+  font-weight: 800;
+  min-width: 14px;
+  text-align: center;
+  color: var(--text);
+}
+
+@media (max-width: 820px) {
+  .hand-main-row { flex-direction: column; gap: 8px; }
+  .floating-mana-panel { width: 100%; }
+  .floating-mana-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .floating-mana-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 
 .scroll-nav-btn {
   position: absolute;
