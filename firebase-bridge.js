@@ -49,7 +49,7 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
 
     if (val.readyFlags && typeof handlers.onReadyChange === 'function') {
       Object.entries(val.readyFlags).forEach(([pid, rObj]) => {
-        if (pid !== clientId && rObj && typeof rObj.ready === 'boolean') {
+        if (rObj && typeof rObj.ready === 'boolean') {
           handlers.onReadyChange(pid, rObj.ready);
         }
       });
@@ -70,8 +70,18 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
     },
     pushPlayerJoin(player) {
       if (!player || !player.id) return Promise.resolve();
-      return set(ref(db, `rooms/${code}/joins/${player.id}`), {
-        player,
+      const cleanPlayer = {
+        id: String(player.id),
+        peerId: player.peerId ? String(player.peerId) : '',
+        name: String(player.name || 'Player'),
+        isHost: Boolean(player.isHost),
+        ready: Boolean(player.ready),
+        roll: (typeof player.roll === 'number' && !Number.isNaN(player.roll)) ? player.roll : null,
+        tieBreak: (typeof player.tieBreak === 'number' && !Number.isNaN(player.tieBreak)) ? player.tieBreak : 0,
+        assignedSeat: (typeof player.assignedSeat === 'number' && !Number.isNaN(player.assignedSeat)) ? player.assignedSeat : null
+      };
+      return set(ref(db, `rooms/${code}/joins/${cleanPlayer.id}`), {
+        player: cleanPlayer,
         _sender: clientId,
         updatedAt: Date.now()
       }).catch(reportError);

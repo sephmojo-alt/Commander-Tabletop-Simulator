@@ -491,16 +491,15 @@ function setLocalPlayerReady(isReady) {
   renderStagingLobby();
   __ensureFirebaseBridgeBound();
 
+  if (__fbRoomBridge && typeof __fbRoomBridge.pushPlayerReady === 'function') {
+    __fbRoomBridge.pushPlayerReady(localClientId, me.ready);
+  }
+  publishRoomRelayMessage({ type: 'SET_READY', playerId: localClientId, ready: me.ready });
+  connections.forEach(c => {
+    if (c.open) c.send({ type: 'SET_READY', playerId: localClientId, ready: me.ready });
+  });
   if (isRoomHost) {
     broadcastStaging();
-  } else {
-    if (__fbRoomBridge && typeof __fbRoomBridge.pushPlayerReady === 'function') {
-      __fbRoomBridge.pushPlayerReady(localClientId, me.ready);
-    }
-    publishRoomRelayMessage({ type: 'SET_READY', playerId: localClientId, ready: me.ready });
-    connections.forEach(c => {
-      if (c.open) c.send({ type: 'SET_READY', playerId: localClientId, ready: me.ready });
-    });
   }
 }
 
@@ -1288,16 +1287,24 @@ function processRoomMessage(msg, sourceConn) {
     const maxP = getFmt().maxSeats;
     if (!Array.isArray(stagingState.players)) stagingState.players = [];
     const existingIdx = stagingState.players.findIndex(p => p.id === msg.player.id);
+    const cleanIncoming = {
+      ...msg.player,
+      ready: Boolean(msg.player.ready),
+      roll: (typeof msg.player.roll === 'number' && !Number.isNaN(msg.player.roll)) ? msg.player.roll : null,
+      tieBreak: (typeof msg.player.tieBreak === 'number' && !Number.isNaN(msg.player.tieBreak)) ? msg.player.tieBreak : 0,
+      assignedSeat: (typeof msg.player.assignedSeat === 'number' && !Number.isNaN(msg.player.assignedSeat)) ? msg.player.assignedSeat : null
+    };
     if (existingIdx !== -1) {
+      const prevP = stagingState.players[existingIdx];
       stagingState.players[existingIdx] = {
-        ...stagingState.players[existingIdx],
-        ...msg.player,
-        ready: typeof stagingState.players[existingIdx].ready === 'boolean'
-          ? stagingState.players[existingIdx].ready
-          : Boolean(msg.player.ready)
+        ...prevP,
+        ...cleanIncoming,
+        ready: Boolean(cleanIncoming.ready || prevP.ready),
+        roll: cleanIncoming.roll !== null ? cleanIncoming.roll : ((typeof prevP.roll === 'number' && !Number.isNaN(prevP.roll)) ? prevP.roll : null),
+        assignedSeat: cleanIncoming.assignedSeat !== null ? cleanIncoming.assignedSeat : ((typeof prevP.assignedSeat === 'number' && !Number.isNaN(prevP.assignedSeat)) ? prevP.assignedSeat : null)
       };
     } else if (stagingState.players.length < maxP) {
-      stagingState.players.push({ ...msg.player, ready: Boolean(msg.player.ready) });
+      stagingState.players.push(cleanIncoming);
     }
     setStagingConnDiag(`<span style="color:#6ee7b7;">&#9679; Room Live — ${Math.min(maxP, stagingState.players.length)}/${maxP} player(s) in lobby</span>`, false);
     renderStagingLobby();
