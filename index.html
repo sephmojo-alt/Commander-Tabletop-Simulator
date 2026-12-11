@@ -1,325 +1,307 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>MTG Tabletop Simulator (EDH / Cali Commander / 60-Card 1v1)</title>
-<link rel="stylesheet" href="./tabletop.css" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <title>Commander Tabletop Simulator</title>
+  <link rel="stylesheet" href="./tabletop.css?v=25" />
 </head>
 <body>
-<!-- LOBBY -->
-<div id="lobby">
-  <div class="lobby-card">
-    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-      <h1 class="lobby-title">MTG Tabletop Simulator</h1>
-      <span class="badge">BUILD v19</span>
-    </div>
-    <p class="lobby-sub">Select a format, enter your name, and host or join with an invite code. Online tables wait until all seats are filled and every player checks Ready before rolling for turn order.</p>
+  <div id="diagBanner" style="display:none; position:fixed; bottom:0; left:0; right:0; background:#7f1d1d; color:#fecaca; padding:8px 12px; font-size:12px; z-index:99999; text-align:center;"></div>
+  <div id="toastBanner" class="toast-banner" style="display:none;"></div>
+  <div id="voiceAudioSink" style="display:none;"></div>
+  <div id="cardPreview" class="card-preview" style="display:none;"><img id="cardPreviewImg" src="" alt="Card Preview" /></div>
+  <div id="dragGhost" class="drag-ghost" style="display:none;"><img id="dragGhostImg" src="" alt="" /></div>
+  <div id="ctxMenu" class="ctx-menu" style="display:none;"></div>
 
-    <!-- FORMAT SELECTOR -->
-    <div class="format-grid" id="formatSelector">
-      <div class="fmt-card selected" data-format="EDH4">
-        <div class="fmt-card-title">
-          <span>Commander (4-Pod)</span>
-          <span class="badge">40 Life</span>
+  <!-- Lobby Screen -->
+  <div id="lobby" class="lobby-wrap">
+    <div class="lobby-card">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+        <div>
+          <h1 style="margin:0; font-size:20px;">Commander Tabletop Simulator</h1>
+          <p style="margin:4px 0 0; color:var(--muted); font-size:12px;">Multiplayer &amp; Solo Tabletop Pod • No Account Required</p>
         </div>
-        <div class="fmt-card-desc">4 players, 100-card singleton, Command Zone + tax, 21 commander damage.</div>
+        <span class="badge live">v25</span>
       </div>
 
-      <div class="fmt-card" data-format="CALI">
-        <div class="fmt-card-title">
-          <span>Cali Commander</span>
-          <span class="badge cali">30 Life &bull; 1v1</span>
-        </div>
-        <div class="fmt-card-desc">2 players, 100-card Commander at 30 starting life, 21 cmd dmg, 1st player skips T1 draw.</div>
+      <div id="netBanner" class="net-banner" style="display:none;"></div>
+
+      <div class="lobby-section">
+        <label class="field-label" for="playerNameInput">Your Display Name</label>
+        <input id="playerNameInput" type="text" placeholder="Enter your name (e.g. Joe)" maxlength="24" />
       </div>
 
-      <div class="fmt-card" data-format="DUEL60">
-        <div class="fmt-card-title">
-          <span>1v1 60-Card</span>
-          <span class="badge duel">20 Life &bull; SB</span>
+      <div class="lobby-section">
+        <label class="field-label">1. Choose Format</label>
+        <div class="fmt-grid">
+          <div class="fmt-card selected" data-format="EDH4">
+            <strong>EDH 4-Pod</strong>
+            <span>4 Players • 40 Life • Commander</span>
+          </div>
+          <div class="fmt-card" data-format="CALI">
+            <strong>Cali Commander</strong>
+            <span>2 Players • 30 Life • Commander</span>
+          </div>
+          <div class="fmt-card" data-format="DUEL60">
+            <strong>1v1 60-Card</strong>
+            <span>2 Players • 20 Life • Sideboard</span>
+          </div>
         </div>
-        <div class="fmt-card-desc">2 players, 60-card constructed at 20 starting life with a 15-card Sideboard zone.</div>
+      </div>
+
+      <div class="lobby-section">
+        <label class="field-label">2. Online Multiplayer Room (Firebase Realtime Sync)</label>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <input id="roomCodeInput" type="text" placeholder="Invite Code (e.g. VOFW1A)" maxlength="8" style="flex:1; min-width:140px; text-transform:uppercase;" />
+          <button type="button" id="btnJoinRoom" class="primary">Join Room</button>
+          <button type="button" id="btnHostRoom" class="success">+ Host New Room</button>
+        </div>
+      </div>
+
+      <div class="lobby-section" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
+        <div class="mode-box">
+          <strong>Solo Fishbowl</strong>
+          <p style="font-size:11px; color:var(--muted); margin:4px 0 8px;">Goldfish a single deck with full zone access and quick mulligans.</p>
+          <button type="button" id="btnLaunchFishbowl" style="width:100%;">Launch Fishbowl</button>
+        </div>
+        <div class="mode-box">
+          <strong>Local Device Pod</strong>
+          <p id="localModeDesc" style="font-size:11px; color:var(--muted); margin:4px 0 8px;">Pass-and-play or solo multi-deck testing on one device with full access to all 4 seats.</p>
+          <div style="display:flex; gap:6px;">
+            <select id="seatSelect" style="width:92px;">
+              <option value="0">Seat 1</option>
+              <option value="1">Seat 2</option>
+              <option value="2">Seat 3</option>
+              <option value="3">Seat 4</option>
+            </select>
+            <button type="button" id="btnLaunchLocal" style="flex:1;">Launch Local 4-Seat Pod</button>
+          </div>
+        </div>
       </div>
     </div>
+  </div>
 
-    <div style="display:flex; gap:8px; margin-bottom:14px;">
-      <input id="playerNameInput" type="text" placeholder="Enter Your Display Name" style="flex:1;" />
-      <select id="seatSelect" title="Preferred Seat for Local Table">
-        <option value="0">Local Seat 1</option>
-        <option value="1">Local Seat 2</option>
-        <option value="2">Local Seat 3</option>
-        <option value="3">Local Seat 4</option>
-      </select>
+  <!-- Staging / Ready-Check Modal -->
+  <div id="stagingModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card" style="max-width:520px; width:94%;">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+        <h2 id="stagingModalTitle" style="margin:0; font-size:17px;">Pod Lobby &amp; Seating Roll</h2>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <span id="stagingFormatBadge" class="badge">EDH 4-Pod</span>
+          <span id="stagingSeatFillBadge" class="badge">0 / 4 Players</span>
+          <span id="stagingReadyCountBadge" class="badge">0 / 4 Ready</span>
+        </div>
+      </div>
+
+      <div class="invite-strip">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="font-size:11px; color:var(--muted);">INVITE CODE:</span>
+          <strong id="stagingInviteCode" style="letter-spacing:1.5px; font-size:15px;">------</strong>
+          <span id="stagingRoomStatus" class="badge live">LIVE</span>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" id="btnStagingVoice" class="pill">🎤 Join Voice</button>
+          <button type="button" id="btnCopyInviteCode" class="pill">Copy Code</button>
+          <button type="button" id="btnCopyInviteLink" class="primary">Copy Invite Link</button>
+        </div>
+      </div>
+
+      <div class="diag-strip">
+        <span id="stagingConnDiagText" style="font-size:12px;">Connecting...</span>
+        <button type="button" id="btnRetryPeerConn" class="pill" style="display:none;">↻ Retry Connection</button>
+      </div>
+
+      <p id="stagingSubText" style="font-size:12px; color:var(--muted); margin:8px 0;"></p>
+      <div id="stagingPlayersList" class="staging-list"></div>
+
+      <div style="display:flex; justify-content:space-between; gap:8px; margin-top:14px; flex-wrap:wrap;">
+        <button type="button" id="btnLeaveStaging" class="danger">&larr; Leave Room</button>
+        <button type="button" id="btnRollAndSeatNow" class="primary" disabled>Waiting for Players...</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Tabletop Screen -->
+  <div id="app" class="app-shell" style="display:none;">
+    <header class="topbar">
+      <div class="topbar-group">
+        <span id="roomBadge" class="badge" title="Tap to copy invite code">LOCAL POD</span>
+        <span id="formatBadge" class="badge">EDH 4-Pod (40)</span>
+        <span id="mySeatBadge" class="badge" style="display:none;">You: S1</span>
+        <span id="turnCounterBadge" class="badge live">Turn 1</span>
+      </div>
+
+      <div id="podViewControls" class="topbar-group">
+        <button type="button" id="btnViewAll" class="pill active-pill">All</button>
+        <button type="button" class="pill focus-seat-btn" data-seat="0">Focus S1</button>
+        <button type="button" class="pill focus-seat-btn" data-seat="1">Focus S2</button>
+        <button type="button" class="pill focus-seat-btn" data-seat="2">Focus S3</button>
+        <button type="button" class="pill focus-seat-btn" data-seat="3">Focus S4</button>
+      </div>
+
+      <div class="topbar-group">
+        <button type="button" id="btnOpenImport" class="primary">+ Import Deck</button>
+        <button type="button" id="btnDrawTop" class="pill">Draw</button>
+        <button type="button" id="btnUntapTop" class="pill">Untap All</button>
+        <button type="button" id="btnNextTurn" class="success">Next Turn &rarr;</button>
+        <button type="button" id="btnVoiceToggle" class="pill" style="display:none;">🎤 Voice</button>
+        <button type="button" id="btnVoiceMute" class="pill" style="display:none;">🎙️ Mic On</button>
+        <button type="button" id="btnNewGameReRoll" class="warning" style="display:none;">🎲 New Game / Re-Seat</button>
+        <button type="button" id="btnPermissions" class="pill" style="display:none;">🔒 Control &amp; Reveals</button>
+        <button type="button" id="btnCreateToken" class="pill">+ Token</button>
+        <button type="button" id="btnScryTop" class="pill">Scry</button>
+        <button type="button" id="btnRollDice" class="pill">🎲 d20</button>
+        <button type="button" id="btnCmdDmg" class="pill">Cmd Dmg</button>
+        <button type="button" id="btnSyncCode" class="pill">Sync Code</button>
+        <button type="button" id="btnResetTable" class="danger">Reset</button>
+      </div>
+    </header>
+
+    <div id="controlAlertBar" class="control-alert-bar" style="display:none;">
+      <span id="controlAlertText"></span>
+      <button type="button" id="btnControlAlertAction" class="success">Return Control</button>
     </div>
 
-    <div class="lobby-grid">
-      <div class="mode-box">
-        <h3>Fish Bowl (Solo)</h3>
-        <p>Single-board goldfish mode calibrated to the selected format's life total and zones.</p>
-        <button id="btnLaunchFishbowl" type="button" class="purple">Launch Fish Bowl</button>
-      </div>
+    <main id="podGrid" class="pod-grid"></main>
 
-      <div class="mode-box">
-        <h3>Local Table</h3>
-        <p id="localModeDesc">Control all 4 seats on one device for pass-and-play or multi-deck testing.</p>
-        <button id="btnLaunchLocal" type="button" class="primary">Launch Local 4-Seat Pod</button>
+    <section id="handDrawer" class="hand-drawer">
+      <div class="hand-bar">
+        <div class="hand-bar-left">
+          <strong id="handOwnerLabel">Seat 1 Hand</strong>
+          <span id="handCountLabel" style="color:var(--muted); font-size:12px;">(0)</span>
+          <span id="handPrivacyBadge" class="badge" style="display:none;">Private</span>
+          <div id="seatSwitchWrap" style="display:flex; gap:4px;">
+            <button type="button" class="pill view-seat-btn" data-seat="0">S1</button>
+            <button type="button" class="pill view-seat-btn" data-seat="1">S2</button>
+            <button type="button" class="pill view-seat-btn" data-seat="2">S3</button>
+            <button type="button" class="pill view-seat-btn" data-seat="3">S4</button>
+          </div>
+          <button type="button" id="btnRevealMyHandAll" class="pill" style="display:none;">Reveal Hand</button>
+        </div>
+        <div class="hand-bar-right">
+          <button type="button" id="btnSearchLibHand" class="pill">Search Lib</button>
+          <button type="button" id="btnShuffleHand" class="pill">Shuffle</button>
+          <button type="button" id="btnMillTopHand" class="pill">Mill 1</button>
+          <button type="button" id="btnMulliganHand" class="pill">Mulligan 7</button>
+        </div>
       </div>
+      <div class="hand-scroll-wrap">
+        <button type="button" id="btnHandScrollLeft" class="scroll-nav-btn left" aria-label="Scroll Hand Left">&lsaquo;</button>
+        <div id="handCards" class="hand-cards"></div>
+        <button type="button" id="btnHandScrollRight" class="scroll-nav-btn right" aria-label="Scroll Hand Right">&rsaquo;</button>
+      </div>
+    </section>
+  </div>
 
-      <div class="mode-box">
-        <h3>Online Multiplayer</h3>
-        <p id="onlineModeDesc">Enter an invite code to <strong>Join</strong> an existing table, or create a new room code as <strong>Host</strong>.</p>
+  <!-- Import Deck Modal -->
+  <div id="importModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card" style="max-width:540px; width:94%;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <h3 id="importModalTitle" style="margin:0;">Import Decklist</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="importModal">&times;</button>
+      </div>
+      <p id="importModalHelp" style="font-size:12px; color:var(--muted); margin:0 0 8px;"></p>
+      <div style="display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+        <select id="importSeatSelect">
+          <option value="0">Import to Seat 1</option>
+          <option value="1">Import to Seat 2</option>
+          <option value="2">Import to Seat 3</option>
+          <option value="3">Import to Seat 4</option>
+        </select>
+        <button type="button" id="btnImportTxtFile" class="pill">Load .txt File</button>
+        <button type="button" id="btnClearDeckInput" class="pill">Clear</button>
+        <input id="deckFileInput" type="file" accept=".txt,text/plain" style="display:none;" />
+      </div>
+      <textarea id="decklistInput" rows="10" placeholder="1 Urza, Lord High Artificer&#10;&#10;1 Sol Ring&#10;1 Mana Crypt&#10;30 Island"></textarea>
+      <div id="progressWrap" style="display:none; margin-top:8px;">
+        <div style="height:6px; background:#1e293b; border-radius:4px; overflow:hidden;">
+          <div id="progressFill" style="height:100%; width:0%; background:#38bdf8;"></div>
+        </div>
+        <span id="progressText" style="font-size:11px; color:var(--muted);">Fetching...</span>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:10px;">
+        <button type="button" class="pill close-modal-btn" data-modal="importModal">Cancel</button>
+        <button type="button" id="importSubmitBtn" class="primary">Import &amp; Draw 7</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Zone Browser Modal -->
+  <div id="zoneModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card" style="max-width:780px; width:95%; max-height:88vh; display:flex; flex-direction:column;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+        <h3 id="zoneModalTitle" style="margin:0; font-size:15px;">Zone</h3>
         <div style="display:flex; gap:6px;">
-          <input id="roomCodeInput" type="text" maxlength="6" placeholder="INVITE" style="width:92px; text-transform:uppercase; font-weight:700;" />
-          <button id="btnJoinRoom" type="button" class="success" style="flex:1;">Join Room</button>
+          <button type="button" id="btnZoneShuffle" class="pill">Shuffle</button>
+          <button type="button" class="pill close-modal-btn" data-modal="zoneModal">&times;</button>
         </div>
-        <button id="btnHostRoom" type="button">+ Host New Room</button>
       </div>
+      <input id="zoneFilterInput" type="text" placeholder="Filter cards by name or type..." style="margin-bottom:8px;" />
+      <div id="zoneModalList" class="zone-modal-list"></div>
     </div>
-
-    <div id="netBanner"></div>
   </div>
-</div>
 
-<!-- MULTIPLAYER READY-CHECK & HIGH-ROLL SEATING LOBBY -->
-<div id="stagingModal">
-  <div class="staging-card">
-    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
-      <h2 id="stagingModalTitle" style="margin:0; font-size:19px;">Pod Ready Check &amp; Seating Roll</h2>
-      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-        <span id="stagingFormatBadge" class="badge">EDH 4-POD</span>
-        <span id="stagingSeatFillBadge" class="badge">1 / 4 Seated</span>
-        <span id="stagingReadyCountBadge" class="badge">0 / 4 Ready</span>
+  <!-- Permissions / Delegation Modal -->
+  <div id="permModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card" style="max-width:520px; width:94%;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <h3 id="permModalTitle" style="margin:0; font-size:15px;">Seat Control &amp; Visibility</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="permModal">&times;</button>
       </div>
-    </div>
-
-    <div class="invite-bar">
-      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-        <span style="font-size:11px; color:var(--muted); font-weight:700; text-transform:uppercase;">Invite Code:</span>
-        <span id="stagingInviteCode" class="invite-code-text">------</span>
-        <span id="stagingRoomStatus" class="badge live">LIVE</span>
+      <div id="activeDelegationBox" style="display:none; justify-content:space-between; align-items:center; background:#1e293b; padding:8px; border-radius:6px; margin-bottom:8px;">
+        <span id="activeDelegationLabel" style="font-size:12px;"></span>
+        <button type="button" id="btnReclaimOwnSeat" class="warning">Reclaim</button>
       </div>
-      <div style="display:flex; gap:6px; flex-wrap:wrap;">
-        <button id="btnStagingVoice" type="button" class="life-btn voice-btn">&#127908; Join Voice</button>
-        <button id="btnCopyInviteCode" type="button" class="life-btn">Copy Code</button>
-        <button id="btnCopyInviteLink" type="button" class="life-btn primary">Copy Invite Link</button>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+        <button type="button" id="btnToggleTableHandReveal" class="pill">Reveal My Hand to All Seats</button>
+        <button type="button" id="btnToggleTableTopReveal" class="pill">Reveal Top of My Deck to All</button>
       </div>
-    </div>
-
-    <div class="conn-diag-bar">
-      <span id="stagingConnDiagText">Initializing room connection...</span>
-      <button id="btnRetryPeerConn" type="button" class="life-btn" style="display:none;">&#8635; Retry Connection</button>
-    </div>
-
-    <p id="stagingSubText" style="font-size:12px; color:var(--muted); margin:0 0 12px; line-height:1.45;">
-      Waiting for all seats to fill and every player to check Ready before rolling d20s for turn order.
-    </p>
-
-    <div id="stagingPlayersList" style="margin-bottom:14px;"></div>
-
-    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-      <button id="btnLeaveStaging" type="button" class="danger">&larr; Leave Room</button>
-      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-        <button id="btnRollAndSeatNow" type="button" class="primary" disabled>&#127922; Waiting for Table to Fill...</button>
+      <div id="permSeatsList" style="display:flex; flex-direction:column; gap:8px;"></div>
+      <div style="display:flex; justify-content:space-between; margin-top:12px;">
+        <button type="button" id="btnRevokeAllPerms" class="danger">Reset All &amp; Reclaim</button>
+        <button type="button" class="primary close-modal-btn" data-modal="permModal">Done</button>
       </div>
     </div>
   </div>
-</div>
 
-<!-- MAIN TABLETOP -->
-<div id="app">
-  <div id="topbar">
-    <div class="top-group">
-      <span id="formatBadge" class="badge">EDH 4-POD</span>
-      <span id="roomBadge" class="badge" style="cursor:pointer;" title="Click to copy invite code">LOCAL</span>
-      <span id="mySeatBadge" class="badge" style="display:none;">My Seat: S1</span>
-      <span id="turnCounterBadge" class="badge" style="background:rgba(234,179,8,0.16); color:#fde047; border-color:rgba(234,179,8,0.35);">Turn 1</span>
-      <div id="podViewControls" style="display:flex; align-items:center; gap:4px;">
-        <button id="btnViewAll" type="button" class="life-btn active-pill">All</button>
-        <button type="button" class="life-btn focus-seat-btn" data-seat="0">Focus S1</button>
-        <button type="button" class="life-btn focus-seat-btn" data-seat="1">Focus S2</button>
-        <button type="button" class="life-btn focus-seat-btn" data-seat="2">Focus S3</button>
-        <button type="button" class="life-btn focus-seat-btn" data-seat="3">Focus S4</button>
+  <!-- Commander Damage Modal -->
+  <div id="cmdDmgModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card" style="max-width:520px; width:94%;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <h3 style="margin:0; font-size:15px;">Commander Damage Tracker</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="cmdDmgModal">&times;</button>
       </div>
-      <button id="btnOpenImport" type="button" class="primary">+ Import Deck</button>
-      <button id="btnDrawTop" type="button">Draw</button>
-      <button id="btnUntapTop" type="button">Untap All</button>
-      <button id="btnNextTurn" type="button">Next Turn &rarr;</button>
-    </div>
-    <div class="top-group">
-      <button id="btnVoiceToggle" type="button" class="voice-btn" style="display:none;" title="Join or leave room voice channel">&#127908; Voice</button>
-      <button id="btnVoiceMute" type="button" class="voice-btn" style="display:none;" title="Mute or unmute microphone">&#128263; Mute</button>
-      <button id="btnNewGameReRoll" type="button" class="warning" style="display:none;" title="Reset boards, open Ready Check for all players, and re-randomize seating & turn order">&#127922; New Game / Re-Seat</button>
-      <button id="btnPermissions" type="button" style="border-color:rgba(245,158,11,0.55); color:#fde68a;">&#128274; Control &amp; Reveals</button>
-      <button id="btnCreateToken" type="button">+ Token</button>
-      <button id="btnScryTop" type="button">Scry / Top</button>
-      <button id="btnRollDice" type="button">d20</button>
-      <button id="btnCmdDmg" type="button">Cmd Dmg</button>
-      <button id="btnSyncCode" type="button">&#8644; Sync</button>
-      <button id="btnResetTable" type="button" class="danger">Reset</button>
+      <div id="cmdDmgGrid" style="display:flex; flex-direction:column; gap:8px;"></div>
     </div>
   </div>
 
-  <!-- ACTIVE TEMPORARY CONTROL DELEGATION BAR -->
-  <div id="controlAlertBar">
-    <span id="controlAlertText"></span>
-    <button id="btnControlAlertAction" type="button" class="success" style="padding:3px 10px; font-size:11px;">Return Control</button>
-  </div>
-
-  <div id="podGrid"></div>
-
-  <div id="handDrawer" data-drop-zone="hand">
-    <div id="handHeader">
-      <div>
-        <strong id="handOwnerLabel">Seat 1 Hand</strong>
-        <span id="handCountLabel" style="color:var(--muted); margin-left:6px;">(0)</span>
-        <span id="handPrivacyBadge" class="badge lock" style="display:none; margin-left:6px;">Private</span>
+  <!-- Sync Code Modal -->
+  <div id="syncModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card" style="max-width:520px; width:94%;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <h3 style="margin:0; font-size:15px;">POD1 State Snapshot</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="syncModal">&times;</button>
       </div>
-      <div style="display:flex; gap:5px; align-items:center;">
-        <span id="seatSwitchWrap" style="display:flex; gap:4px; align-items:center;">
-          <button type="button" class="life-btn view-seat-btn" data-seat="0">S1</button>
-          <button type="button" class="life-btn view-seat-btn" data-seat="1">S2</button>
-          <button type="button" class="life-btn view-seat-btn" data-seat="2">S3</button>
-          <button type="button" class="life-btn view-seat-btn" data-seat="3">S4</button>
-        </span>
-        <button id="btnRevealMyHandAll" type="button" class="life-btn" style="display:none; border-color:rgba(245,158,11,0.55); color:#fde68a;">Reveal Hand</button>
-        <button id="btnSearchLibHand" type="button" class="life-btn">Search Lib</button>
-        <button id="btnShuffleHand" type="button" class="life-btn">Shuffle</button>
-        <button id="btnMillTopHand" type="button" class="life-btn">Mill 1</button>
-        <button id="btnMulliganHand" type="button" class="life-btn">Mull 7</button>
+      <textarea id="syncCodeBox" rows="6" style="font-family:monospace; font-size:11px;"></textarea>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
+        <button type="button" id="btnCopySync" class="pill">Copy Code</button>
+        <button type="button" id="btnApplySync" class="primary">Load Code</button>
       </div>
     </div>
-    <div id="handScrollerWrap">
-      <button id="btnHandScrollLeft" type="button" class="scroll-nav-btn left" aria-label="Scroll Hand Left">&lsaquo;</button>
-      <div id="handCards"></div>
-      <button id="btnHandScrollRight" type="button" class="scroll-nav-btn right" aria-label="Scroll Hand Right">&rsaquo;</button>
+  </div>
+
+  <!-- Card Zoom Modal -->
+  <div id="cardZoomModal" class="modal-backdrop" style="display:none;">
+    <div style="position:relative; max-width:92vw; max-height:90vh;">
+      <button type="button" id="btnCloseZoom" class="pill" style="position:absolute; top:8px; right:8px; z-index:2;">&times;</button>
+      <img id="cardZoomImg" src="" alt="Card Zoom" style="max-width:90vw; max-height:86vh; border-radius:12px; display:block;" />
     </div>
   </div>
-</div>
 
-<!-- SEAT CONTROL & VISIBILITY MANAGER MODAL -->
-<div id="permModal" class="modal-backdrop">
-  <div class="modal-box">
-    <div class="modal-header">
-      <strong id="permModalTitle">Seat Control &amp; Visibility</strong>
-      <button type="button" class="close-modal-btn" data-modal="permModal">&times;</button>
-    </div>
-    <p style="font-size:12px; color:var(--muted); margin-top:0; line-height:1.45;">
-      Each seated player has exclusive control of their board and zones. You can grant <strong>Temporary Control</strong> of your seat to another player—that player holds full control until they click <strong>Return Control</strong> (or you reclaim it).
-    </p>
-    <div id="activeDelegationBox" style="display:none; background:rgba(245,158,11,0.14); border:1px solid var(--warning); border-radius:8px; padding:10px 12px; margin-bottom:12px; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-      <span id="activeDelegationLabel" style="font-size:12px; color:#fde68a; font-weight:700;"></span>
-      <button id="btnReclaimOwnSeat" type="button" class="warning">Reclaim My Seat Control</button>
-    </div>
-    <div style="display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
-      <button id="btnToggleTableHandReveal" type="button">Reveal My Hand to All Seats</button>
-      <button id="btnToggleTableTopReveal" type="button">Reveal Top of My Deck to All Seats</button>
-      <button id="btnRevokeAllPerms" type="button" class="danger">Reset All &amp; Reclaim Control</button>
-    </div>
-    <div id="permSeatsList"></div>
-  </div>
-</div>
-
-<!-- IMPORT DECK MODAL (Paste or Upload .txt) -->
-<div id="importModal" class="modal-backdrop">
-  <div class="modal-box">
-    <div class="modal-header">
-      <strong id="importModalTitle">Import Decklist</strong>
-      <button type="button" class="close-modal-btn" data-modal="importModal">&times;</button>
-    </div>
-    <p id="importModalHelp" style="font-size:12px; color:var(--muted); margin-top:0;">
-      Paste your plain-text decklist below or import a <code>.txt</code> file. Separate your <strong>Commander(s)</strong> at the top with a blank line (or prefix with <code>COMMANDER:</code>).
-    </p>
-    <div style="display:flex; gap:8px; margin-bottom:8px; align-items:center; flex-wrap:wrap;">
-      <select id="importSeatSelect" style="flex:1; min-width:140px;">
-        <option value="0">Load into Seat 1</option>
-        <option value="1">Load into Seat 2</option>
-        <option value="2">Load into Seat 3</option>
-        <option value="3">Load into Seat 4</option>
-      </select>
-      <input id="deckFileInput" type="file" accept=".txt,text/plain" style="display:none;" />
-      <button id="btnImportTxtFile" type="button">&#128194; Import .txt File</button>
-      <button id="btnClearDeckInput" type="button" class="danger">Clear</button>
-    </div>
-    <textarea id="decklistInput" rows="12" style="width:100%; font-family:monospace; font-size:12px;" placeholder="Paste decklist here or click Import .txt File..."></textarea>
-    <div id="progressWrap">
-      <div id="progressText" style="font-size:12px; color:#93c5fd; margin-bottom:4px;">Fetching Scryfall metadata...</div>
-      <div id="progressBar"><div id="progressFill"></div></div>
-    </div>
-    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
-      <button type="button" class="close-modal-btn" data-modal="importModal">Cancel</button>
-      <button id="importSubmitBtn" type="button" class="primary">Import &amp; Deal Opening 7</button>
-    </div>
-  </div>
-</div>
-
-<!-- INTERACTIVE ZONE VIEWER / LIBRARY SEARCH MODAL -->
-<div id="zoneModal" class="modal-backdrop">
-  <div class="modal-box">
-    <div class="modal-header">
-      <strong id="zoneModalTitle">Zone Viewer</strong>
-      <div style="display:flex; gap:6px; align-items:center;">
-        <input id="zoneFilterInput" type="text" placeholder="Filter cards..." style="padding:4px 8px; font-size:12px; width:140px;" />
-        <button id="btnZoneShuffle" type="button" class="life-btn" style="display:none;">Shuffle Lib</button>
-        <button type="button" class="close-modal-btn" data-modal="zoneModal">&times;</button>
-      </div>
-    </div>
-    <div id="zoneModalList" style="display:flex; flex-wrap:wrap; gap:8px; max-height:62vh; overflow-y:auto;"></div>
-  </div>
-</div>
-
-<!-- COMMANDER DAMAGE MODAL -->
-<div id="cmdDmgModal" class="modal-backdrop">
-  <div class="modal-box">
-    <div class="modal-header">
-      <strong>Commander Damage Tracker (21 Lethal)</strong>
-      <button type="button" class="close-modal-btn" data-modal="cmdDmgModal">&times;</button>
-    </div>
-    <div id="cmdDmgGrid" style="display:grid; gap:10px;"></div>
-  </div>
-</div>
-
-<!-- SERVERLESS STATE SYNC MODAL -->
-<div id="syncModal" class="modal-backdrop">
-  <div class="modal-box">
-    <div class="modal-header">
-      <strong>Serverless Room State Sync (POD1)</strong>
-      <button type="button" class="close-modal-btn" data-modal="syncModal">&times;</button>
-    </div>
-    <p style="font-size:12px; color:var(--muted); margin-top:0;">
-      Copy your table state code to share with friends, or paste a friend's code to sync instantly.
-    </p>
-    <textarea id="syncCodeBox" rows="5" style="width:100%; font-family:monospace; font-size:11px;" placeholder="POD1:..."></textarea>
-    <div style="display:flex; gap:8px; margin-top:10px; justify-content:flex-end;">
-      <button id="btnCopySync" type="button">Copy Current State</button>
-      <button id="btnApplySync" type="button" class="primary">Load Pasted State</button>
-    </div>
-  </div>
-</div>
-
-<!-- CARD & ZONE ACTION / CONTEXT MENU -->
-<div id="ctxMenu"></div>
-
-<!-- DESKTOP HOVER PREVIEW (Fine Pointer Only) -->
-<div id="cardPreview"><img id="cardPreviewImg" src="" alt="Card Preview" /></div>
-
-<!-- TAP-TO-CLOSE CARD ZOOM MODAL -->
-<div id="cardZoomModal">
-  <img id="cardZoomImg" src="" alt="Card Zoom" />
-  <button id="btnCloseZoom" type="button" class="primary">Close Card View</button>
-</div>
-
-<!-- TOUCH DRAG FLOATING GHOST -->
-<div id="dragGhost"><img id="dragGhostImg" src="" alt="" /></div>
-
-<!-- HIDDEN AUDIO CONTAINER FOR REMOTE VOICE STREAMS -->
-<div id="voiceAudioSink" style="display:none;"></div>
-
-<!-- TOAST NOTIFICATION -->
-<div id="toastBanner"></div>
-
-<!-- DIAGNOSTIC BANNER -->
-<div id="diagBanner"></div>
-<script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=25"></script>
 </body>
 </html>

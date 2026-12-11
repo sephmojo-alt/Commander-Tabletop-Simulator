@@ -1,4 +1,4 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js';
+import { createFirebaseRoomBridge } from './firebase-bridge.js?v=25';
 
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
