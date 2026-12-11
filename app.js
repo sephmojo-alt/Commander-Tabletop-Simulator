@@ -8,6 +8,12 @@ function __ensureFirebaseBridgeBound() {
   if (__fbBoundCode === roomCode && __fbRoomBridge) return;
   __fbBoundCode = roomCode;
   __fbRoomBridge = createFirebaseRoomBridge(roomCode, localClientId, {
+    onError(err) {
+      const codeMsg = (err && (err.code || err.message)) || 'Database sync error';
+      if (typeof setStagingConnDiag === 'function') {
+        setStagingConnDiag(`<span style="color:#fca5a5;">&#9888; Firebase RTDB: ${codeMsg}</span>`, true);
+      }
+    },
     onStaging(incStaging) {
       if (typeof processRoomMessage === 'function') {
         processRoomMessage({ type: 'STAGING_SYNC', payload: incStaging }, null);
@@ -1161,6 +1167,8 @@ function setStagingConnDiag(msg, showRetry) {
 }
 
 function teardownNetworkConnections() {
+  __fbBoundCode = '';
+  __fbRoomBridge = null;
   clearInterval(joinHandshakeTimer);
   joinHandshakeTimer = null;
   stopRoomRelayLoop();
@@ -1473,7 +1481,12 @@ async function joinOrHostRoom(isHost, brokerIdx = 0) {
     hostConnectedConfirmed = true;
     setStagingConnDiag(`<span style="color:#6ee7b7;">&#9679; Room <strong>${roomCode}</strong> Live — Waiting for players to join</span>`, false);
   } else {
-    setStagingConnDiag(`Joining room <strong>${roomCode}</strong>...`, true);
+    setStagingConnDiag(`Connecting to room <strong>${roomCode}</strong> via Firebase RTDB...`, true);
+    setTimeout(() => {
+      if (!hostConnectedConfirmed && roomCode === code) {
+        setStagingConnDiag(`Waiting for host in room <strong>${roomCode}</strong> (or tap Retry if code/rules changed)`, true);
+      }
+    }, 2500);
   }
 
   try {

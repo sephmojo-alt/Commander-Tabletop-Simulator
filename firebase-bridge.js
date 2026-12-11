@@ -1,5 +1,5 @@
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js';
-import { getDatabase, ref, set, update, onValue, onDisconnect } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-database.js';
+import { initializeApp, getApps } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js';
+import { getDatabase, ref, set, onValue, onDisconnect } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-database.js';
 
 export const FIREBASE_CONFIG = {
   apiKey: "AIzaSyD7n9oSkXHWRHBfJsGU28I-Uzpm-oqscdA",
@@ -12,12 +12,24 @@ export const FIREBASE_CONFIG = {
   measurementId: "G-E749H3P3LE"
 };
 
+function getOrInitFirebaseApp() {
+  const existing = getApps();
+  if (existing && existing.length > 0) return existing[0];
+  return initializeApp(FIREBASE_CONFIG);
+}
+
 export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
   if (!FIREBASE_CONFIG.databaseURL || !code) return null;
 
-  const app = initializeApp(FIREBASE_CONFIG);
+  const app = getOrInitFirebaseApp();
   const db = getDatabase(app);
   const roomRef = ref(db, `rooms/${code}`);
+
+  const reportError = (err) => {
+    if (typeof handlers.onError === 'function') {
+      handlers.onError(err);
+    }
+  };
 
   onValue(roomRef, (snap) => {
     const val = snap.val();
@@ -46,46 +58,46 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
     if (val.game && val.game._sender !== clientId && typeof handlers.onGame === 'function') {
       handlers.onGame(val.game);
     }
-  });
+  }, reportError);
 
   return {
     pushStaging(staging) {
-      set(ref(db, `rooms/${code}/staging`), {
+      return set(ref(db, `rooms/${code}/staging`), {
         ...staging,
         _sender: clientId,
         updatedAt: Date.now()
-      }).catch(() => {});
+      }).catch(reportError);
     },
     pushPlayerJoin(player) {
-      if (!player || !player.id) return;
-      set(ref(db, `rooms/${code}/joins/${player.id}`), {
+      if (!player || !player.id) return Promise.resolve();
+      return set(ref(db, `rooms/${code}/joins/${player.id}`), {
         player,
         _sender: clientId,
         updatedAt: Date.now()
-      }).catch(() => {});
+      }).catch(reportError);
     },
     pushPlayerReady(playerId, ready) {
-      if (!playerId) return;
-      set(ref(db, `rooms/${code}/readyFlags/${playerId}`), {
+      if (!playerId) return Promise.resolve();
+      return set(ref(db, `rooms/${code}/readyFlags/${playerId}`), {
         ready: Boolean(ready),
         _sender: clientId,
         updatedAt: Date.now()
-      }).catch(() => {});
+      }).catch(reportError);
     },
     pushGameState(payload, turnSeat, turnCount) {
-      set(ref(db, `rooms/${code}/game`), {
+      return set(ref(db, `rooms/${code}/game`), {
         payload,
         turnSeat,
         turnCount,
         _sender: clientId,
         updatedAt: Date.now()
-      }).catch(() => {});
+      }).catch(reportError);
     },
     registerDisconnect(playerId) {
       if (!playerId) return;
       const presRef = ref(db, `rooms/${code}/presence/${playerId}`);
-      onDisconnect(presRef).remove().catch(() => {});
-      set(ref(db, `rooms/${code}/presence/${playerId}`), { online: true, lastSeen: Date.now() }).catch(() => {});
+      onDisconnect(presRef).remove().catch(reportError);
+      set(ref(db, `rooms/${code}/presence/${playerId}`), { online: true, lastSeen: Date.now() }).catch(reportError);
     }
   };
 }
