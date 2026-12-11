@@ -707,10 +707,12 @@ function renderStagingLobby() {
     const rightWrap = document.createElement('div');
     rightWrap.style.cssText = 'display:flex; align-items:center; gap:8px; flex-wrap:wrap;';
 
-    if (p.roll !== null) {
+    const validRoll = (typeof p.roll === 'number' && !Number.isNaN(p.roll)) ? p.roll : null;
+    const validSeat = (typeof p.assignedSeat === 'number' && !Number.isNaN(p.assignedSeat)) ? p.assignedSeat : null;
+    if (validRoll !== null) {
       const dPill = document.createElement('span');
       dPill.className = 'dice-pill' + (stagingState.rolling ? ' rolling' : '');
-      dPill.innerHTML = `🎲 Rolled: ${p.roll}${p.assignedSeat !== null && !stagingState.rolling ? ` &rarr; Seat ${p.assignedSeat + 1}` : ''}`;
+      dPill.innerHTML = `🎲 Rolled: ${validRoll}${validSeat !== null && !stagingState.rolling ? ` &rarr; Seat ${validSeat + 1}` : ''}`;
       rightWrap.appendChild(dPill);
     }
 
@@ -1201,7 +1203,16 @@ function applyIncomingStagingPayload(payload) {
   const prevMe = Array.isArray(stagingState.players)
     ? stagingState.players.find(p => p.id === localClientId)
     : null;
-  stagingState = payload;
+  stagingState = {
+    ...payload,
+    rolling: Boolean(payload.rolling && Array.isArray(payload.players) && payload.players.some(pl => typeof pl.roll === 'number' && !Number.isNaN(pl.roll))),
+    players: payload.players.map(pl => ({
+      ...pl,
+      ready: Boolean(pl && pl.ready),
+      roll: (pl && typeof pl.roll === 'number' && !Number.isNaN(pl.roll)) ? pl.roll : null,
+      assignedSeat: (pl && typeof pl.assignedSeat === 'number' && !Number.isNaN(pl.assignedSeat)) ? pl.assignedSeat : null
+    }))
+  };
   if (prevMe && !stagingState.rolling && !stagingState.started) {
     const incMe = stagingState.players.find(p => p.id === localClientId);
     if (incMe && typeof prevMe.ready === 'boolean' && incMe.ready !== prevMe.ready) {
