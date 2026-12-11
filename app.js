@@ -1225,8 +1225,10 @@ function applyIncomingStagingPayload(payload) {
     selectedFormat = stagingState.format;
   }
   if (stagingState.started) {
+    stagingState.rolling = false;
     applySeatingToTable(stagingState.players);
-    document.getElementById('stagingModal').style.display = 'none';
+    const stgEl = document.getElementById('stagingModal');
+    if (stgEl) stgEl.style.display = 'none';
     applyModeChrome();
     showTableScreen();
     renderAll();
@@ -1264,6 +1266,14 @@ function applyIncomingGameState(msg) {
   });
   if (msg.turnSeat !== undefined) turnSeat = msg.turnSeat;
   if (msg.turnCount !== undefined) turnCount = msg.turnCount;
+  const hasAssignedOwners = Array.isArray(msg.payload.seats) && msg.payload.seats.some(s => Boolean(s && s.ownerId));
+  if (hasAssignedOwners) {
+    stagingState.started = true;
+    stagingState.rolling = false;
+    const stgEl = document.getElementById('stagingModal');
+    if (stgEl) stgEl.style.display = 'none';
+    showTableScreen();
+  }
   applyModeChrome();
   renderAll();
 }
