@@ -1265,17 +1265,26 @@ function processRoomMessage(msg, sourceConn) {
     return;
   }
 
-  if (msg.type === 'JOIN_STAGING' && isRoomHost && msg.player) {
+  if (msg.type === 'JOIN_STAGING' && msg.player && msg.player.id) {
     const maxP = getFmt().maxSeats;
+    if (!Array.isArray(stagingState.players)) stagingState.players = [];
     const existingIdx = stagingState.players.findIndex(p => p.id === msg.player.id);
     if (existingIdx !== -1) {
-      stagingState.players[existingIdx] = { ...stagingState.players[existingIdx], ...msg.player };
+      stagingState.players[existingIdx] = {
+        ...stagingState.players[existingIdx],
+        ...msg.player,
+        ready: typeof stagingState.players[existingIdx].ready === 'boolean'
+          ? stagingState.players[existingIdx].ready
+          : Boolean(msg.player.ready)
+      };
     } else if (stagingState.players.length < maxP) {
-      stagingState.players.push({ ...msg.player, ready: false });
+      stagingState.players.push({ ...msg.player, ready: Boolean(msg.player.ready) });
     }
-    setStagingConnDiag(`<span style="color:#6ee7b7;">&#9679; Room Live — ${stagingState.players.length}/${maxP} player(s) in lobby</span>`, false);
+    setStagingConnDiag(`<span style="color:#6ee7b7;">&#9679; Room Live — ${Math.min(maxP, stagingState.players.length)}/${maxP} player(s) in lobby</span>`, false);
     renderStagingLobby();
-    broadcastStaging();
+    if (isRoomHost) {
+      broadcastStaging();
+    }
     return;
   }
 
@@ -1502,8 +1511,9 @@ async function joinOrHostRoom(isHost, brokerIdx = 0) {
     peer.on('error', (err) => {
       const errType = (err && err.type) || '';
       if (errType === 'unavailable-id' && isHost) {
-        isRoomHost = false;
-        stagingState.players = [];
+        // Keep Firebase RTDB + relay room active without wiping the host's roster
+        __ensureFirebaseBridgeBound();
+        if (__fbRoomBridge) __fbRoomBridge.pushStaging(stagingState);
         startRoomRelayLoop(roomCode, customName);
       }
     });
