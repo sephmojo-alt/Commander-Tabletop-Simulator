@@ -274,8 +274,8 @@ function wireMediaCall(call) {
 
 async function joinVoiceChannel() {
   if (voiceState.joined) return;
-  if (roomMode !== 'ONLINE' || !peer) {
-    showToast('Voice channel requires an active Online Multiplayer room connection.');
+  if (roomMode !== 'ONLINE') {
+    showToast('Voice channel requires an active Online Multiplayer room.');
     return;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -297,12 +297,14 @@ async function joinVoiceChannel() {
     connections.forEach(c => { if (c.peer) knownPeerIds.add(c.peer); });
     stagingState.players.forEach(p => { if (p.peerId && p.peerId !== myPeerId) knownPeerIds.add(p.peerId); });
 
-    knownPeerIds.forEach(rPeerId => {
-      if (!voiceState.calls[rPeerId]) {
-        const call = peer.call(rPeerId, stream, { metadata: { clientId: localClientId } });
-        wireMediaCall(call);
-      }
-    });
+    if (peer && !peer.destroyed) {
+      knownPeerIds.forEach(rPeerId => {
+        if (!voiceState.calls[rPeerId]) {
+          const call = peer.call(rPeerId, stream, { metadata: { clientId: localClientId } });
+          wireMediaCall(call);
+        }
+      });
+    }
 
     startLocalVoiceActivityMonitor(stream);
     updateVoiceUI();
