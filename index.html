@@ -99,6 +99,14 @@
     background: rgba(245, 158, 11, 0.12); color: #fde68a;
   }
 
+
+  .conn-diag-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: rgba(15, 23, 42, 0.9); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; font-size: 11.5px;
+    color: var(--muted); flex-wrap: wrap;
+  }
+
   /* Multiplayer Seating Staging Lobby */
   #stagingModal {
     display: none; position: fixed; inset: 0; z-index: 65;
@@ -620,7 +628,7 @@
   <div class="lobby-card">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
       <h1 class="lobby-title">MTG Tabletop Simulator</h1>
-      <span class="badge">BUILD v16</span>
+      <span class="badge">BUILD v18</span>
     </div>
     <p class="lobby-sub">Select a format, enter your name, and host or join with an invite code. Online tables wait until all seats are filled and every player checks Ready before rolling for turn order.</p>
 
@@ -676,12 +684,12 @@
 
       <div class="mode-box">
         <h3>Online Multiplayer</h3>
-        <p>Host a room to generate a 6-character invite code, wait for all seats to fill &amp; check Ready, then roll for seating.</p>
+        <p id="onlineModeDesc">Enter an invite code to <strong>Join</strong> an existing table, or create a new room code as <strong>Host</strong>.</p>
         <div style="display:flex; gap:6px;">
-          <input id="roomCodeInput" type="text" maxlength="6" placeholder="INVITE" style="width:88px; text-transform:uppercase; font-weight:700;" />
-          <button id="btnJoinRoom" type="button" class="success" style="flex:1;">Join</button>
+          <input id="roomCodeInput" type="text" maxlength="6" placeholder="INVITE" style="width:92px; text-transform:uppercase; font-weight:700;" />
+          <button id="btnJoinRoom" type="button" class="success" style="flex:1;">Join Room</button>
         </div>
-        <button id="btnHostRoom" type="button">+ Create Invite Code</button>
+        <button id="btnHostRoom" type="button">+ Host New Room</button>
       </div>
     </div>
 
@@ -712,6 +720,11 @@
         <button id="btnCopyInviteCode" type="button" class="life-btn">Copy Code</button>
         <button id="btnCopyInviteLink" type="button" class="life-btn primary">Copy Invite Link</button>
       </div>
+    </div>
+
+    <div class="conn-diag-bar">
+      <span id="stagingConnDiagText">Initializing room connection...</span>
+      <button id="btnRetryPeerConn" type="button" class="life-btn" style="display:none;">&#8635; Retry Connection</button>
     </div>
 
     <p id="stagingSubText" style="font-size:12px; color:var(--muted); margin:0 0 12px; line-height:1.45;">
@@ -1315,17 +1328,37 @@ function copyInviteLink() {
   showToast('Copied invite link for ' + getFmt().label + ' (' + roomCode + ').');
 }
 
+function syncLobbyInviteUiState() {
+  const codeVal = (document.getElementById('roomCodeInput').value || '').trim().toUpperCase();
+  const joinBtn = document.getElementById('btnJoinRoom');
+  const hostBtn = document.getElementById('btnHostRoom');
+  if (!joinBtn || !hostBtn) return;
+  if (codeVal.length >= 4) {
+    joinBtn.textContent = `Join ${codeVal}`;
+    hostBtn.textContent = '+ Host Separate New Room';
+    hostBtn.style.opacity = '0.72';
+  } else {
+    joinBtn.textContent = 'Join Room';
+    hostBtn.textContent = '+ Host New Room';
+    hostBtn.style.opacity = '1';
+  }
+}
+
 function checkUrlInviteParams() {
   try {
     const params = new URLSearchParams(window.location.search);
     const fmtParam = (params.get('fmt') || '').toUpperCase();
-    const roomParam = (params.get('room') || '').trim().toUpperCase();
+    const roomParam = (params.get('room') || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (fmtParam && FORMAT_CONFIGS[fmtParam]) {
       selectFormat(fmtParam);
     }
     if (roomParam) {
-      document.getElementById('roomCodeInput').value = roomParam.slice(0, 6);
-      showNetBanner(`Invite detected for <strong>${getFmt().label}</strong> room <strong>${roomParam.slice(0, 6)}</strong>. Enter your Display Name above and click <strong>Join</strong>.`);
+      const cleanCode = roomParam.slice(0, 6);
+      document.getElementById('roomCodeInput').value = cleanCode;
+      syncLobbyInviteUiState();
+      showNetBanner(`Invite link for <strong>${getFmt().label}</strong> room <strong>${cleanCode}</strong> ready! Enter your Display Name above and click <strong>Join ${cleanCode}</strong>.`);
+      const nameInput = document.getElementById('playerNameInput');
+      if (nameInput) nameInput.focus();
     }
   } catch (e) {}
 }
@@ -1350,6 +1383,9 @@ function setLocalPlayerReady(isReady) {
   me.ready = Boolean(isReady);
   renderStagingLobby();
 
+  if (localBroadcastChannel) {
+    localBroadcastChannel.postMessage({ type: 'TAB_SET_READY', senderId: localClientId, playerId: localClientId, ready: me.ready });
+  }
   if (roomMode === 'ONLINE') {
     if (isRoomHost) {
       broadcastStaging();
@@ -1902,7 +1938,189 @@ function showNetBanner(msg) {
   b.innerHTML = msg;
 }
 
-function joinOrHostRoom(isHost) {
+let localBroadcastChannel = null;
+let joinHandshakeTimer = null;
+let hostConnectedConfirmed = false;
+
+function setStagingConnDiag(msg, showRetry) {
+  const el = document.getElementById('stagingConnDiagText');
+  const btn = document.getElementById('btnRetryPeerConn');
+  if (el) el.innerHTML = msg;
+  if (btn) btn.style.display = showRetry ? 'inline-block' : 'none';
+}
+
+function teardownNetworkConnections() {
+  clearInterval(joinHandshakeTimer);
+  joinHandshakeTimer = null;
+  hostConnectedConfirmed = false;
+  connections.forEach(c => { try { c.close(); } catch (e) {} });
+  connections = [];
+  if (peer) {
+    try { peer.destroy(); } catch (e) {}
+    peer = null;
+  }
+  if (localBroadcastChannel) {
+    try { localBroadcastChannel.close(); } catch (e) {}
+    localBroadcastChannel = null;
+  }
+}
+
+/* Same-Browser Cross-Tab Sync Channel (Instant sync when testing 2 tabs on same device) */
+function initLocalTabChannel(code, localName) {
+  if (typeof BroadcastChannel === 'undefined') return;
+  try {
+    if (localBroadcastChannel) localBroadcastChannel.close();
+    localBroadcastChannel = new BroadcastChannel('EDH-TAB-ROOM-' + code);
+    localBroadcastChannel.onmessage = (ev) => {
+      const msg = ev.data;
+      if (!msg || msg.senderId === localClientId) return;
+
+      if (msg.type === 'TAB_HELLO' && isRoomHost) {
+        const maxP = getFmt().maxSeats;
+        if (!stagingState.players.some(p => p.id === msg.player.id) && stagingState.players.length < maxP) {
+          stagingState.players.push({ ...msg.player, ready: false });
+        }
+        renderStagingLobby();
+        broadcastStaging();
+        if (stagingState.started) broadcastState();
+      } else if (msg.type === 'TAB_SET_READY' && isRoomHost) {
+        const target = stagingState.players.find(p => p.id === msg.playerId);
+        if (target && !stagingState.rolling) {
+          target.ready = Boolean(msg.ready);
+          renderStagingLobby();
+          broadcastStaging();
+        }
+      } else if (msg.type === 'STAGING_SYNC' && !isRoomHost && msg.payload) {
+        hostConnectedConfirmed = true;
+        setStagingConnDiag('<span style="color:#6ee7b7;">&#9679; Connected to Host (Same-Browser Tab Sync)</span>', false);
+        applyIncomingStagingPayload(msg.payload);
+      } else if (msg.type === 'STATE' && msg.payload) {
+        applyIncomingGameState(msg);
+      }
+    };
+
+    if (!isRoomHost) {
+      localBroadcastChannel.postMessage({
+        type: 'TAB_HELLO',
+        senderId: localClientId,
+        player: { id: localClientId, peerId: myPeerId, name: localName, isHost: false, ready: false, roll: null, tieBreak: 0, assignedSeat: null }
+      });
+    }
+  } catch (e) {}
+}
+
+function applyIncomingStagingPayload(payload) {
+  stagingState = payload;
+  if (stagingState.format && FORMAT_CONFIGS[stagingState.format]) {
+    selectedFormat = stagingState.format;
+  }
+  if (stagingState.started) {
+    applySeatingToTable(stagingState.players);
+    document.getElementById('stagingModal').style.display = 'none';
+    applyModeChrome();
+    showTableScreen();
+    renderAll();
+  } else {
+    openStagingLobby();
+  }
+}
+
+function applyIncomingGameState(msg) {
+  restoreImagesAfterSync(msg.payload);
+  if (msg.payload.format && FORMAT_CONFIGS[msg.payload.format]) {
+    selectedFormat = msg.payload.format;
+    gameState.format = selectedFormat;
+  }
+  msg.payload.seats.forEach((inc, i) => {
+    inc.handViewers = inc.handViewers || [];
+    inc.deckViewers = inc.deckViewers || [];
+    inc.sideboard = inc.sideboard || [];
+    if (inc.controlledBy === undefined) inc.controlledBy = null;
+
+    if (inc.ownerId === localClientId) {
+      mySeat = i;
+    }
+
+    if (i !== mySeat) {
+      gameState.seats[i] = inc;
+    } else {
+      if (gameState.seats[mySeat].controlledBy !== null) {
+        gameState.seats[mySeat] = inc;
+      } else {
+        gameState.seats[mySeat].cmdDamage = inc.cmdDamage;
+      }
+    }
+  });
+  if (msg.turnSeat !== undefined) turnSeat = msg.turnSeat;
+  if (msg.turnCount !== undefined) turnCount = msg.turnCount;
+  applyModeChrome();
+  renderAll();
+}
+
+function loadPeerJsScript() {
+  return new Promise((resolve, reject) => {
+    if (typeof Peer !== 'undefined') return resolve();
+    const existing = document.querySelector('script[data-peerjs]');
+    if (existing) {
+      existing.addEventListener('load', () => resolve());
+      existing.addEventListener('error', () => reject(new Error('PeerJS load failed')));
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
+    script.setAttribute('data-peerjs', '1');
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error('PeerJS CDN unreachable'));
+    document.head.appendChild(script);
+  });
+}
+
+const PEER_BROKERS = [
+  { label: 'PeerJS Cloud', options: { debug: 1 } },
+  { label: 'PeerJS Backup', options: { host: '0.peerjs.com', port: 443, path: '/', secure: true, debug: 1 } }
+];
+const RTC_ICE_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:global.stun.twilio.com:3478' }
+  ]
+};
+
+function connectClientToHostPeer(hostPeerId, customName) {
+  if (!peer || peer.destroyed) return;
+  let attempts = 0;
+
+  const tryConnect = () => {
+    if (hostConnectedConfirmed || !peer || peer.destroyed) return;
+    attempts++;
+    setStagingConnDiag(`Connecting to host room <strong>${roomCode}</strong> (attempt ${attempts})...`, attempts > 1);
+
+    const conn = peer.connect(hostPeerId, { reliable: true, serialization: 'json' });
+    setupPeerConn(conn, customName);
+  };
+
+  tryConnect();
+  clearInterval(joinHandshakeTimer);
+  joinHandshakeTimer = setInterval(() => {
+    if (hostConnectedConfirmed) {
+      clearInterval(joinHandshakeTimer);
+      return;
+    }
+    if (attempts >= 8) {
+      clearInterval(joinHandshakeTimer);
+      setStagingConnDiag(
+        `<span style="color:#fca5a5;">No active host found for <strong>${roomCode}</strong> yet. Make sure the host clicked <strong>+ Host New Room</strong> and still has their lobby open, then tap Retry.</span>`,
+        true
+      );
+      return;
+    }
+    tryConnect();
+  }, 2200);
+}
+
+async function joinOrHostRoom(isHost, brokerIdx = 0) {
   const customName = document.getElementById('playerNameInput').value.trim();
   if (!customName) {
     showNetBanner('Please enter your <strong>Display Name</strong> above before hosting or joining a multiplayer room.');
@@ -1910,9 +2128,20 @@ function joinOrHostRoom(isHost) {
     return;
   }
 
+  teardownNetworkConnections();
+
   isRoomHost = isHost;
-  let code = document.getElementById('roomCodeInput').value.trim().toUpperCase();
-  if (isHost || !code) {
+  let code = document.getElementById('roomCodeInput').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+  // If user clicked Join without typing an invite code, prompt them clearly instead of creating a random room
+  if (!isHost && code.length < 4) {
+    showNetBanner('Enter the 6-character <strong>Invite Code</strong> from the host first, then click <strong>Join Room</strong>.');
+    document.getElementById('roomCodeInput').focus();
+    return;
+  }
+
+  // Only generate a brand-new random code when hosting and no code was explicitly entered
+  if (isHost && !code) {
     code = Math.random().toString(36).substring(2, 8).toUpperCase();
     document.getElementById('roomCodeInput').value = code;
   }
@@ -1928,99 +2157,135 @@ function joinOrHostRoom(isHost) {
     players: [{ id: localClientId, peerId: '', name: customName, isHost, ready: false, roll: null, tieBreak: 0, assignedSeat: null }]
   };
 
-  showNetBanner('Connecting to room <strong>' + code + '</strong>...');
+  initLocalTabChannel(roomCode, customName);
+  const broker = PEER_BROKERS[brokerIdx] || PEER_BROKERS[0];
+  showNetBanner(`Connecting to ${broker.label} for room <strong>${code}</strong> (${isHost ? 'Host' : 'Guest'})...`);
 
-  let settled = false;
-  const fallbackTimer = setTimeout(() => {
-    if (settled) return;
-    settled = true;
-    roomMode = 'SYNC';
-    document.getElementById('roomBadge').textContent = 'CODE: ' + roomCode;
-    openStagingLobby();
-  }, 3500);
+  try {
+    await loadPeerJsScript();
+    if (typeof Peer === 'undefined') throw new Error('PeerJS unavailable');
 
-  const script = document.createElement('script');
-  script.src = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
-  script.onload = () => {
-    if (settled || typeof Peer === 'undefined') return;
-    try {
-      const peerId = isHost ? ('EDH-POD-' + roomCode) : undefined;
-      peer = new Peer(peerId);
-      peer.on('open', (assignedPeerId) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(fallbackTimer);
-        myPeerId = assignedPeerId || peerId || '';
-        if (stagingState.players[0]) stagingState.players[0].peerId = myPeerId;
+    const hostPeerId = 'EDH-POD-' + roomCode;
+    const requestedId = isHost ? hostPeerId : undefined;
 
-        roomMode = 'ONLINE';
-        document.getElementById('roomBadge').textContent = 'CODE: ' + roomCode;
-        document.getElementById('roomBadge').className = 'badge live';
-        openStagingLobby();
+    peer = new Peer(requestedId, {
+      ...broker.options,
+      config: RTC_ICE_CONFIG
+    });
 
-        if (!isHost) {
-          const conn = peer.connect('EDH-POD-' + roomCode);
-          setupPeerConn(conn, customName);
+    const openTimeout = setTimeout(() => {
+      if (!myPeerId) {
+        if (brokerIdx + 1 < PEER_BROKERS.length) {
+          joinOrHostRoom(isHost, brokerIdx + 1);
+          return;
         }
-      });
-
-      // Handle incoming WebRTC voice calls from room peers
-      peer.on('call', (incomingCall) => {
-        if (voiceState.joined && voiceState.localStream) {
-          incomingCall.answer(voiceState.localStream);
-        } else {
-          incomingCall.answer();
-        }
-        wireMediaCall(incomingCall);
-      });
-
-      peer.on('connection', (conn) => setupPeerConn(conn, customName));
-      peer.on('error', () => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(fallbackTimer);
-          roomMode = 'SYNC';
-          document.getElementById('roomBadge').textContent = 'CODE: ' + roomCode;
-          openStagingLobby();
-        }
-      });
-    } catch (err) {
-      if (!settled) {
-        settled = true;
-        clearTimeout(fallbackTimer);
         roomMode = 'SYNC';
         document.getElementById('roomBadge').textContent = 'CODE: ' + roomCode;
         openStagingLobby();
+        setStagingConnDiag('<span style="color:#fde68a;">Signaling server timed out — using local/manual Sync mode.</span>', true);
       }
-    }
-  };
-  script.onerror = () => {
-    if (!settled) {
-      settled = true;
-      clearTimeout(fallbackTimer);
-      roomMode = 'SYNC';
+    }, 8000);
+
+    peer.on('open', (assignedPeerId) => {
+      clearTimeout(openTimeout);
+      myPeerId = assignedPeerId || requestedId || '';
+      if (stagingState.players[0]) stagingState.players[0].peerId = myPeerId;
+
+      roomMode = 'ONLINE';
       document.getElementById('roomBadge').textContent = 'CODE: ' + roomCode;
+      document.getElementById('roomBadge').className = 'badge live';
       openStagingLobby();
-    }
-  };
-  document.head.appendChild(script);
+
+      if (isHost) {
+        hostConnectedConfirmed = true;
+        setStagingConnDiag(`<span style="color:#6ee7b7;">&#9679; Host Live (${broker.label}) — Waiting for players to join <strong>${roomCode}</strong></span>`, false);
+      } else {
+        connectClientToHostPeer(hostPeerId, customName);
+      }
+    });
+
+    peer.on('call', (incomingCall) => {
+      if (voiceState.joined && voiceState.localStream) {
+        incomingCall.answer(voiceState.localStream);
+      } else {
+        incomingCall.answer();
+      }
+      wireMediaCall(incomingCall);
+    });
+
+    peer.on('connection', (conn) => setupPeerConn(conn, customName));
+
+    peer.on('error', (err) => {
+      const errType = (err && err.type) || '';
+
+      // KEY FIX: If someone typed an existing invite code and clicked "+ Host New Room" instead of "Join",
+      // automatically switch them into Guest mode and connect them to the existing host!
+      if (errType === 'unavailable-id' && isHost) {
+        clearTimeout(openTimeout);
+        showToast(`Room ${roomCode} already exists — joining as Guest...`);
+        joinOrHostRoom(false, brokerIdx);
+        return;
+      }
+
+      if (errType === 'peer-unavailable' && !isHost) {
+        setStagingConnDiag(`<span style="color:#fde68a;">Waiting for host <strong>${roomCode}</strong> to come online — retrying...</span>`, true);
+        return;
+      }
+
+      clearTimeout(openTimeout);
+      if (!myPeerId && brokerIdx + 1 < PEER_BROKERS.length) {
+        joinOrHostRoom(isHost, brokerIdx + 1);
+        return;
+      }
+      if (!myPeerId) {
+        roomMode = 'SYNC';
+        document.getElementById('roomBadge').textContent = 'CODE: ' + roomCode;
+        openStagingLobby();
+        setStagingConnDiag(`<span style="color:#fde68a;">Network notice (${errType || 'offline'}): switched to manual Sync mode.</span>`, true);
+      }
+    });
+  } catch (err) {
+    roomMode = 'SYNC';
+    document.getElementById('roomBadge').textContent = 'CODE: ' + roomCode;
+    openStagingLobby();
+    setStagingConnDiag('<span style="color:#fde68a;">PeerJS signaling unreachable — using Sync mode.</span>', true);
+  }
 }
 
 function setupPeerConn(conn, localName) {
+  if (!conn) return;
   connections.push(conn);
-  conn.on('open', () => {
+
+  const sendHello = () => {
+    if (!conn.open) return;
     if (!isRoomHost) {
+      hostConnectedConfirmed = true;
+      clearInterval(joinHandshakeTimer);
+      setStagingConnDiag(`<span style="color:#6ee7b7;">&#9679; Connected to Host Lobby (${roomCode})</span>`, false);
       conn.send({
         type: 'JOIN_STAGING',
         player: { id: localClientId, peerId: myPeerId, name: localName, isHost: false, ready: false, roll: null, tieBreak: 0, assignedSeat: null }
       });
     } else {
+      const openCount = connections.filter(c => c.open).length;
+      setStagingConnDiag(`<span style="color:#6ee7b7;">&#9679; Host Live — ${openCount} peer(s) connected</span>`, false);
       conn.send({ type: 'STAGING_SYNC', payload: stagingState });
       if (stagingState.started) {
         conn.send({ type: 'STATE', payload: stripImagesForSync(gameState), turnSeat, turnCount });
       }
     }
     if (voiceState.joined) broadcastVoiceStatus();
+  };
+
+  if (conn.open) sendHello();
+  conn.on('open', sendHello);
+
+  conn.on('close', () => {
+    connections = connections.filter(c => c !== conn);
+    if (!isRoomHost) {
+      hostConnectedConfirmed = false;
+      setStagingConnDiag('<span style="color:#fca5a5;">Disconnected from host.</span>', true);
+    }
   });
 
   conn.on('data', (msg) => {
@@ -2043,11 +2308,14 @@ function setupPeerConn(conn, localName) {
 
     if (msg.type === 'JOIN_STAGING' && isRoomHost && msg.player) {
       const maxP = getFmt().maxSeats;
-      if (!stagingState.players.some(p => p.id === msg.player.id) && stagingState.players.length < maxP) {
+      const existingIdx = stagingState.players.findIndex(p => p.id === msg.player.id);
+      if (existingIdx !== -1) {
+        stagingState.players[existingIdx] = { ...stagingState.players[existingIdx], ...msg.player };
+      } else if (stagingState.players.length < maxP) {
         stagingState.players.push({ ...msg.player, ready: false });
-        renderStagingLobby();
-        broadcastStaging();
       }
+      renderStagingLobby();
+      broadcastStaging();
       return;
     }
 
@@ -2062,64 +2330,38 @@ function setupPeerConn(conn, localName) {
     }
 
     if (msg.type === 'STAGING_SYNC' && msg.payload) {
-      stagingState = msg.payload;
-      if (stagingState.format && FORMAT_CONFIGS[stagingState.format]) {
-        selectedFormat = stagingState.format;
-      }
-      if (stagingState.started) {
-        applySeatingToTable(stagingState.players);
-        document.getElementById('stagingModal').style.display = 'none';
-        applyModeChrome();
-        showTableScreen();
-        renderAll();
-      } else {
-        openStagingLobby();
-      }
+      hostConnectedConfirmed = true;
+      clearInterval(joinHandshakeTimer);
+      setStagingConnDiag(`<span style="color:#6ee7b7;">&#9679; Synced with Host (${roomCode})</span>`, false);
+      applyIncomingStagingPayload(msg.payload);
       return;
     }
 
     if (msg.type === 'STATE' && msg.payload) {
-      restoreImagesAfterSync(msg.payload);
-      if (msg.payload.format && FORMAT_CONFIGS[msg.payload.format]) {
-        selectedFormat = msg.payload.format;
-        gameState.format = selectedFormat;
+      applyIncomingGameState(msg);
+      if (isRoomHost) {
+        connections.forEach(c => {
+          if (c !== conn && c.open) c.send(msg);
+        });
       }
-      msg.payload.seats.forEach((inc, i) => {
-        inc.handViewers = inc.handViewers || [];
-        inc.deckViewers = inc.deckViewers || [];
-        inc.sideboard = inc.sideboard || [];
-        if (inc.controlledBy === undefined) inc.controlledBy = null;
-
-        if (inc.ownerId === localClientId) {
-          mySeat = i;
-        }
-
-        if (i !== mySeat) {
-          gameState.seats[i] = inc;
-        } else {
-          if (gameState.seats[mySeat].controlledBy !== null) {
-            gameState.seats[mySeat] = inc;
-          } else {
-            gameState.seats[mySeat].cmdDamage = inc.cmdDamage;
-          }
-        }
-      });
-      if (msg.turnSeat !== undefined) turnSeat = msg.turnSeat;
-      if (msg.turnCount !== undefined) turnCount = msg.turnCount;
-      applyModeChrome();
-      renderAll();
     }
   });
 }
 
 function broadcastStaging() {
+  if (localBroadcastChannel) {
+    localBroadcastChannel.postMessage({ type: 'STAGING_SYNC', senderId: localClientId, payload: stagingState });
+  }
   if (roomMode !== 'ONLINE' || !connections.length) return;
   connections.forEach(c => { if (c.open) c.send({ type: 'STAGING_SYNC', payload: stagingState }); });
 }
 
 function broadcastState() {
-  if (roomMode !== 'ONLINE' || !connections.length) return;
   const slim = stripImagesForSync(gameState);
+  if (localBroadcastChannel) {
+    localBroadcastChannel.postMessage({ type: 'STATE', senderId: localClientId, payload: slim, turnSeat, turnCount });
+  }
+  if (roomMode !== 'ONLINE' || !connections.length) return;
   connections.forEach(c => { if (c.open) c.send({ type: 'STATE', payload: slim, turnSeat, turnCount }); });
 }
 
@@ -3761,6 +4003,8 @@ function wireControls() {
 
   bind('btnLaunchFishbowl', () => launchFishbowl());
   bind('btnLaunchLocal', () => launchLocalPod());
+  const rcInput = document.getElementById('roomCodeInput');
+  if (rcInput) rcInput.addEventListener('input', syncLobbyInviteUiState);
   bind('btnJoinRoom', () => joinOrHostRoom(false));
   bind('btnHostRoom', () => joinOrHostRoom(true));
   bind('btnCopyInviteCode', () => copyInviteCodeOnly());
@@ -3773,8 +4017,12 @@ function wireControls() {
   });
   bind('btnRollAndSeatNow', () => executeMultiplayerSeatingRoll());
   bind('btnNewGameReRoll', () => hostStartNewGameReset());
+  bind('btnRetryPeerConn', () => {
+    joinOrHostRoom(isRoomHost);
+  });
   bind('btnLeaveStaging', () => {
     leaveVoiceChannel();
+    teardownNetworkConnections();
     document.getElementById('stagingModal').style.display = 'none';
     document.getElementById('lobby').style.display = 'flex';
   });
