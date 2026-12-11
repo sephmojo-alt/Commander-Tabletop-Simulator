@@ -1176,7 +1176,16 @@ function initLocalTabChannel(code, localName) {
 
 function applyIncomingStagingPayload(payload) {
   if (!payload || !Array.isArray(payload.players)) return;
+  const prevMe = Array.isArray(stagingState.players)
+    ? stagingState.players.find(p => p.id === localClientId)
+    : null;
   stagingState = payload;
+  if (prevMe && !stagingState.rolling && !stagingState.started) {
+    const incMe = stagingState.players.find(p => p.id === localClientId);
+    if (incMe && typeof prevMe.ready === 'boolean' && incMe.ready !== prevMe.ready) {
+      incMe.ready = prevMe.ready;
+    }
+  }
   if (stagingState.format && FORMAT_CONFIGS[stagingState.format]) {
     selectedFormat = stagingState.format;
   }
@@ -1256,38 +1265,52 @@ function processRoomMessage(msg, sourceConn) {
     return;
   }
 
-  if (msg.type === 'SET_READY' && isRoomHost && msg.playerId) {
-    const target = stagingState.players.find(p => p.id === msg.playerId);
+  if (msg.type === 'SET_READY' && msg.playerId) {
+    const target = Array.isArray(stagingState.players)
+      ? stagingState.players.find(p => p.id === msg.playerId)
+      : null;
     if (target && !stagingState.rolling) {
       target.ready = Boolean(msg.ready);
       renderStagingLobby();
-      broadcastStaging();
+      if (isRoomHost) {
+        broadcastStaging();
+      }
     }
     return;
   }
 
   if (msg.type === 'STAGING_SYNC' && msg.payload) {
-    const hasMe = Array.isArray(msg.payload.players) && msg.payload.players.some(p => p.id === localClientId);
+    const maxP = getFmt().maxSeats;
+    const playersArr = Array.isArray(msg.payload.players) ? [...msg.payload.players] : [];
+    const hasMe = playersArr.some(p => p.id === localClientId);
     if (!isRoomHost && !hasMe) {
-      const myName = document.getElementById('playerNameInput').value.trim() || 'Guest';
+      const myName = (document.getElementById('playerNameInput') && document.getElementById('playerNameInput').value.trim()) || 'Guest';
+      const selfEntry = {
+        id: localClientId,
+        peerId: myPeerId,
+        name: myName,
+        isHost: false,
+        ready: false,
+        roll: null,
+        tieBreak: 0,
+        assignedSeat: null
+      };
+      if (playersArr.length < maxP) {
+        playersArr.push(selfEntry);
+      }
       publishRoomRelayMessage({
         type: 'JOIN_STAGING',
-        player: {
-          id: localClientId,
-          peerId: myPeerId,
-          name: myName,
-          isHost: false,
-          ready: false,
-          roll: null,
-          tieBreak: 0,
-          assignedSeat: null
-        }
+        player: selfEntry
+      });
+      connections.forEach(c => {
+        if (c.open) c.send({ type: 'JOIN_STAGING', player: selfEntry });
       });
     }
+    const mergedPayload = { ...msg.payload, players: playersArr };
     hostConnectedConfirmed = true;
     clearInterval(joinHandshakeTimer);
     setStagingConnDiag(`<span style="color:#6ee7b7;">&#9679; Connected to Room Lobby (${roomCode})</span>`, false);
-    applyIncomingStagingPayload(msg.payload);
+    applyIncomingStagingPayload(mergedPayload);
     return;
   }
 
