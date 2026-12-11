@@ -1,15 +1,15 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js';
 import { getDatabase, ref, set, onValue, onDisconnect } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-database.js';
 
-// Paste your Firebase Web App config here once created in Firebase Console:
 export const FIREBASE_CONFIG = {
-  apiKey: "",
-  authDomain: "",
-  databaseURL: "",
-  projectId: "",
-  storageBucket: "",
-  messagingSenderId: "",
-  appId: ""
+  apiKey: "AIzaSyD7n9oSkXHWRHBfJsGU28I-Uzpm-oqscdA",
+  authDomain: "mtg-tabletop-simulator.firebaseapp.com",
+  databaseURL: "https://mtg-tabletop-simulator-default-rtdb.firebaseio.com",
+  projectId: "mtg-tabletop-simulator",
+  storageBucket: "mtg-tabletop-simulator.firebasestorage.app",
+  messagingSenderId: "347882946012",
+  appId: "1:347882946012:web:f4debcd538c7bdfeab2319",
+  measurementId: "G-E749H3P3LE"
 };
 
 export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
@@ -51,7 +51,7 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
       if (!playerId) return;
       const presRef = ref(db, `rooms/${code}/presence/${playerId}`);
       onDisconnect(presRef).remove().catch(() => {});
-      set(presRef, { online: true, lastSeen: Date.now() }).catch(() => {});
+      set(ref(db, `rooms/${code}/presence/${playerId}`), { online: true, lastSeen: Date.now() }).catch(() => {});
     }
   };
 }
