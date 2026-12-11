@@ -1245,9 +1245,17 @@ function applyIncomingGameState(msg) {
     gameState.format = selectedFormat;
   }
   msg.payload.seats.forEach((inc, i) => {
-    inc.handViewers = inc.handViewers || [];
-    inc.deckViewers = inc.deckViewers || [];
-    inc.sideboard = inc.sideboard || [];
+    if (!inc || typeof inc !== 'object') return;
+    inc.library = Array.isArray(inc.library) ? inc.library : [];
+    inc.hand = Array.isArray(inc.hand) ? inc.hand : [];
+    inc.battlefield = Array.isArray(inc.battlefield) ? inc.battlefield : [];
+    inc.graveyard = Array.isArray(inc.graveyard) ? inc.graveyard : [];
+    inc.exile = Array.isArray(inc.exile) ? inc.exile : [];
+    inc.commandZone = Array.isArray(inc.commandZone) ? inc.commandZone : [];
+    inc.sideboard = Array.isArray(inc.sideboard) ? inc.sideboard : [];
+    inc.cmdDamage = Array.isArray(inc.cmdDamage) ? inc.cmdDamage : [0, 0, 0, 0];
+    inc.handViewers = Array.isArray(inc.handViewers) ? inc.handViewers : [];
+    inc.deckViewers = Array.isArray(inc.deckViewers) ? inc.deckViewers : [];
     if (inc.controlledBy === undefined) inc.controlledBy = null;
 
     if (inc.ownerId === localClientId) {
@@ -2493,6 +2501,14 @@ function renderPod() {
   gameState.seats.forEach((seat, idx) => {
     if (roomMode === 'FISHBOWL' && idx !== 0) return;
     if (idx >= fmt.maxSeats) return;
+    if (!seat) return;
+    seat.library = Array.isArray(seat.library) ? seat.library : [];
+    seat.hand = Array.isArray(seat.hand) ? seat.hand : [];
+    seat.battlefield = Array.isArray(seat.battlefield) ? seat.battlefield : [];
+    seat.graveyard = Array.isArray(seat.graveyard) ? seat.graveyard : [];
+    seat.exile = Array.isArray(seat.exile) ? seat.exile : [];
+    seat.commandZone = Array.isArray(seat.commandZone) ? seat.commandZone : [];
+    seat.sideboard = Array.isArray(seat.sideboard) ? seat.sideboard : [];
 
     const isFocused = effectiveFocus === idx;
     const hasCtrl = canControlSeat(idx);
@@ -2793,6 +2809,10 @@ function renderPod() {
 function renderHand() {
   const seat = gameState.seats[activeSeat];
   if (!seat) return;
+  seat.hand = Array.isArray(seat.hand) ? seat.hand : [];
+  seat.library = Array.isArray(seat.library) ? seat.library : [];
+  seat.handViewers = Array.isArray(seat.handViewers) ? seat.handViewers : [];
+  seat.deckViewers = Array.isArray(seat.deckViewers) ? seat.deckViewers : [];
   const visible = canViewHand(activeSeat);
   const controllable = canControlSeat(activeSeat);
 
