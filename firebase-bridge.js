@@ -12,6 +12,124 @@ export const FIREBASE_CONFIG = {
   measurementId: "G-E749H3P3LE"
 };
 
+export const FIREBASE_FORMAT_RULES = {
+  EDH4: { id: 'EDH4', maxSeats: 4, startingLife: 40, hasCommander: true, hasSideboard: false },
+  CALI: { id: 'CALI', maxSeats: 2, startingLife: 30, hasCommander: true, hasSideboard: false },
+  DUEL60: { id: 'DUEL60', maxSeats: 2, startingLife: 20, hasCommander: false, hasSideboard: true }
+};
+
+const CARD_ZONES = ['library', 'hand', 'battlefield', 'graveyard', 'exile', 'commandZone', 'sideboard'];
+
+function getFormatRules(formatId) {
+  return FIREBASE_FORMAT_RULES[formatId] || FIREBASE_FORMAT_RULES.EDH4;
+}
+
+function toCleanArray(val) {
+  if (Array.isArray(val)) return val.filter(item => item !== undefined && item !== null);
+  if (val && typeof val === 'object') {
+    return Object.keys(val)
+      .sort((a, b) => Number(a) - Number(b))
+      .map(k => val[k])
+      .filter(item => item !== undefined && item !== null);
+  }
+  return [];
+}
+
+function stripUndefinedDeep(value) {
+  if (value === undefined) return null;
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value
+      .filter(item => item !== undefined)
+      .map(item => stripUndefinedDeep(item));
+  }
+  const out = {};
+  Object.entries(value).forEach(([k, v]) => {
+    if (v !== undefined) {
+      out[k] = stripUndefinedDeep(v);
+    }
+  });
+  return out;
+}
+
+function sanitizeCardForFirebase(card, rules) {
+  if (!card || typeof card !== 'object') return null;
+  const img = typeof card.img === 'string' && !card.img.startsWith('data:') ? card.img : '';
+  return {
+    id: String(card.id || ''),
+    name: String(card.name || 'Card'),
+    img,
+    meta: typeof card.meta === 'string' ? card.meta : '',
+    typeLine: typeof card.typeLine === 'string' ? card.typeLine : '',
+    row: typeof card.row === 'string' && card.row ? card.row : 'misc',
+    isCommander: rules.hasCommander ? Boolean(card.isCommander) : false,
+    tapped: Boolean(card.tapped),
+    counters: (typeof card.counters === 'number' && Number.isFinite(card.counters)) ? Math.max(0, Math.trunc(card.counters)) : 0
+  };
+}
+
+export function sanitizeGameStateForFirebase(payload, fallbackFormat = 'EDH4') {
+  if (!payload || typeof payload !== 'object') return null;
+  const rules = getFormatRules(payload.format || fallbackFormat);
+  const rawSeats = toCleanArray(payload.seats);
+
+  const seats = rawSeats.map((seat, idx) => {
+    const s = (seat && typeof seat === 'object') ? seat : {};
+    const cmdDmgRaw = toCleanArray(s.cmdDamage);
+    const cmdDamage = [0, 1, 2, 3].map(i => {
+      const n = Number(cmdDmgRaw[i]);
+      return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0;
+    });
+
+    const cleanSeat = {
+      id: (typeof s.id === 'number' && Number.isFinite(s.id)) ? s.id : idx,
+      name: String(s.name || ('Seat ' + (idx + 1))),
+      ownerId: s.ownerId ? String(s.ownerId) : null,
+      seatingRoll: (typeof s.seatingRoll === 'number' && Number.isFinite(s.seatingRoll)) ? s.seatingRoll : null,
+      life: (typeof s.life === 'number' && Number.isFinite(s.life)) ? Math.trunc(s.life) : rules.startingLife,
+      cmdTax: rules.hasCommander && typeof s.cmdTax === 'number' && Number.isFinite(s.cmdTax) ? Math.max(0, Math.trunc(s.cmdTax)) : 0,
+      cmdDamage,
+      playWithTopRevealed: Boolean(s.playWithTopRevealed),
+      handRevealedToAll: Boolean(s.handRevealedToAll),
+      handViewers: toCleanArray(s.handViewers).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < rules.maxSeats),
+      deckViewers: toCleanArray(s.deckViewers).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < rules.maxSeats),
+      controlledBy: (typeof s.controlledBy === 'number' && Number.isInteger(s.controlledBy) && s.controlledBy >= 0 && s.controlledBy < rules.maxSeats)
+        ? s.controlledBy
+        : null
+    };
+
+    CARD_ZONES.forEach(zone => {
+      if (zone === 'commandZone' && !rules.hasCommander) {
+        cleanSeat[zone] = [];
+        return;
+      }
+      if (zone === 'sideboard' && !rules.hasSideboard) {
+        cleanSeat[zone] = [];
+        return;
+      }
+      cleanSeat[zone] = toCleanArray(s[zone])
+        .map(c => sanitizeCardForFirebase(c, rules))
+        .filter(Boolean);
+    });
+
+    return cleanSeat;
+  });
+
+  return {
+    format: rules.id,
+    seats
+  };
+}
+
+function normalizeTurnValues(turnSeat, turnCount, formatId) {
+  const rules = getFormatRules(formatId);
+  const rawSeat = Number(turnSeat);
+  const cleanSeat = (Number.isInteger(rawSeat) && rawSeat >= 0) ? (rawSeat % rules.maxSeats) : 0;
+  const rawCount = Number(turnCount);
+  const cleanCount = (Number.isInteger(rawCount) && rawCount >= 1) ? rawCount : 1;
+  return { turnSeat: cleanSeat, turnCount: cleanCount };
+}
+
 function getOrInitFirebaseApp() {
   const existing = getApps();
   if (existing && existing.length > 0) return existing[0];
@@ -28,7 +146,9 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
   const seenJoins = new Map();
   const seenReady = new Map();
   let lastStagingTs = 0;
-  let lastGameTs = 0;
+  let lastGameSig = '';
+  let lastSentGameTs = 0;
+  let localGameRev = 0;
 
   const reportError = (err) => {
     if (typeof handlers.onError === 'function') {
@@ -36,7 +156,7 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
     }
   };
 
-  onValue(roomRef, (snap) => {
+  const unsubscribe = onValue(roomRef, (snap) => {
     const val = snap.val();
     if (!val) return;
 
@@ -72,17 +192,30 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
 
     if (val.game && val.game._sender !== clientId && typeof handlers.onGame === 'function') {
       const ts = val.game.updatedAt || 0;
-      if (ts !== lastGameTs) {
-        lastGameTs = ts;
-        handlers.onGame(val.game);
+      const rev = val.game.rev || 0;
+      const sig = `${ts}:${val.game._sender || ''}:${rev}`;
+      if (sig !== lastGameSig) {
+        lastGameSig = sig;
+        const fallbackFmt = (val.staging && val.staging.format) || val.game.format || 'EDH4';
+        const cleanPayload = sanitizeGameStateForFirebase(val.game.payload, fallbackFmt);
+        if (!cleanPayload) return;
+        const { turnSeat, turnCount } = normalizeTurnValues(val.game.turnSeat, val.game.turnCount, cleanPayload.format);
+        handlers.onGame({
+          ...val.game,
+          format: cleanPayload.format,
+          payload: cleanPayload,
+          turnSeat,
+          turnCount
+        });
       }
     }
   }, reportError);
 
   return {
     pushStaging(staging) {
+      const cleanStaging = stripUndefinedDeep(staging) || {};
       return set(ref(db, `rooms/${code}/staging`), {
-        ...staging,
+        ...cleanStaging,
         _sender: clientId,
         updatedAt: Date.now()
       }).catch(reportError);
@@ -113,13 +246,34 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
         updatedAt: Date.now()
       }).catch(reportError);
     },
-    pushGameState(payload, turnSeat, turnCount) {
+    pushGameState(payload, turnSeat, turnCount, meta = null) {
+      const fallbackFmt = (meta && meta.format) || (payload && payload.format) || 'EDH4';
+      const cleanPayload = sanitizeGameStateForFirebase(payload, fallbackFmt);
+      if (!cleanPayload) return Promise.resolve();
+      const normalizedTurn = normalizeTurnValues(turnSeat, turnCount, cleanPayload.format);
+      const now = Date.now();
+      const updatedAt = now > lastSentGameTs ? now : (lastSentGameTs + 1);
+      lastSentGameTs = updatedAt;
+      localGameRev += 1;
+
+      const cleanMeta = (meta && typeof meta === 'object')
+        ? {
+            source: meta.source ? String(meta.source) : 'table',
+            action: meta.action ? String(meta.action) : 'stateSync',
+            zone: meta.zone ? String(meta.zone) : null,
+            seatIdx: (typeof meta.seatIdx === 'number' && Number.isInteger(meta.seatIdx)) ? meta.seatIdx : null
+          }
+        : null;
+
       return set(ref(db, `rooms/${code}/game`), {
-        payload,
-        turnSeat,
-        turnCount,
+        format: cleanPayload.format,
+        payload: cleanPayload,
+        turnSeat: normalizedTurn.turnSeat,
+        turnCount: normalizedTurn.turnCount,
+        lastAction: cleanMeta,
+        rev: localGameRev,
         _sender: clientId,
-        updatedAt: Date.now()
+        updatedAt
       }).catch(reportError);
     },
     registerDisconnect(playerId) {
@@ -127,6 +281,11 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
       const presRef = ref(db, `rooms/${code}/presence/${playerId}`);
       onDisconnect(presRef).remove().catch(reportError);
       set(ref(db, `rooms/${code}/presence/${playerId}`), { online: true, lastSeen: Date.now() }).catch(reportError);
+    },
+    dispose() {
+      if (typeof unsubscribe === 'function') {
+        try { unsubscribe(); } catch (e) {}
+      }
     }
   };
 }

@@ -7,7 +7,7 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>Commander Tabletop Simulator</title>
-  <link rel="stylesheet" href="./tabletop.css?v=27" />
+  <link rel="stylesheet" href="./tabletop.css?v=28" />
 </head>
 <body>
   <div id="diagBanner" style="display:none; position:fixed; bottom:0; left:0; right:0; background:#7f1d1d; color:#fecaca; padding:8px 12px; font-size:12px; z-index:99999; text-align:center;"></div>
@@ -16,6 +16,7 @@
   <div id="cardPreview" class="card-preview" style="display:none;"><img id="cardPreviewImg" src="" alt="Card Preview" /></div>
   <div id="dragGhost" class="drag-ghost" style="display:none;"><img id="dragGhostImg" src="" alt="" /></div>
   <div id="ctxMenu" class="ctx-menu" style="display:none;"></div>
+  <div id="librarySearchCtxMenu" class="ctx-menu library-search-ctx-menu" role="menu" aria-label="Library search actions" aria-hidden="true" style="display:none;"></div>
 
   <!-- Lobby Screen -->
   <div id="lobby" class="lobby-wrap">
@@ -25,7 +26,7 @@
           <h1 style="margin:0; font-size:20px;">Commander Tabletop Simulator</h1>
           <p style="margin:4px 0 0; color:var(--muted); font-size:12px;">Multiplayer &amp; Solo Tabletop Pod • No Account Required</p>
         </div>
-        <span class="badge live">v27</span>
+        <span class="badge live">v28</span>
       </div>
 
       <div id="netBanner" class="net-banner" style="display:none;"></div>
@@ -183,7 +184,7 @@
           <button type="button" id="btnRevealMyHandAll" class="pill" style="display:none;">Reveal Hand</button>
         </div>
         <div class="hand-bar-right">
-          <button type="button" id="btnSearchLibHand" class="pill">Search Lib</button>
+          <button type="button" id="btnSearchLibHand" class="pill" title="Search Library (F) • Right-click for quick actions">Search Lib</button>
           <button type="button" id="btnShuffleHand" class="pill">Shuffle</button>
           <button type="button" id="btnMillTopHand" class="pill">Mill 1</button>
           <button type="button" id="btnMulliganHand" class="pill">Mulligan 7</button>
@@ -237,10 +238,12 @@
         <h3 id="zoneModalTitle" style="margin:0; font-size:15px;">Zone</h3>
         <div style="display:flex; gap:6px;">
           <button type="button" id="btnZoneShuffle" class="pill">Shuffle</button>
+          <button type="button" id="btnZoneMenuTrigger" class="pill" aria-haspopup="menu" aria-expanded="false" aria-controls="librarySearchCtxMenu" title="Library &amp; zone quick actions">&#8942; Actions</button>
           <button type="button" class="pill close-modal-btn" data-modal="zoneModal">&times;</button>
         </div>
       </div>
-      <input id="zoneFilterInput" type="text" placeholder="Filter cards by name or type..." style="margin-bottom:8px;" />
+      <input id="zoneFilterInput" type="text" placeholder="Filter cards by name or type..." style="margin-bottom:6px;" />
+      <div id="zoneModalHint" class="zone-modal-hint">Click, right-click, or tap <strong>&#8942;</strong> on any card for play &amp; zone actions. Press <code>Esc</code> to dismiss menus.</div>
       <div class="zone-fan-container" style="position:relative; flex:1; min-height:260px; display:flex; flex-direction:column; overflow:hidden;">
         <button type="button" id="btnZoneScrollUp" class="zone-float-scroll up" aria-label="Scroll Up">&uarr;</button>
         <div id="zoneModalList" class="zone-modal-list stacked-fan-list"></div>
@@ -306,6 +309,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=27"></script>
+  <script type="module" src="./app.js?v=28"></script>
 </body>
 </html>
