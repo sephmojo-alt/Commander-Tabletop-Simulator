@@ -2033,7 +2033,9 @@ function untapAll(seatIdx) {
 
 function nextTurn() {
   const fmt = getFmt();
-  const seatsInGame = roomMode === 'FISHBOWL' ? 1 : fmt.maxSeats;
+  const seatsInGame = Math.max(1, roomMode === 'FISHBOWL' ? 1 : fmt.maxSeats);
+  if (typeof turnSeat !== 'number' || Number.isNaN(turnSeat) || turnSeat < 0) turnSeat = 0;
+  if (typeof turnCount !== 'number' || Number.isNaN(turnCount) || turnCount < 1) turnCount = 1;
 
   if (roomMode === 'FISHBOWL') {
     turnCount += 1;

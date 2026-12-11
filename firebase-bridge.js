@@ -25,6 +25,11 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
   const db = getDatabase(app);
   const roomRef = ref(db, `rooms/${code}`);
 
+  const seenJoins = new Map();
+  const seenReady = new Map();
+  let lastStagingTs = 0;
+  let lastGameTs = 0;
+
   const reportError = (err) => {
     if (typeof handlers.onError === 'function') {
       handlers.onError(err);
@@ -36,12 +41,19 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
     if (!val) return;
 
     if (val.staging && val.staging._sender !== clientId && typeof handlers.onStaging === 'function') {
-      handlers.onStaging(val.staging);
+      const ts = val.staging.updatedAt || 0;
+      if (ts !== lastStagingTs) {
+        lastStagingTs = ts;
+        handlers.onStaging(val.staging);
+      }
     }
 
     if (val.joins && typeof handlers.onPlayerJoin === 'function') {
-      Object.values(val.joins).forEach((joinEntry) => {
-        if (joinEntry && joinEntry.player && joinEntry.player.id !== clientId) {
+      Object.entries(val.joins).forEach(([pid, joinEntry]) => {
+        if (!joinEntry || !joinEntry.player || joinEntry.player.id === clientId) return;
+        const sig = `${joinEntry.updatedAt || 0}:${joinEntry.player.name || ''}:${joinEntry.player.isHost ? 1 : 0}`;
+        if (seenJoins.get(pid) !== sig) {
+          seenJoins.set(pid, sig);
           handlers.onPlayerJoin(joinEntry.player);
         }
       });
@@ -49,14 +61,21 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
 
     if (val.readyFlags && typeof handlers.onReadyChange === 'function') {
       Object.entries(val.readyFlags).forEach(([pid, rObj]) => {
-        if (rObj && typeof rObj.ready === 'boolean') {
+        if (!rObj || typeof rObj.ready !== 'boolean') return;
+        const sig = `${rObj.updatedAt || 0}:${rObj.ready ? 1 : 0}`;
+        if (seenReady.get(pid) !== sig) {
+          seenReady.set(pid, sig);
           handlers.onReadyChange(pid, rObj.ready);
         }
       });
     }
 
     if (val.game && val.game._sender !== clientId && typeof handlers.onGame === 'function') {
-      handlers.onGame(val.game);
+      const ts = val.game.updatedAt || 0;
+      if (ts !== lastGameTs) {
+        lastGameTs = ts;
+        handlers.onGame(val.game);
+      }
     }
   }, reportError);
 
