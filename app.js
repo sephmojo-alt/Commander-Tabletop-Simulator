@@ -2817,7 +2817,7 @@ function renderPod() {
         <div class="field-zone-dock">
           ${topDockPileHtml}
 
-          <div class="zone-pile lib-pile ${seat.playWithTopRevealed ? 'reveal-top' : ''}" data-seat="${idx}" data-zone="library">
+          <div class="zone-pile lib-pile ${seat.playWithTopRevealed ? 'reveal-top' : ''}" data-seat="${idx}" data-zone="library" title="Click to Draw 1 • Right-click for Library Menu">
             ${seat.playWithTopRevealed && topLib
               ? `<img class="zone-pile-bg" src="${topLib.img}" alt="" />`
               : `<div class="lib-card-back"></div>`}
@@ -2897,10 +2897,24 @@ function renderPod() {
     el.querySelectorAll('.zone-pile').forEach(pile => {
       const zName = pile.getAttribute('data-zone');
       let pilePressTimer = null;
+      let pileLongPressed = false;
 
       pile.addEventListener('click', (e) => {
         e.stopPropagation();
-        if ((zName === 'library' || zName === 'sideboard') && !canViewDeck(idx)) {
+        if (pileLongPressed) {
+          pileLongPressed = false;
+          return;
+        }
+        if (zName === 'library') {
+          if (!assertSeatControl(idx)) return;
+          if (!seat.library.length) {
+            showToast(`${seat.name}'s library is empty.`);
+            return;
+          }
+          drawCard(idx, { source: 'deck-pile', action: 'drawCard', zone: 'hand', seatIdx: idx });
+          return;
+        }
+        if (zName === 'sideboard' && !canViewDeck(idx)) {
           showToast(`🔒 ${seat.name}'s ${zName} is hidden until they grant visibility or temporary control.`);
           return;
         }
@@ -2916,8 +2930,10 @@ function renderPod() {
       pile.addEventListener('touchstart', (e) => {
         if (e.touches.length !== 1) return;
         const t = e.touches[0];
+        pileLongPressed = false;
         clearTimeout(pilePressTimer);
         pilePressTimer = setTimeout(() => {
+          pileLongPressed = true;
           openZonePileMenu(t.clientX, t.clientY, idx, zName);
         }, 420);
       }, { passive: true });
