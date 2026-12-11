@@ -13,6 +13,16 @@ function __ensureFirebaseBridgeBound() {
         processRoomMessage({ type: 'STAGING_SYNC', payload: incStaging }, null);
       }
     },
+    onPlayerJoin(player) {
+      if (typeof processRoomMessage === 'function') {
+        processRoomMessage({ type: 'JOIN_STAGING', player }, null);
+      }
+    },
+    onReadyChange(playerId, ready) {
+      if (typeof processRoomMessage === 'function') {
+        processRoomMessage({ type: 'SET_READY', playerId, ready }, null);
+      }
+    },
     onGame(incGame) {
       if (typeof processRoomMessage === 'function' && incGame && incGame.payload) {
         processRoomMessage({
@@ -473,10 +483,14 @@ function setLocalPlayerReady(isReady) {
   if (!me || stagingState.rolling) return;
   me.ready = Boolean(isReady);
   renderStagingLobby();
+  __ensureFirebaseBridgeBound();
 
   if (isRoomHost) {
     broadcastStaging();
   } else {
+    if (__fbRoomBridge && typeof __fbRoomBridge.pushPlayerReady === 'function') {
+      __fbRoomBridge.pushPlayerReady(localClientId, me.ready);
+    }
     publishRoomRelayMessage({ type: 'SET_READY', playerId: localClientId, ready: me.ready });
     connections.forEach(c => {
       if (c.open) c.send({ type: 'SET_READY', playerId: localClientId, ready: me.ready });
@@ -1298,6 +1312,10 @@ function processRoomMessage(msg, sourceConn) {
       if (playersArr.length < maxP) {
         playersArr.push(selfEntry);
       }
+      __ensureFirebaseBridgeBound();
+      if (__fbRoomBridge && typeof __fbRoomBridge.pushPlayerJoin === 'function') {
+        __fbRoomBridge.pushPlayerJoin(selfEntry);
+      }
       publishRoomRelayMessage({
         type: 'JOIN_STAGING',
         player: selfEntry
@@ -1422,6 +1440,10 @@ async function joinOrHostRoom(isHost, brokerIdx = 0) {
   rBadge.className = 'badge live';
 
   initLocalTabChannel(roomCode, customName);
+  __ensureFirebaseBridgeBound();
+  if (__fbRoomBridge && isRoomHost) {
+    __fbRoomBridge.pushStaging(stagingState);
+  }
   openStagingLobby();
   startRoomRelayLoop(roomCode, customName);
 
