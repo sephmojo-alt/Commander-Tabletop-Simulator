@@ -1199,18 +1199,21 @@ function initLocalTabChannel(code, localName) {
 
 function applyIncomingStagingPayload(payload) {
   if (!payload || !Array.isArray(payload.players)) return;
-  const prevMe = Array.isArray(stagingState.players)
-    ? stagingState.players.find(p => p.id === localClientId)
-    : null;
+  const prevPlayers = Array.isArray(stagingState.players) ? stagingState.players : [];
+  const prevMe = prevPlayers.find(p => p.id === localClientId);
   stagingState = {
     ...payload,
     rolling: Boolean(payload.rolling && Array.isArray(payload.players) && payload.players.some(pl => typeof pl.roll === 'number' && !Number.isNaN(pl.roll))),
-    players: payload.players.map(pl => ({
-      ...pl,
-      ready: Boolean(pl && pl.ready),
-      roll: (pl && typeof pl.roll === 'number' && !Number.isNaN(pl.roll)) ? pl.roll : null,
-      assignedSeat: (pl && typeof pl.assignedSeat === 'number' && !Number.isNaN(pl.assignedSeat)) ? pl.assignedSeat : null
-    }))
+    players: payload.players.map(pl => {
+      const prior = prevPlayers.find(pp => pp && pl && pp.id === pl.id);
+      return {
+        ...prior,
+        ...pl,
+        ready: Boolean((pl && pl.ready) || (!payload.started && !payload.isNewGameReset && prior && prior.ready)),
+        roll: (pl && typeof pl.roll === 'number' && !Number.isNaN(pl.roll)) ? pl.roll : ((prior && typeof prior.roll === 'number' && !Number.isNaN(prior.roll)) ? prior.roll : null),
+        assignedSeat: (pl && typeof pl.assignedSeat === 'number' && !Number.isNaN(pl.assignedSeat)) ? pl.assignedSeat : ((prior && typeof prior.assignedSeat === 'number' && !Number.isNaN(prior.assignedSeat)) ? prior.assignedSeat : null)
+      };
+    })
   };
   if (prevMe && !stagingState.rolling && !stagingState.started) {
     const incMe = stagingState.players.find(p => p.id === localClientId);
@@ -1589,6 +1592,10 @@ function setupPeerConn(conn, localName) {
 }
 
 function broadcastStaging() {
+  if (typeof __ensureFirebaseBridgeBound === 'function') __ensureFirebaseBridgeBound();
+  if (typeof __fbRoomBridge !== 'undefined' && __fbRoomBridge && typeof stagingState !== 'undefined') {
+    __fbRoomBridge.pushStaging(stagingState);
+  }
   publishRoomRelayMessage({ type: 'STAGING_SYNC', payload: stagingState });
   if (roomMode !== 'ONLINE' || !connections.length) return;
   connections.forEach(c => { if (c.open) c.send({ type: 'STAGING_SYNC', payload: stagingState }); });
@@ -1596,6 +1603,10 @@ function broadcastStaging() {
 
 function broadcastState() {
   const slim = stripImagesForSync(gameState);
+  if (typeof __ensureFirebaseBridgeBound === 'function') __ensureFirebaseBridgeBound();
+  if (typeof __fbRoomBridge !== 'undefined' && __fbRoomBridge && typeof stripImagesForSync === 'function') {
+    __fbRoomBridge.pushGameState(slim, turnSeat, turnCount);
+  }
   publishRoomRelayMessage({ type: 'STATE', payload: slim, turnSeat, turnCount });
   if (roomMode !== 'ONLINE' || !connections.length) return;
   connections.forEach(c => { if (c.open) c.send({ type: 'STATE', payload: slim, turnSeat, turnCount }); });
