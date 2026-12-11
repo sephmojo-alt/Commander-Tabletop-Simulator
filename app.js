@@ -1423,15 +1423,24 @@ async function joinOrHostRoom(isHost, brokerIdx = 0) {
   roomCode = code;
   focusedSeat = null;
 
+  const localPlayerEntry = {
+    id: localClientId,
+    peerId: '',
+    name: customName,
+    isHost: Boolean(isHost),
+    ready: false,
+    roll: null,
+    tieBreak: 0,
+    assignedSeat: null
+  };
+
   stagingState = {
     format: selectedFormat,
     started: false,
     isNewGameReset: false,
     gameNumber: 1,
     rolling: false,
-    players: isHost
-      ? [{ id: localClientId, peerId: '', name: customName, isHost: true, ready: false, roll: null, tieBreak: 0, assignedSeat: null }]
-      : []
+    players: [localPlayerEntry]
   };
 
   roomMode = 'ONLINE';
@@ -1441,8 +1450,12 @@ async function joinOrHostRoom(isHost, brokerIdx = 0) {
 
   initLocalTabChannel(roomCode, customName);
   __ensureFirebaseBridgeBound();
-  if (__fbRoomBridge && isRoomHost) {
-    __fbRoomBridge.pushStaging(stagingState);
+  if (__fbRoomBridge) {
+    if (isRoomHost) {
+      __fbRoomBridge.pushStaging(stagingState);
+    } else if (typeof __fbRoomBridge.pushPlayerJoin === 'function') {
+      __fbRoomBridge.pushPlayerJoin(localPlayerEntry);
+    }
   }
   openStagingLobby();
   startRoomRelayLoop(roomCode, customName);
