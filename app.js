@@ -2735,11 +2735,30 @@ function createToken(seatIdx) {
   broadcastState();
 }
 
+function lookAtTopXCards(seatIdx, defaultCount = 5) {
+  if (!canViewDeck(seatIdx)) {
+    const s = gameState.seats[seatIdx];
+    showToast(`🔒 ${s ? s.name : 'This seat'}'s library is private unless they grant visibility or temporary control.`);
+    return;
+  }
+  const seat = gameState.seats[seatIdx];
+  if (!seat || !seat.library.length) {
+    showToast(`${seat ? seat.name : 'Seat'}'s library is empty.`);
+    return;
+  }
+  const raw = prompt(`Look at how many top cards of ${seat.name}'s library? (1–${seat.library.length})`, String(Math.min(defaultCount, seat.library.length)));
+  if (raw === null) return;
+  const n = parseInt(raw.trim(), 10);
+  if (!Number.isFinite(n) || n < 1) {
+    showToast('Enter a valid number of cards (1 or more).');
+    return;
+  }
+  openZoneModal(seatIdx, 'library', Math.min(n, seat.library.length));
+}
+
 function scryTopCards() {
   if (!assertSeatControl(activeSeat)) return;
-  const n = parseInt(prompt('How many top cards of your library do you want to look at / scry?', '3'), 10);
-  if (!n || n < 1) return;
-  openZoneModal(activeSeat, 'library', n);
+  lookAtTopXCards(activeSeat, 3);
 }
 
 function rollDice() {
@@ -2769,7 +2788,7 @@ function openPermissionsModal() {
   btnHandAll.classList.toggle('active-pill', Boolean(owner.handRevealedToAll));
   btnHandAll.textContent = owner.handRevealedToAll ? '✓ Hand Revealed to All' : 'Reveal My Hand to All Seats';
   btnTopAll.classList.toggle('active-pill', Boolean(owner.playWithTopRevealed));
-  btnTopAll.textContent = owner.playWithTopRevealed ? '✓ Top of Deck Revealed' : 'Reveal Top of My Deck to All';
+  btnTopAll.textContent = owner.playWithTopRevealed ? '✓ Top of Library Revealed' : 'Reveal Top of My Library to All';
 
   const list = document.getElementById('permSeatsList');
   list.innerHTML = '';
@@ -2794,7 +2813,7 @@ function openPermissionsModal() {
           ${canHand ? '✓ Can See Hand' : 'View Hand Only'}
         </button>
         <button type="button" class="perm-toggle-btn ${canDeck ? 'on' : ''}" data-perm="deckViewers">
-          ${canDeck ? '✓ Can See Deck' : 'View Deck Only'}
+          ${canDeck ? '✓ Can See Library' : 'View Library Only'}
         </button>
       </div>
     `;
@@ -2841,12 +2860,13 @@ function openZonePileMenu(x, y, seatIdx, zone) {
     }
     if (canViewDeck(seatIdx)) {
       items.push({ label: 'Search / View Entire Library', fn: () => openZoneModal(seatIdx, 'library') });
+      items.push({ label: 'Look at Top X Cards...', fn: () => lookAtTopXCards(seatIdx, 5) });
       if (hasCtrl) {
         items.push({ label: 'Scry / Look at Top 3', fn: () => openZoneModal(seatIdx, 'library', 3) });
         items.push({ label: 'Look at Top Card', fn: () => openZoneModal(seatIdx, 'library', 1) });
       }
     } else {
-      items.push({ label: '🔒 Library Private (Permission Required)', fn: () => showToast(`${seat.name} has not granted deck visibility or control.`) });
+      items.push({ label: '🔒 Library Private (Permission Required)', fn: () => showToast(`${seat.name} has not granted library visibility or control.`) });
     }
     if (hasCtrl) {
       items.push({ sep: true });
@@ -3220,7 +3240,7 @@ function renderPod() {
               ? `<img class="zone-pile-bg" src="${topLib.img}" alt="" />`
               : `<div class="lib-card-back"></div>`}
             <div class="zone-pile-info">
-              <span class="zone-pile-title">${seat.playWithTopRevealed ? 'Deck (Top)' : (canViewDeck(idx) ? 'Deck' : 'Deck 🔒')}</span>
+              <span class="zone-pile-title">${seat.playWithTopRevealed ? 'Library (Top)' : (canViewDeck(idx) ? 'Library' : 'Library 🔒')}</span>
               <span class="zone-pile-count">${seat.library.length}</span>
             </div>
           </div>
@@ -3309,7 +3329,7 @@ function renderPod() {
             showToast(`${seat.name}'s library is empty.`);
             return;
           }
-          drawCard(idx, { source: 'deck-pile', action: 'drawCard', zone: 'hand', seatIdx: idx });
+          drawCard(idx, { source: 'library-pile', action: 'drawCard', zone: 'hand', seatIdx: idx });
           return;
         }
         if (zName === 'sideboard' && !canViewDeck(idx)) {
@@ -3966,6 +3986,12 @@ function openLibrarySearchZoneMenu(anchorEl) {
         fn: () => openZoneModal(seatIdx, 'library', 3)
       });
     }
+    items.push({
+      label: 'Look at Top X Cards...',
+      meta: 'Top X',
+      disabled: seat.library.length === 0,
+      fn: () => lookAtTopXCards(seatIdx, 5)
+    });
     const filterEl = document.getElementById('zoneFilterInput');
     if (filterEl && filterEl.value.trim()) {
       items.push({
