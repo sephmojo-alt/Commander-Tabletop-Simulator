@@ -824,7 +824,7 @@ button.danger { background: var(--danger); border-color: #ef4444; }
   display: flex;
   flex-direction: column;
   overflow-y: auto;
-  padding: 12px 44px 48px 12px;
+  padding: 10px 38px 44px 6px;
   flex: 1;
 }
 .zone-modal-list.stacked-fan-list {
@@ -835,14 +835,14 @@ button.danger { background: var(--danger); border-color: #ef4444; }
   position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  justify-content: flex-start;
+  gap: 6px;
   height: 62px;
   margin-top: -22px;
   background: var(--panel-alt);
   border: 1px solid #334155;
   border-radius: 10px;
-  padding: 4px 10px 4px 6px;
+  padding: 4px 8px 4px 5px;
   box-shadow: 0 -4px 10px rgba(0, 0, 0, 0.45);
   transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
 }
@@ -856,29 +856,44 @@ button.danger { background: var(--danger); border-color: #ef4444; }
 }
 .zone-card-wrap.stacked-fan-item:first-child {
   margin-top: 0;
-  height: 106px;
+  height: 102px;
   align-items: flex-start;
   padding-top: 6px;
 }
+.zone-card-wrap.stacked-fan-item:first-child .zone-card-actions.stacked-fan-actions {
+  margin-top: 6px;
+}
 .card.stacked-fan-card {
-  width: 64px;
-  height: 90px;
+  width: 60px;
+  height: 84px;
   flex-shrink: 0;
 }
 .zone-card-actions.stacked-fan-actions {
+  flex: 1;
+  min-width: 0;
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  justify-content: flex-end;
+  flex-wrap: nowrap;
+  gap: 3px;
+  justify-content: flex-start;
   align-items: center;
-  max-width: calc(100% - 78px);
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.zone-card-actions.stacked-fan-actions::-webkit-scrollbar {
+  display: none;
 }
 .zone-card-actions.stacked-fan-actions button {
-  padding: 3px 7px;
-  font-size: 11px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 3px 5.5px;
+  font-size: 10.5px;
+  line-height: 1.25;
+  border-radius: 6px;
 }
 .zone-card-menu-btn {
-  min-width: 26px;
+  min-width: 22px;
+  padding: 3px 5px;
   font-weight: 800;
   background: #1e293b;
   border-color: #475569;
@@ -894,6 +909,30 @@ button.danger { background: var(--danger); border-color: #ef4444; }
 }
 
 @media (max-width: 600px) {
+  .zone-modal-card {
+    padding: 10px 8px;
+  }
+  .zone-modal-list {
+    padding: 8px 34px 42px 4px;
+  }
+  .zone-card-wrap.stacked-fan-item {
+    gap: 5px;
+    padding: 4px 6px 4px 4px;
+  }
+  .card.stacked-fan-card {
+    width: 52px;
+    height: 73px;
+  }
+  .zone-card-wrap.stacked-fan-item:first-child {
+    height: 88px;
+  }
+  .zone-card-actions.stacked-fan-actions {
+    gap: 2.5px;
+  }
+  .zone-card-actions.stacked-fan-actions button {
+    padding: 3px 4.5px;
+    font-size: 10px;
+  }
   .library-search-ctx-menu {
     min-width: 210px;
     max-width: calc(100vw - 16px);
