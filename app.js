@@ -335,27 +335,29 @@ function updateTablePanOverlayState() {
   document.body.classList.toggle('is-portrait', portrait);
   document.body.classList.toggle('is-landscape', !portrait);
 
+  const landscape = !portrait;
+
   if (prevBtn) {
     const arrow = prevBtn.querySelector('.pan-arrow');
     const label = prevBtn.querySelector('.pan-label');
-    if (arrow) arrow.innerHTML = portrait ? '&#9664;' : '&#9650;';
-    if (label) label.textContent = portrait ? 'Left' : 'Up';
-    prevBtn.setAttribute('aria-label', portrait ? 'Move tabletop left' : 'Move tabletop up');
-    prevBtn.title = portrait ? 'Move Left (Hold to pan)' : 'Move Up (Hold to pan)';
+    if (arrow) arrow.innerHTML = landscape ? '&#9664;' : '&#9650;';
+    if (label) label.textContent = landscape ? 'Left' : 'Up';
+    prevBtn.setAttribute('aria-label', landscape ? 'Move tabletop left' : 'Move tabletop up');
+    prevBtn.title = landscape ? 'Move Left (Hold to pan)' : 'Move Up (Hold to pan)';
   }
   if (nextBtn) {
     const arrow = nextBtn.querySelector('.pan-arrow');
     const label = nextBtn.querySelector('.pan-label');
-    if (arrow) arrow.innerHTML = portrait ? '&#9654;' : '&#9660;';
-    if (label) label.textContent = portrait ? 'Right' : 'Down';
-    nextBtn.setAttribute('aria-label', portrait ? 'Move tabletop right' : 'Move tabletop down');
-    nextBtn.title = portrait ? 'Move Right (Hold to pan)' : 'Move Down (Hold to pan)';
+    if (arrow) arrow.innerHTML = landscape ? '&#9654;' : '&#9660;';
+    if (label) label.textContent = landscape ? 'Right' : 'Down';
+    nextBtn.setAttribute('aria-label', landscape ? 'Move tabletop right' : 'Move tabletop down');
+    nextBtn.title = landscape ? 'Move Right (Hold to pan)' : 'Move Down (Hold to pan)';
   }
 
   if (vp && prevBtn && nextBtn) {
     const maxX = Math.max(0, vp.scrollWidth - vp.clientWidth);
     const maxY = Math.max(0, vp.scrollHeight - vp.clientHeight);
-    if (portrait) {
+    if (landscape) {
       prevBtn.classList.toggle('is-edge-dim', maxX <= 2 || vp.scrollLeft <= 2);
       nextBtn.classList.toggle('is-edge-dim', maxX <= 2 || vp.scrollLeft >= maxX - 2);
     } else {
@@ -409,15 +411,15 @@ function bindTablePanButton(btn, direction) {
   const panBy = (deltaPx, smooth) => {
     const vp = document.getElementById('tableViewport');
     if (!vp) return;
-    const portrait = isPortraitOrientation();
+    const landscape = !isPortraitOrientation();
     if (smooth && typeof vp.scrollBy === 'function') {
       vp.scrollBy({
-        left: portrait ? deltaPx : 0,
-        top: portrait ? 0 : deltaPx,
+        left: landscape ? deltaPx : 0,
+        top: landscape ? 0 : deltaPx,
         behavior: 'smooth'
       });
     } else {
-      if (portrait) vp.scrollLeft += deltaPx;
+      if (landscape) vp.scrollLeft += deltaPx;
       else vp.scrollTop += deltaPx;
     }
     updateTablePanOverlayState();
@@ -454,8 +456,9 @@ function bindTablePanButton(btn, direction) {
       return;
     }
     const vp = document.getElementById('tableViewport');
+    const landscape = !isPortraitOrientation();
     const step = vp
-      ? Math.max(160, Math.round((isPortraitOrientation() ? vp.clientWidth : vp.clientHeight) * 0.48))
+      ? Math.max(160, Math.round((landscape ? vp.clientWidth : vp.clientHeight) * 0.48))
       : 240;
     panBy(direction * step, true);
   });
