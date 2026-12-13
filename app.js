@@ -1,4 +1,4 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js?v=36';
+import { createFirebaseRoomBridge } from './firebase-bridge.js?v=37';
 
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
@@ -5477,14 +5477,35 @@ function wireControls() {
   bind('btnPermissions', () => openPermissionsModal());
   bind('btnCreateToken', () => createToken(activeSeat));
   bind('btnScryTop', () => scryTopCards());
-  bind('btnRollDice', () => openDiceModal());
   const rollDiceBtn = document.getElementById('btnRollDice');
   if (rollDiceBtn) {
+    let dicePressTimer = null;
+    let diceLongPressed = false;
+    rollDiceBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (diceLongPressed) {
+        diceLongPressed = false;
+        return;
+      }
+      rollDice(selectedDieSides, selectedDieCount);
+    });
     rollDiceBtn.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      rollDice(selectedDieSides, selectedDieCount);
+      openDiceModal();
     });
+    rollDiceBtn.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      diceLongPressed = false;
+      clearTimeout(dicePressTimer);
+      dicePressTimer = setTimeout(() => {
+        diceLongPressed = true;
+        openDiceModal();
+      }, 420);
+    }, { passive: true });
+    rollDiceBtn.addEventListener('touchend', () => clearTimeout(dicePressTimer));
+    rollDiceBtn.addEventListener('touchmove', () => clearTimeout(dicePressTimer));
+    rollDiceBtn.addEventListener('touchcancel', () => clearTimeout(dicePressTimer));
   }
   const diceModalEl = document.getElementById('diceModal');
   if (diceModalEl) {
