@@ -58,6 +58,35 @@ button.danger { background: var(--danger); border-color: #ef4444; }
 .badge.perm { background: #1e1b4b; border-color: #818cf8; color: #c7d2fe; }
 .badge.lock { background: #3f1d1d; border-color: #f87171; color: #fecaca; }
 .badge.delegated { background: #422006; border-color: #fb923c; color: #fed7aa; }
+.badge.spectator { background: #3b0764; border-color: #c084fc; color: #f3e8ff; }
+
+/* Strict Read-Only Spectator Mode */
+body.is-spectator #podViewControls,
+body.is-spectator #handDrawer,
+body.is-spectator #topbarActionsGroup > button:not(#btnLeaveSpectate),
+body.is-spectator .life-btn,
+body.is-spectator .focus-btn,
+body.is-spectator .perm-btn,
+body.is-spectator .return-btn,
+body.is-spectator #btnZoneShuffle,
+body.is-spectator #btnZoneMenuTrigger,
+body.is-spectator #btnToggleActivityDrawer,
+body.is-spectator .zone-card-actions {
+  display: none !important;
+}
+body.is-spectator #btnLeaveSpectate {
+  display: inline-flex !important;
+}
+body.is-spectator .lib-pile,
+body.is-spectator .sb-pile,
+body.is-spectator .zone-open[data-zone="hand"],
+body.is-spectator .zone-open[data-zone="sideboard"] {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+body.is-spectator .card {
+  cursor: zoom-in;
+}
 
 .pill {
   display: inline-flex;

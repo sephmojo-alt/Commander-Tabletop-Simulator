@@ -172,7 +172,12 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
 
   const unsubscribe = onValue(roomRef, (snap) => {
     const val = snap.val();
-    if (!val) return;
+    if (!val) {
+      if (typeof handlers.onEmptyRoom === 'function') {
+        handlers.onEmptyRoom();
+      }
+      return;
+    }
 
     if (val.staging && val.staging._sender !== clientId && typeof handlers.onStaging === 'function') {
       const ts = val.staging.updatedAt || 0;

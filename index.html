@@ -11,7 +11,7 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>Commander Tabletop Simulator</title>
-  <link rel="stylesheet" href="./tabletop.css?v=33" />
+  <link rel="stylesheet" href="./tabletop.css?v=34" />
 </head>
 <body>
   <div id="diagBanner" style="display:none; position:fixed; bottom:0; left:0; right:0; background:#7f1d1d; color:#fecaca; padding:8px 12px; font-size:12px; z-index:99999; text-align:center;"></div>
@@ -32,7 +32,7 @@
         <div class="lobby-header-actions">
           <span id="deviceProfileBadge" class="badge" style="display:none;">Desktop</span>
           <button type="button" id="btnLobbyFullscreen" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
-          <span class="badge live">v33</span>
+          <span class="badge live">v34</span>
         </div>
       </div>
 
@@ -70,6 +70,7 @@
             <div class="lobby-room-row">
               <input id="roomCodeInput" type="text" placeholder="Invite Code (e.g. VOFW1A)" maxlength="8" style="flex:1; min-width:140px; text-transform:uppercase;" />
               <button type="button" id="btnJoinRoom" class="primary">Join Room</button>
+              <button type="button" id="btnSpectateRoom" class="warning" title="Watch an online session read-only">&#128065; Spectate</button>
               <button type="button" id="btnHostRoom" class="success">+ Host New Room</button>
             </div>
           </div>
@@ -156,7 +157,8 @@
         <button type="button" class="pill focus-seat-btn" data-seat="3">Focus S4</button>
       </div>
 
-      <div class="topbar-group">
+      <div id="topbarActionsGroup" class="topbar-group">
+        <button type="button" id="btnLeaveSpectate" class="danger" style="display:none;">&larr; Leave Table</button>
         <button type="button" id="btnOpenImport" class="primary">+ Import Deck</button>
         <button type="button" id="btnDrawTop" class="pill">Draw</button>
         <button type="button" id="btnUntapTop" class="pill">Untap All</button>
@@ -488,6 +490,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=33"></script>
+  <script type="module" src="./app.js?v=34"></script>
 </body>
 </html>

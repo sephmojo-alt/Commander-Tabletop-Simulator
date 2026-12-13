@@ -1,4 +1,4 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js?v=33';
+import { createFirebaseRoomBridge } from './firebase-bridge.js?v=34';
 
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
@@ -48,9 +48,14 @@ function __ensureFirebaseBridgeBound() {
       if (typeof applyIncomingActivityEvents === 'function') {
         applyIncomingActivityEvents(eventsList);
       }
+    },
+    onEmptyRoom() {
+      if (typeof isSpectatorMode === 'function' && isSpectatorMode()) {
+        showToast(`Waiting for live session ${roomCode} to start...`);
+      }
     }
   });
-  if (__fbRoomBridge && typeof __fbRoomBridge.registerDisconnect === 'function') {
+  if (__fbRoomBridge && typeof __fbRoomBridge.registerDisconnect === 'function' && !isSpectatorMode()) {
     __fbRoomBridge.registerDisconnect(localClientId);
   }
 }
@@ -299,7 +304,7 @@ function isPublicZone(z) {
 }
 
 function isInActiveMultiplayerSession() {
-  return isMultiplayerLockedMode() && Boolean(roomCode);
+  return (isMultiplayerLockedMode() || isSpectatorMode()) && Boolean(roomCode);
 }
 
 function getCurrentSessionGameNum() {
@@ -331,7 +336,7 @@ function renderActivityBar() {
   const showBar = shouldShowActivityBar();
 
   if (topBtn) {
-    topBtn.style.display = inSession ? 'inline-flex' : 'none';
+    topBtn.style.display = (inSession && !isSpectatorMode()) ? 'inline-flex' : 'none';
     topBtn.classList.toggle('active-pill', showBar);
   }
   if (!bar) return;
@@ -474,7 +479,7 @@ function applyIncomingActivityEvents(eventsList) {
 }
 
 function setMyActivityStatus(statusText) {
-  if (!isInActiveMultiplayerSession()) return;
+  if (!isInActiveMultiplayerSession() || isSpectatorMode()) return;
   const clean = String(statusText || '').trim();
   const actorName = getLocalActorName();
   const curGame = getCurrentSessionGameNum();
@@ -512,7 +517,7 @@ function setMyActivityStatus(statusText) {
 }
 
 function recordTableAction(text, kind = 'play') {
-  if (!isInActiveMultiplayerSession()) return;
+  if (!isInActiveMultiplayerSession() || isSpectatorMode()) return;
   const cleanText = String(text || '').trim();
   if (!cleanText) return;
   const curGame = getCurrentSessionGameNum();
@@ -860,14 +865,17 @@ function copyInviteLink() {
 function syncLobbyInviteUiState() {
   const codeVal = (document.getElementById('roomCodeInput').value || '').trim().toUpperCase();
   const joinBtn = document.getElementById('btnJoinRoom');
+  const specBtn = document.getElementById('btnSpectateRoom');
   const hostBtn = document.getElementById('btnHostRoom');
   if (!joinBtn || !hostBtn) return;
   if (codeVal.length >= 4) {
     joinBtn.textContent = `Join ${codeVal}`;
+    if (specBtn) specBtn.textContent = `\uD83D\uDC41 Spectate ${codeVal}`;
     hostBtn.textContent = '+ Host Separate New Room';
     hostBtn.style.opacity = '0.72';
   } else {
     joinBtn.textContent = 'Join Room';
+    if (specBtn) specBtn.textContent = '\uD83D\uDC41 Spectate';
     hostBtn.textContent = '+ Host New Room';
     hostBtn.style.opacity = '1';
   }
@@ -1237,6 +1245,10 @@ function executeMultiplayerSeatingRoll() {
 }
 
 /* Exclusive Seat Control & Temporary Delegation Helpers */
+function isSpectatorMode() {
+  return roomMode === 'SPECTATE';
+}
+
 function isMultiplayerLockedMode() {
   return roomMode === 'ONLINE' || roomMode === 'SYNC';
 }
@@ -1248,18 +1260,22 @@ function getEffectiveController(seatIdx) {
 }
 
 function canControlSeat(seatIdx) {
+  if (isSpectatorMode()) return false;
   return true;
 }
 
 function canViewHand(seatIdx) {
+  if (isSpectatorMode()) return false;
   return true;
 }
 
 function canViewDeck(seatIdx) {
+  if (isSpectatorMode()) return false;
   return true;
 }
 
 function assertSeatControl(seatIdx) {
+  if (isSpectatorMode()) return false;
   return true;
 }
 
@@ -1354,19 +1370,27 @@ function showTableScreen() {
 function applyModeChrome() {
   const fmt = getFmt();
   const isFish = roomMode === 'FISHBOWL';
+  const isSpec = isSpectatorMode();
   const isMulti = isMultiplayerLockedMode();
   const canHostNewGame = isMulti && (roomMode === 'SYNC' || isRoomHost);
+
+  document.body.classList.toggle('is-spectator', isSpec);
 
   const fBadge = document.getElementById('formatBadge');
   fBadge.textContent = `${fmt.label} (${fmt.startingLife})`;
   fBadge.className = fmt.badgeClass;
 
-  document.getElementById('podViewControls').style.display = isFish ? 'none' : 'flex';
-  document.getElementById('seatSwitchWrap').style.display = isFish ? 'none' : 'flex';
-  document.getElementById('btnCmdDmg').style.display = (!isFish && fmt.hasCommander) ? 'inline-block' : 'none';
-  document.getElementById('btnPermissions').style.display = isMulti ? 'inline-block' : 'none';
-  document.getElementById('btnRevealMyHandAll').style.display = isMulti ? 'inline-block' : 'none';
-  document.getElementById('btnNewGameReRoll').style.display = canHostNewGame ? 'inline-block' : 'none';
+  document.getElementById('podViewControls').style.display = (isFish || isSpec) ? 'none' : 'flex';
+  document.getElementById('seatSwitchWrap').style.display = (isFish || isSpec) ? 'none' : 'flex';
+  document.getElementById('btnCmdDmg').style.display = (!isFish && !isSpec && fmt.hasCommander) ? 'inline-block' : 'none';
+  document.getElementById('btnPermissions').style.display = (isMulti && !isSpec) ? 'inline-block' : 'none';
+  document.getElementById('btnRevealMyHandAll').style.display = (isMulti && !isSpec) ? 'inline-block' : 'none';
+  document.getElementById('btnNewGameReRoll').style.display = (canHostNewGame && !isSpec) ? 'inline-block' : 'none';
+
+  const leaveSpecBtn = document.getElementById('btnLeaveSpectate');
+  if (leaveSpecBtn) leaveSpecBtn.style.display = isSpec ? 'inline-flex' : 'none';
+  const handDrawerEl = document.getElementById('handDrawer');
+  if (handDrawerEl) handDrawerEl.style.display = isSpec ? 'none' : '';
 
   updateFullscreenUI();
 
@@ -1662,6 +1686,23 @@ function applyIncomingStagingPayload(payload) {
   }
   if (stagingState.format && FORMAT_CONFIGS[stagingState.format]) {
     selectedFormat = stagingState.format;
+    gameState.format = selectedFormat;
+  }
+  if (isSpectatorMode()) {
+    if (stagingState.started) {
+      stagingState.rolling = false;
+      const seated = stagingState.players.filter(p => typeof p.assignedSeat === 'number');
+      seated.forEach(p => {
+        if (gameState.seats[p.assignedSeat]) {
+          gameState.seats[p.assignedSeat].name = p.name;
+          gameState.seats[p.assignedSeat].ownerId = p.id;
+        }
+      });
+    }
+    applyModeChrome();
+    showTableScreen();
+    renderAll();
+    return;
   }
   if (stagingState.started) {
     stagingState.rolling = false;
@@ -1698,11 +1739,11 @@ function applyIncomingGameState(msg) {
     inc.deckViewers = Array.isArray(inc.deckViewers) ? inc.deckViewers : [];
     if (inc.controlledBy === undefined) inc.controlledBy = null;
 
-    if (inc.ownerId === localClientId) {
+    if (!isSpectatorMode() && inc.ownerId === localClientId) {
       mySeat = i;
     }
 
-    if (i !== mySeat) {
+    if (isSpectatorMode() || i !== mySeat) {
       gameState.seats[i] = inc;
     } else {
       if (gameState.seats[mySeat].controlledBy !== null) {
@@ -1906,6 +1947,71 @@ function connectClientToHostPeer(hostPeerId, customName) {
   }, 2400);
 }
 
+function spectateRoom() {
+  const codeInput = document.getElementById('roomCodeInput');
+  const code = (codeInput ? codeInput.value : '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!code || code.length < 4) {
+    showToast('Enter a valid session invite code to spectate.');
+    return;
+  }
+
+  teardownNetworkConnections();
+  roomCode = code;
+  roomMode = 'SPECTATE';
+  isRoomHost = false;
+  mySeat = -1;
+  activeSeat = 0;
+  focusedSeat = null;
+  turnSeat = 0;
+  turnCount = 1;
+
+  stagingState = {
+    format: selectedFormat,
+    started: false,
+    isNewGameReset: false,
+    gameNumber: 1,
+    rolling: false,
+    players: []
+  };
+  gameState = {
+    format: selectedFormat,
+    seats: [0, 1, 2, 3].map(i => createDefaultSeat(i, `Seat ${i + 1}`))
+  };
+
+  const rBadge = document.getElementById('roomBadge');
+  if (rBadge) {
+    rBadge.textContent = '\uD83D\uDC41 SPECTATING: ' + roomCode;
+    rBadge.className = 'badge spectator';
+  }
+
+  initLocalTabChannel(roomCode, 'Spectator');
+  __ensureFirebaseBridgeBound();
+  applyModeChrome();
+  showTableScreen();
+  renderAll();
+  showToast(`Spectating session ${roomCode} (read-only).`);
+}
+
+function leaveSpectatorMode() {
+  closeModal('zoneModal');
+  closeCardZoom();
+  closeLibrarySearchContextMenu(false);
+  teardownNetworkConnections();
+  roomMode = 'LOCAL';
+  roomCode = '';
+  isRoomHost = false;
+  mySeat = 0;
+  activeSeat = 0;
+  focusedSeat = null;
+  document.body.classList.remove('is-spectator');
+  const handDrawerEl = document.getElementById('handDrawer');
+  if (handDrawerEl) handDrawerEl.style.display = '';
+  document.getElementById('app').style.display = 'none';
+  document.getElementById('lobby').style.display = 'flex';
+  renderActivityBar();
+  showToast('Left spectator view.');
+}
+
 async function joinOrHostRoom(isHost, brokerIdx = 0) {
   const customName = document.getElementById('playerNameInput').value.trim();
   if (!customName) {
@@ -2066,6 +2172,7 @@ function setupPeerConn(conn, localName) {
 }
 
 function broadcastStaging() {
+  if (isSpectatorMode()) return;
   if (typeof __ensureFirebaseBridgeBound === 'function') __ensureFirebaseBridgeBound();
   if (typeof __fbRoomBridge !== 'undefined' && __fbRoomBridge && typeof stagingState !== 'undefined') {
     __fbRoomBridge.pushStaging(stagingState);
@@ -2076,6 +2183,7 @@ function broadcastStaging() {
 }
 
 function broadcastState(syncMeta = null) {
+  if (isSpectatorMode()) return;
   const slim = stripImagesForSync(gameState);
   const metaWithFmt = syncMeta
     ? { ...syncMeta, format: syncMeta.format || selectedFormat }
@@ -3399,6 +3507,7 @@ function openPermissionsModal() {
 
 /* MTGO / Arena Style Pile Quick-Action Menu */
 function openZonePileMenu(x, y, seatIdx, zone) {
+  if (isSpectatorMode()) return;
   hidePreview();
   const seat = gameState.seats[seatIdx];
   const hasCtrl = canControlSeat(seatIdx);
@@ -3844,6 +3953,10 @@ function renderPod() {
     el.querySelectorAll('.zone-open').forEach(p => {
       const zName = p.getAttribute('data-zone');
       p.addEventListener('click', () => {
+        if (isSpectatorMode()) {
+          if (zName === 'commandZone') openZoneModal(idx, zName);
+          return;
+        }
         if (zName === 'hand') {
           switchViewingSeat(idx);
         } else {
@@ -3876,6 +3989,12 @@ function renderPod() {
           pileLongPressed = false;
           return;
         }
+        if (isSpectatorMode()) {
+          if (zName === 'graveyard' || zName === 'exile' || zName === 'commandZone') {
+            openZoneModal(idx, zName);
+          }
+          return;
+        }
         if (zName === 'library') {
           if (!assertSeatControl(idx)) return;
           if (!seat.library.length) {
@@ -3895,11 +4014,12 @@ function renderPod() {
       pile.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        if (isSpectatorMode()) return;
         openZonePileMenu(e.clientX, e.clientY, idx, zName);
       });
 
       pile.addEventListener('touchstart', (e) => {
-        if (e.touches.length !== 1) return;
+        if (isSpectatorMode() || e.touches.length !== 1) return;
         const t = e.touches[0];
         pileLongPressed = false;
         clearTimeout(pilePressTimer);
@@ -4116,6 +4236,10 @@ function createCardEl(card, seatIdx, zone, enableTouchDrag, options = {}) {
   div.addEventListener('click', (e) => {
     e.stopPropagation();
     hidePreview();
+    if (isSpectatorMode()) {
+      openCardZoom(card.img);
+      return;
+    }
     if (inZoneModal && onOpenContextMenu) {
       const rect = div.getBoundingClientRect();
       const px = e.clientX || (rect.right + 6);
@@ -4142,6 +4266,7 @@ function createCardEl(card, seatIdx, zone, enableTouchDrag, options = {}) {
     e.preventDefault();
     e.stopPropagation();
     hidePreview();
+    if (isSpectatorMode()) return;
     if (inZoneModal && onOpenContextMenu) {
       onOpenContextMenu(e.clientX, e.clientY, div);
       return;
@@ -4345,6 +4470,7 @@ function renderLibrarySearchContextMenu(cfg) {
 }
 
 function openLibrarySearchCardMenu(x, y, seatIdx, zone, card, opts = {}) {
+  if (isSpectatorMode()) return;
   const fmt = getFmt();
   const hasCtrl = canControlSeat(seatIdx);
   const controllerIdx = getEffectiveController(seatIdx);
@@ -4503,6 +4629,7 @@ function openLibrarySearchCardMenu(x, y, seatIdx, zone, card, opts = {}) {
 }
 
 function openLibrarySearchZoneMenu(anchorEl) {
+  if (isSpectatorMode()) return;
   if (librarySearchCtxState.open && librarySearchCtxState.mode === 'zone' && librarySearchCtxState.anchorEl === anchorEl) {
     closeLibrarySearchContextMenu(true);
     return;
@@ -4653,6 +4780,7 @@ function openLibrarySearchZoneMenu(anchorEl) {
 }
 
 function openContextMenu(x, y, seatIdx, zone, card) {
+  if (isSpectatorMode()) return;
   hidePreview();
   closeLibrarySearchContextMenu(false);
   const fmt = getFmt();
@@ -4858,6 +4986,9 @@ function closeModal(id) {
 function openZoneModal(seatIdx, zone, limitTopN) {
   hidePreview();
   closeLibrarySearchContextMenu(false);
+  if (isSpectatorMode() && (zone === 'library' || zone === 'hand' || zone === 'sideboard')) {
+    return;
+  }
   if ((zone === 'library' || zone === 'sideboard') && !canViewDeck(seatIdx)) {
     showToast(`🔒 ${gameState.seats[seatIdx].name}'s ${zone} is private unless they grant visibility or temporary control.`);
     return;
@@ -4872,26 +5003,32 @@ function openZoneModal(seatIdx, zone, limitTopN) {
   document.getElementById('btnZoneShuffle').style.display = (zone === 'library' && hasCtrl) ? 'inline-block' : 'none';
   const hintEl = document.getElementById('zoneModalHint');
   if (hintEl) {
-    hintEl.innerHTML = zone === 'library'
-      ? 'Click, right-click, or tap <strong>&#8942;</strong> on any card to cast, tutor, or reorder. Press <code>Esc</code> to dismiss menus.'
-      : 'Click, right-click, or tap <strong>&#8942;</strong> on any card for play &amp; zone actions. Press <code>Esc</code> to dismiss menus.';
+    if (isSpectatorMode()) {
+      hintEl.textContent = 'Spectator View (Read-Only) — click any card to zoom. Press Esc to close.';
+    } else {
+      hintEl.innerHTML = zone === 'library'
+        ? 'Click, right-click, or tap <strong>&#8942;</strong> on any card to cast, tutor, or reorder. Press <code>Esc</code> to dismiss menus.'
+        : 'Click, right-click, or tap <strong>&#8942;</strong> on any card for play &amp; zone actions. Press <code>Esc</code> to dismiss menus.';
+    }
   }
   renderZoneModalList();
   document.getElementById('zoneModal').style.display = 'flex';
 
-  const poss = getTargetSeatPossessive(seatIdx);
-  let desc = '';
-  if (zone === 'library') {
-    desc = limitTopN
-      ? `viewing Top ${limitTopN} of ${poss}library`
-      : `searching ${poss}library`;
-  } else {
-    desc = `viewing ${poss}${formatZoneName(zone)}`;
+  if (!isSpectatorMode()) {
+    const poss = getTargetSeatPossessive(seatIdx);
+    let desc = '';
+    if (zone === 'library') {
+      desc = limitTopN
+        ? `viewing Top ${limitTopN} of ${poss}library`
+        : `searching ${poss}library`;
+    } else {
+      desc = `viewing ${poss}${formatZoneName(zone)}`;
+    }
+    lastLocalZoneActivityDesc = desc;
+    lastLocalZoneWasPrivate = (zone === 'library' || zone === 'sideboard' || zone === 'hand');
+    setMyActivityStatus(`is ${desc}`);
+    recordTableAction(`is ${desc}`, 'inspect');
   }
-  lastLocalZoneActivityDesc = desc;
-  lastLocalZoneWasPrivate = (zone === 'library' || zone === 'sideboard' || zone === 'hand');
-  setMyActivityStatus(`is ${desc}`);
-  recordTableAction(`is ${desc}`, 'inspect');
 }
 
 function renderZoneModalList() {
@@ -4908,7 +5045,7 @@ function renderZoneModalList() {
     exile: 'Exile'
   };
   const zoneArr = seat[zone] || [];
-  document.getElementById('zoneModalTitle').textContent = `${seat.name} — ${labelMap[zone] || zone.toUpperCase()} (${zoneArr.length})`;
+  document.getElementById('zoneModalTitle').textContent = `${seat.name} — ${labelMap[zone] || zone.toUpperCase()} (${zoneArr.length})${isSpectatorMode() ? ' • Spectator View' : ''}`;
   const list = document.getElementById('zoneModalList');
   list.innerHTML = '';
 
@@ -4950,8 +5087,18 @@ function renderZoneModalList() {
     wrap.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (isSpectatorMode()) return;
       openThisCardMenu(e.clientX, e.clientY, wrap);
     });
+
+    if (isSpectatorMode()) {
+      const nameSpan = document.createElement('div');
+      nameSpan.style.cssText = 'font-size:12px; font-weight:700; color:var(--text); padding-left:6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
+      nameSpan.textContent = c.name;
+      wrap.appendChild(nameSpan);
+      list.appendChild(wrap);
+      return;
+    }
 
     const actions = document.createElement('div');
     actions.className = 'zone-card-actions stacked-fan-actions';
@@ -5164,6 +5311,11 @@ function wireControls() {
     if (!isFinePointer()) requestAppFullscreen(true);
     joinOrHostRoom(false);
   });
+  bind('btnSpectateRoom', () => {
+    if (!isFinePointer()) requestAppFullscreen(true);
+    spectateRoom();
+  });
+  bind('btnLeaveSpectate', () => leaveSpectatorMode());
   bind('btnHostRoom', () => {
     if (!isFinePointer()) requestAppFullscreen(true);
     joinOrHostRoom(true);
@@ -5584,6 +5736,7 @@ document.addEventListener('keydown', (e) => {
     }
   }
 
+  if (isSpectatorMode()) return;
   if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
   const fmt = getFmt();
   if (e.key.toLowerCase() === 'd') drawCard(activeSeat);
