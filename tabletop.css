@@ -213,10 +213,33 @@ body.is-spectator .card {
   flex-shrink: 0;
 }
 .topbar-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-#btnFullscreenToggle.active-pill, #btnLobbyFullscreen.active-pill {
+#btnLobbyFullscreen.active-pill {
   background: var(--success);
   border-color: #10b981;
   color: #fff;
+}
+.gear-menu-btn {
+  min-width: 32px;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1;
+  padding: 5px 9px;
+}
+.gear-menu-btn[aria-expanded="true"] {
+  background: var(--primary);
+  border-color: #60a5fa;
+  color: #fff;
+}
+.table-settings-menu {
+  z-index: 9955;
+  min-width: 236px;
+  max-width: min(296px, calc(100vw - 16px));
+  max-height: min(78vh, calc(100vh - 16px));
+  background: rgba(15, 23, 42, 0.98);
+  border: 1px solid #475569;
+  border-radius: 11px;
+  box-shadow: 0 16px 38px rgba(2, 6, 23, 0.78), 0 0 0 1px rgba(56, 189, 248, 0.14);
+  backdrop-filter: blur(8px);
 }
 
 .control-alert-bar {

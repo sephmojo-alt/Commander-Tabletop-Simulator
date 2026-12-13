@@ -1,4 +1,4 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js?v=40';
+import { createFirebaseRoomBridge } from './firebase-bridge.js?v=41';
 
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
@@ -570,13 +570,62 @@ function isAppFullscreen() {
 function updateFullscreenUI() {
   const active = isAppFullscreen();
   document.body.classList.toggle('is-fullscreen', active);
-  ['btnFullscreenToggle', 'btnLobbyFullscreen'].forEach(id => {
-    const btn = document.getElementById(id);
-    if (!btn) return;
-    btn.classList.toggle('active-pill', active);
-    btn.textContent = active ? '\u2715 Exit Full' : '\u26F6 Fullscreen';
-    btn.title = active ? 'Exit Fullscreen Mode' : 'Enter Fullscreen Mode';
-  });
+  const lobbyBtn = document.getElementById('btnLobbyFullscreen');
+  if (lobbyBtn) {
+    lobbyBtn.classList.toggle('active-pill', active);
+    lobbyBtn.textContent = active ? '\u2715 Exit Full' : '\u26F6 Fullscreen';
+    lobbyBtn.title = active ? 'Exit Fullscreen Mode' : 'Enter Fullscreen Mode';
+  }
+  const menuBtn = document.getElementById('btnFullscreenToggle');
+  if (menuBtn) {
+    menuBtn.classList.toggle('is-active', active);
+    menuBtn.innerHTML = active
+      ? '<span>\u2715 Exit Fullscreen</span><span class="lib-ctx-meta">Active</span>'
+      : '<span>\u26F6 Enter Fullscreen</span><span class="lib-ctx-meta">View</span>';
+    menuBtn.title = active ? 'Exit Fullscreen Mode' : 'Enter Fullscreen Mode';
+  }
+}
+
+function closeTableSettingsMenu(restoreFocus = false) {
+  const menu = document.getElementById('tableSettingsMenu');
+  const trigger = document.getElementById('btnSettingsMenu');
+  const wasOpen = Boolean(menu && menu.style.display !== 'none');
+  if (menu) {
+    menu.style.display = 'none';
+    menu.setAttribute('aria-hidden', 'true');
+  }
+  if (trigger) {
+    trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus && wasOpen && typeof trigger.focus === 'function') {
+      trigger.focus();
+    }
+  }
+}
+
+function openTableSettingsMenu() {
+  if (isSpectatorMode()) return;
+  const menu = document.getElementById('tableSettingsMenu');
+  const trigger = document.getElementById('btnSettingsMenu');
+  if (!menu || !trigger) return;
+  hidePreview();
+  closeLibrarySearchContextMenu(false);
+  const tableCtx = document.getElementById('ctxMenu');
+  if (tableCtx) tableCtx.style.display = 'none';
+
+  updateFullscreenUI();
+  const rect = trigger.getBoundingClientRect();
+  menu.setAttribute('aria-hidden', 'false');
+  trigger.setAttribute('aria-expanded', 'true');
+  clampContextMenuToViewport(menu, rect.right, rect.bottom + 6, 8);
+}
+
+function toggleTableSettingsMenu() {
+  const menu = document.getElementById('tableSettingsMenu');
+  if (menu && menu.style.display !== 'none') {
+    closeTableSettingsMenu(false);
+  } else {
+    openTableSettingsMenu();
+  }
 }
 
 async function requestAppFullscreen(silent = false) {
@@ -1407,9 +1456,9 @@ function applyModeChrome() {
   document.getElementById('podViewControls').style.display = (isFish || isSpec) ? 'none' : 'flex';
   document.getElementById('seatSwitchWrap').style.display = (isFish || isSpec) ? 'none' : 'flex';
   document.getElementById('btnCmdDmg').style.display = (!isFish && !isSpec && fmt.hasCommander) ? 'inline-block' : 'none';
-  document.getElementById('btnPermissions').style.display = (isMulti && !isSpec) ? 'inline-block' : 'none';
+  document.getElementById('btnPermissions').style.display = (isMulti && !isSpec) ? 'flex' : 'none';
   document.getElementById('btnRevealMyHandAll').style.display = (isMulti && !isSpec) ? 'inline-block' : 'none';
-  document.getElementById('btnNewGameReRoll').style.display = (canHostNewGame && !isSpec) ? 'inline-block' : 'none';
+  document.getElementById('btnNewGameReRoll').style.display = (canHostNewGame && !isSpec) ? 'flex' : 'none';
 
   const leaveSpecBtn = document.getElementById('btnLeaveSpectate');
   if (leaveSpecBtn) leaveSpecBtn.style.display = isSpec ? 'inline-flex' : 'none';
@@ -2024,10 +2073,14 @@ function spectateRoom() {
   showToast(`Spectating session ${roomCode} (read-only).`);
 }
 
-function leaveSpectatorMode() {
-  closeModal('zoneModal');
+function executeReturnToMainMenu(toastMsg = 'Returned to Main Menu.') {
+  ['zoneModal', 'importModal', 'permModal', 'cmdDmgModal', 'syncModal', 'lookTopXModal', 'tokenModal', 'diceModal', 'appConfirmModal'].forEach(closeModal);
   closeCardZoom();
   closeLibrarySearchContextMenu(false);
+  closeTableSettingsMenu(false);
+  const ctxMenu = document.getElementById('ctxMenu');
+  if (ctxMenu) ctxMenu.style.display = 'none';
+
   teardownNetworkConnections();
   roomMode = 'LOCAL';
   roomCode = '';
@@ -2039,9 +2092,34 @@ function leaveSpectatorMode() {
   const handDrawerEl = document.getElementById('handDrawer');
   if (handDrawerEl) handDrawerEl.style.display = '';
   document.getElementById('app').style.display = 'none';
+  document.getElementById('stagingModal').style.display = 'none';
   document.getElementById('lobby').style.display = 'flex';
+  syncLobbyInviteUiState();
+  applyDeviceLayoutProfile();
   renderActivityBar();
-  showToast('Left spectator view.');
+  showToast(toastMsg);
+}
+
+function leaveSpectatorMode() {
+  executeReturnToMainMenu('Left spectator view.');
+}
+
+function leaveTableToLobby() {
+  closeTableSettingsMenu(false);
+  if (isSpectatorMode()) {
+    leaveSpectatorMode();
+    return;
+  }
+  const msg = isMultiplayerLockedMode()
+    ? `Leave online session ${roomCode} and return to the main menu?`
+    : 'Leave the current table and return to the main menu?';
+  openAppConfirmModal({
+    title: 'Leave Table',
+    message: msg,
+    confirmLabel: 'Leave Table',
+    confirmClass: 'danger',
+    onConfirm: () => executeReturnToMainMenu('Returned to Main Menu.')
+  });
 }
 
 async function joinOrHostRoom(isHost, brokerIdx = 0) {
@@ -5121,6 +5199,14 @@ function openContextMenu(x, y, seatIdx, zone, card) {
 }
 
 document.addEventListener('pointerdown', (e) => {
+  const settingsMenu = document.getElementById('tableSettingsMenu');
+  if (settingsMenu && settingsMenu.style.display !== 'none') {
+    const inSettings = settingsMenu.contains(e.target);
+    const onSettingsBtn = e.target && e.target.closest && e.target.closest('#btnSettingsMenu');
+    if (!inSettings && !onSettingsBtn) {
+      closeTableSettingsMenu(false);
+    }
+  }
   if (!librarySearchCtxState.open) return;
   const libMenu = document.getElementById('librarySearchCtxMenu');
   if (libMenu && libMenu.contains(e.target)) return;
@@ -5137,11 +5223,21 @@ document.addEventListener('click', (e) => {
   if (librarySearchCtxState.open && (!libMenu || !libMenu.contains(e.target))) {
     closeLibrarySearchContextMenu(false);
   }
+  const settingsMenu = document.getElementById('tableSettingsMenu');
+  if (settingsMenu && settingsMenu.style.display !== 'none' && !settingsMenu.contains(e.target) && !(e.target && e.target.closest && e.target.closest('#btnSettingsMenu'))) {
+    closeTableSettingsMenu(false);
+  }
   hidePreview();
 });
 
 window.addEventListener('resize', () => {
   handleViewportOrientationChange(false);
+  const settingsMenu = document.getElementById('tableSettingsMenu');
+  const settingsBtn = document.getElementById('btnSettingsMenu');
+  if (settingsMenu && settingsMenu.style.display !== 'none' && settingsBtn) {
+    const r = settingsBtn.getBoundingClientRect();
+    clampContextMenuToViewport(settingsMenu, r.right, r.bottom + 6, 8);
+  }
   if (!librarySearchCtxState.open) return;
   const libMenu = document.getElementById('librarySearchCtxMenu');
   if (!libMenu || libMenu.style.display === 'none') return;
@@ -5603,8 +5699,24 @@ function wireControls() {
   });
   bind('btnCopyInviteCode', () => copyInviteCodeOnly());
   bind('btnCopyInviteLink', () => copyInviteLink());
-  bind('btnFullscreenToggle', () => toggleFullscreen());
+  const settingsBtn = document.getElementById('btnSettingsMenu');
+  if (settingsBtn) {
+    settingsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleTableSettingsMenu();
+    });
+  }
+  bind('btnCloseSettingsMenu', () => closeTableSettingsMenu(true));
+  const settingsMenuEl = document.getElementById('tableSettingsMenu');
+  if (settingsMenuEl) {
+    settingsMenuEl.addEventListener('click', (e) => e.stopPropagation());
+  }
+  bind('btnFullscreenToggle', () => {
+    closeTableSettingsMenu(false);
+    toggleFullscreen();
+  });
   bind('btnLobbyFullscreen', () => toggleFullscreen());
+  bind('btnLeaveTable', () => leaveTableToLobby());
   bind('roomBadge', () => {
     if (isMultiplayerLockedMode() && roomCode) copyInviteCodeOnly();
   });
@@ -5612,7 +5724,10 @@ function wireControls() {
     if (!isFinePointer()) requestAppFullscreen(true);
     executeMultiplayerSeatingRoll();
   });
-  bind('btnNewGameReRoll', () => hostStartNewGameReset());
+  bind('btnNewGameReRoll', () => {
+    closeTableSettingsMenu(false);
+    hostStartNewGameReset();
+  });
   bind('btnRetryPeerConn', () => {
     joinOrHostRoom(isRoomHost);
   });
@@ -5622,11 +5737,17 @@ function wireControls() {
     document.getElementById('lobby').style.display = 'flex';
   });
   bind('btnViewAll', () => setBoardFocus(null));
-  bind('btnOpenImport', () => openImportModal());
+  bind('btnOpenImport', () => {
+    closeTableSettingsMenu(false);
+    openImportModal();
+  });
   bind('btnDrawTop', () => drawCard(activeSeat));
   bind('btnUntapTop', () => untapAll(activeSeat));
   bind('btnNextTurn', () => nextTurn());
-  bind('btnPermissions', () => openPermissionsModal());
+  bind('btnPermissions', () => {
+    closeTableSettingsMenu(false);
+    openPermissionsModal();
+  });
   bind('btnCreateToken', () => createToken(activeSeat));
   bind('btnScryTop', () => scryTopCards());
   const rollDiceBtn = document.getElementById('btnRollDice');
@@ -5701,8 +5822,14 @@ function wireControls() {
     drawer.style.display = drawer.style.display === 'none' ? 'block' : 'none';
     renderActivityBar();
   });
-  bind('btnSyncCode', () => openSyncModal());
-  bind('btnResetTable', () => resetTable());
+  bind('btnSyncCode', () => {
+    closeTableSettingsMenu(false);
+    openSyncModal();
+  });
+  bind('btnResetTable', () => {
+    closeTableSettingsMenu(false);
+    resetTable();
+  });
   bind('btnSearchLibHand', () => openZoneModal(activeSeat, 'library'));
   const searchLibHandBtn = document.getElementById('btnSearchLibHand');
   if (searchLibHandBtn) {
@@ -6039,6 +6166,12 @@ document.addEventListener('keydown', (e) => {
   }
 
   if (e.key === 'Escape') {
+    const settingsMenu = document.getElementById('tableSettingsMenu');
+    if (settingsMenu && settingsMenu.style.display !== 'none') {
+      e.preventDefault();
+      closeTableSettingsMenu(true);
+      return;
+    }
     const diceModal = document.getElementById('diceModal');
     if (diceModal && diceModal.style.display === 'flex') {
       e.preventDefault();

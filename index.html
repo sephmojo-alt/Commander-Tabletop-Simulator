@@ -11,7 +11,7 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>Commander Tabletop Simulator</title>
-  <link rel="stylesheet" href="./tabletop.css?v=40" />
+  <link rel="stylesheet" href="./tabletop.css?v=41" />
 </head>
 <body>
   <div id="diagBanner" style="display:none; position:fixed; bottom:0; left:0; right:0; background:#7f1d1d; color:#fecaca; padding:8px 12px; font-size:12px; z-index:99999; text-align:center;"></div>
@@ -20,6 +20,27 @@
   <div id="dragGhost" class="drag-ghost" style="display:none;"><img id="dragGhostImg" src="" alt="" /></div>
   <div id="ctxMenu" class="ctx-menu" style="display:none;"></div>
   <div id="librarySearchCtxMenu" class="ctx-menu library-search-ctx-menu" role="menu" aria-label="Library search actions" aria-hidden="true" style="display:none;"></div>
+  <div id="tableSettingsMenu" class="ctx-menu table-settings-menu" role="menu" aria-label="Table settings and menu" aria-hidden="true" style="display:none;">
+    <div class="lib-ctx-header">
+      <div class="lib-ctx-title-wrap">
+        <div class="lib-ctx-title">Table Menu</div>
+        <div class="lib-ctx-sub">Deck, View &amp; Session Controls</div>
+      </div>
+      <button type="button" id="btnCloseSettingsMenu" class="lib-ctx-close" aria-label="Close table menu">&times;</button>
+    </div>
+    <div class="lib-ctx-group-label">Deck &amp; Sync</div>
+    <button type="button" id="btnOpenImport" class="lib-ctx-item is-primary" role="menuitem"><span>+ Import Deck</span><span class="lib-ctx-meta">Deck / URL</span></button>
+    <button type="button" id="btnSyncCode" class="lib-ctx-item" role="menuitem"><span>&#8644; Sync Code</span><span class="lib-ctx-meta">POD1</span></button>
+    <button type="button" id="btnPermissions" class="lib-ctx-item" role="menuitem" style="display:none;"><span>&#128274; Control &amp; Reveals</span></button>
+    <div class="lib-ctx-sep" role="separator"></div>
+    <div class="lib-ctx-group-label">Display</div>
+    <button type="button" id="btnFullscreenToggle" class="lib-ctx-item" role="menuitem" title="Toggle Fullscreen Mode"><span>&#x26F6; Enter Fullscreen</span><span class="lib-ctx-meta">View</span></button>
+    <div class="lib-ctx-sep" role="separator"></div>
+    <div class="lib-ctx-group-label">Session</div>
+    <button type="button" id="btnNewGameReRoll" class="lib-ctx-item" role="menuitem" style="display:none;"><span>&#127922; New Game / Re-Seat</span></button>
+    <button type="button" id="btnResetTable" class="lib-ctx-item is-danger" role="menuitem"><span>&#8635; Reset Table</span></button>
+    <button type="button" id="btnLeaveTable" class="lib-ctx-item is-danger" role="menuitem"><span>&larr; Leave Table</span><span class="lib-ctx-meta">Main Menu</span></button>
+  </div>
 
   <!-- Lobby Screen -->
   <div id="lobby" class="lobby-wrap">
@@ -32,7 +53,7 @@
         <div class="lobby-header-actions">
           <span id="deviceProfileBadge" class="badge" style="display:none;">Desktop</span>
           <button type="button" id="btnLobbyFullscreen" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
-          <span class="badge live">v40</span>
+          <span class="badge live">v41</span>
         </div>
       </div>
 
@@ -159,20 +180,15 @@
 
       <div id="topbarActionsGroup" class="topbar-group">
         <button type="button" id="btnLeaveSpectate" class="danger" style="display:none;">&larr; Leave Table</button>
-        <button type="button" id="btnOpenImport" class="primary">+ Import Deck</button>
         <button type="button" id="btnDrawTop" class="pill">Draw</button>
         <button type="button" id="btnUntapTop" class="pill">Untap All</button>
         <button type="button" id="btnNextTurn" class="success">Next Turn &rarr;</button>
-        <button type="button" id="btnFullscreenToggle" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
-        <button type="button" id="btnNewGameReRoll" class="warning" style="display:none;">🎲 New Game / Re-Seat</button>
-        <button type="button" id="btnPermissions" class="pill" style="display:none;">🔒 Control &amp; Reveals</button>
         <button type="button" id="btnCreateToken" class="pill">+ Token</button>
         <button type="button" id="btnScryTop" class="pill">Scry</button>
         <button type="button" id="btnRollDice" class="pill" title="Click to Roll • Right-click (or hold) to change die type">🎲 d20</button>
         <button type="button" id="btnCmdDmg" class="pill">Cmd Dmg</button>
         <button type="button" id="btnToggleActivityBar" class="pill" style="display:none;" title="Show or hide live session activity log">&#128203; Log</button>
-        <button type="button" id="btnSyncCode" class="pill">Sync Code</button>
-        <button type="button" id="btnResetTable" class="danger">Reset</button>
+        <button type="button" id="btnSettingsMenu" class="pill gear-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="tableSettingsMenu" title="Table Settings, Import, Fullscreen, Reset &amp; Leave">&#9881;</button>
       </div>
     </header>
 
@@ -530,6 +546,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=40"></script>
+  <script type="module" src="./app.js?v=41"></script>
 </body>
 </html>
