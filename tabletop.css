@@ -13,7 +13,9 @@
 
 * { box-sizing: border-box; }
 
-body {
+html, body {
+  width: 100%;
+  max-width: 100%;
   margin: 0;
   background: var(--bg);
   color: var(--text);
@@ -120,6 +122,8 @@ button.danger { background: var(--danger); border-color: #ef4444; }
 }
 
 .app-shell {
+  width: 100%;
+  max-width: 100%;
   height: 100vh;
   height: 100dvh;
   max-height: 100dvh;
@@ -165,6 +169,8 @@ button.danger { background: var(--danger); border-color: #ef4444; }
 .table-stage {
   position: relative;
   flex: 1;
+  width: 100%;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -192,24 +198,28 @@ button.danger { background: var(--danger); border-color: #ef4444; }
   pointer-events: none;
   z-index: 40;
 }
+.table-stage.is-portrait .table-pan-overlays {
+  display: none;
+}
 .table-pan-btn {
   pointer-events: auto;
   position: absolute;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  min-height: 32px;
-  padding: 6px 11px;
+  gap: 3px;
+  min-height: 22px;
+  padding: 2px 7px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.82);
-  border: 1px solid rgba(96, 165, 250, 0.55);
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(96, 165, 250, 0.5);
   color: #e2e8f0;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  box-shadow: 0 6px 18px rgba(2, 6, 23, 0.55);
+  line-height: 1.1;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 3px 10px rgba(2, 6, 23, 0.45);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -224,62 +234,32 @@ button.danger { background: var(--danger); border-color: #ef4444; }
 }
 .table-pan-btn:active {
   background: rgba(37, 99, 235, 0.96);
-  transform: scale(0.96);
+  transform: scale(0.95);
 }
 .table-pan-btn.is-edge-dim {
-  opacity: 0.42;
+  opacity: 0.36;
 }
 .table-pan-btn .pan-arrow {
-  font-size: 12px;
+  font-size: 9px;
   line-height: 1;
 }
 
-/* Landscape: Top-Left (Left) & Top-Right (Right) + Top-Center (Center) */
+/* Landscape-only compact Top-Left (Left), Top-Center (Center), Top-Right (Right) */
 .table-stage.is-landscape .table-pan-btn.pan-primary {
-  top: 8px;
-  left: 8px;
-  right: auto;
-  bottom: auto;
+  top: 5px;
+  left: 6px;
 }
 .table-stage.is-landscape .table-pan-btn.pan-secondary {
-  top: 8px;
-  right: 8px;
-  left: auto;
-  bottom: auto;
+  top: 5px;
+  right: 6px;
 }
 .table-stage.is-landscape .table-pan-btn.pan-center {
-  top: 8px;
+  top: 5px;
   left: 50%;
-  right: auto;
-  bottom: auto;
   transform: translateX(-50%);
 }
 .table-stage.is-landscape .table-pan-btn.pan-center:active {
-  transform: translateX(-50%) scale(0.96);
-}
-
-/* Portrait: Top-Left (Up) & Bottom-Left (Down) + Middle-Left (Center) */
-.table-stage.is-portrait .table-pan-btn.pan-primary {
-  top: 8px;
-  left: 8px;
-  right: auto;
-  bottom: auto;
-}
-.table-stage.is-portrait .table-pan-btn.pan-secondary {
-  bottom: 8px;
-  left: 8px;
-  top: auto;
-  right: auto;
-}
-.table-stage.is-portrait .table-pan-btn.pan-center {
-  top: 50%;
-  left: 8px;
-  right: auto;
-  bottom: auto;
-  transform: translateY(-50%);
-}
-.table-stage.is-portrait .table-pan-btn.pan-center:active {
-  transform: translateY(-50%) scale(0.96);
+  transform: translateX(-50%) scale(0.95);
 }
 
 .pod-grid {
@@ -294,19 +274,40 @@ button.danger { background: var(--danger); border-color: #ef4444; }
 .pod-grid.pod-1v1 { grid-template-columns: repeat(2, minmax(330px, 1fr)); }
 .pod-grid.focus-mode { grid-template-columns: 1fr; min-width: 100%; }
 
+/* Landscape: full 2D panning (left/right & up/down) */
+.table-stage.is-landscape .table-viewport {
+  overflow: auto;
+  touch-action: pan-x pan-y;
+}
 .table-stage.is-landscape .pod-grid {
-  padding: 46px 10px 14px;
+  padding: 32px 8px 12px;
 }
 .table-stage.is-landscape .pod-grid:not(.focus-mode) {
-  grid-template-columns: repeat(2, minmax(460px, 1fr));
-  min-width: max(100%, 960px);
+  grid-template-columns: repeat(2, minmax(420px, 1fr));
+  width: max(100%, 860px);
+  min-width: max(100%, 860px);
 }
-.table-stage.is-portrait .pod-grid {
-  padding: 10px 10px 14px 76px;
-}
-.table-stage.is-portrait .pod-grid:not(.focus-mode) {
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+.table-stage.is-landscape .pod-grid.focus-mode {
+  grid-template-columns: 1fr;
+  width: 100%;
   min-width: 100%;
+}
+
+/* Portrait: clean full-width vertical display with zero horizontal distortion */
+.table-stage.is-portrait .table-viewport {
+  overflow-y: auto;
+  overflow-x: hidden;
+  touch-action: pan-y;
+}
+.table-stage.is-portrait .pod-grid,
+.table-stage.is-portrait .pod-grid.pod-1v1,
+.table-stage.is-portrait .pod-grid.focus-mode {
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px;
+  gap: 8px;
 }
 
 .seat {
@@ -317,6 +318,8 @@ button.danger { background: var(--danger); border-color: #ef4444; }
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 .seat.active-turn { border-color: #10b981; }
 .seat-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
@@ -326,7 +329,7 @@ button.danger { background: var(--danger); border-color: #ef4444; }
 .life-btn { padding: 2px 8px; }
 .zone-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 
-.seat-board-body { display: flex; gap: 8px; flex: 1; min-height: 280px; }
+.seat-board-body { display: flex; gap: 8px; flex: 1; min-height: 280px; min-width: 0; }
 .battlefield-structured { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .bf-lane-wrap { position: relative; flex: 1; display: flex; align-items: center; min-height: 82px; }
 .bf-lane {
@@ -1019,16 +1022,6 @@ button.danger { background: var(--danger); border-color: #ef4444; }
   .hand-cards {
     min-height: 88px;
     padding: 3px 26px;
-  }
-  .table-stage.is-portrait .table-pan-btn {
-    padding: 6px 9px;
-    font-size: 10px;
-  }
-  .table-stage.is-portrait .pod-grid {
-    padding: 8px 8px 12px 68px;
-  }
-  .table-stage.is-portrait .pod-grid:not(.focus-mode) {
-    grid-template-columns: 1fr;
   }
 }
 

@@ -314,11 +314,10 @@ function toggleFullscreen() {
 }
 
 function isPortraitOrientation() {
-  if (window.matchMedia) {
-    const mq = window.matchMedia('(orientation: portrait)');
-    if (typeof mq.matches === 'boolean') return mq.matches;
-  }
-  return window.innerHeight >= window.innerWidth;
+  const vv = window.visualViewport;
+  const w = (vv && vv.width) ? vv.width : (window.innerWidth || document.documentElement.clientWidth || 1024);
+  const h = (vv && vv.height) ? vv.height : (window.innerHeight || document.documentElement.clientHeight || 768);
+  return h >= w;
 }
 
 function updateTablePanOverlayState() {
@@ -327,51 +326,45 @@ function updateTablePanOverlayState() {
   const prevBtn = document.getElementById('btnTablePanPrev');
   const nextBtn = document.getElementById('btnTablePanNext');
   const portrait = isPortraitOrientation();
+  const landscape = !portrait;
 
   if (stage) {
     stage.classList.toggle('is-portrait', portrait);
-    stage.classList.toggle('is-landscape', !portrait);
+    stage.classList.toggle('is-landscape', landscape);
   }
   document.body.classList.toggle('is-portrait', portrait);
-  document.body.classList.toggle('is-landscape', !portrait);
+  document.body.classList.toggle('is-landscape', landscape);
 
-  const landscape = !portrait;
-
-  if (prevBtn) {
-    const arrow = prevBtn.querySelector('.pan-arrow');
-    const label = prevBtn.querySelector('.pan-label');
-    if (arrow) arrow.innerHTML = landscape ? '&#9664;' : '&#9650;';
-    if (label) label.textContent = landscape ? 'Left' : 'Up';
-    prevBtn.setAttribute('aria-label', landscape ? 'Move tabletop left' : 'Move tabletop up');
-    prevBtn.title = landscape ? 'Move Left (Hold to pan)' : 'Move Up (Hold to pan)';
-  }
-  if (nextBtn) {
-    const arrow = nextBtn.querySelector('.pan-arrow');
-    const label = nextBtn.querySelector('.pan-label');
-    if (arrow) arrow.innerHTML = landscape ? '&#9654;' : '&#9660;';
-    if (label) label.textContent = landscape ? 'Right' : 'Down';
-    nextBtn.setAttribute('aria-label', landscape ? 'Move tabletop right' : 'Move tabletop down');
-    nextBtn.title = landscape ? 'Move Right (Hold to pan)' : 'Move Down (Hold to pan)';
+  if (portrait && vp && vp.scrollLeft !== 0) {
+    vp.scrollLeft = 0;
   }
 
-  if (vp && prevBtn && nextBtn) {
+  if (vp && prevBtn && nextBtn && landscape) {
     const maxX = Math.max(0, vp.scrollWidth - vp.clientWidth);
-    const maxY = Math.max(0, vp.scrollHeight - vp.clientHeight);
-    if (landscape) {
-      prevBtn.classList.toggle('is-edge-dim', maxX <= 2 || vp.scrollLeft <= 2);
-      nextBtn.classList.toggle('is-edge-dim', maxX <= 2 || vp.scrollLeft >= maxX - 2);
-    } else {
-      prevBtn.classList.toggle('is-edge-dim', maxY <= 2 || vp.scrollTop <= 2);
-      nextBtn.classList.toggle('is-edge-dim', maxY <= 2 || vp.scrollTop >= maxY - 2);
-    }
+    prevBtn.classList.toggle('is-edge-dim', maxX <= 2 || vp.scrollLeft <= 2);
+    nextBtn.classList.toggle('is-edge-dim', maxX <= 2 || vp.scrollLeft >= maxX - 2);
   }
 }
 
-function centerTableViewport(smooth = false) {
+function centerTableViewport(smooth = false, centerVertical = false) {
   const vp = document.getElementById('tableViewport');
   if (!vp) return;
+  const portrait = isPortraitOrientation();
+  if (portrait) {
+    if (typeof vp.scrollTo === 'function') {
+      vp.scrollTo({ left: 0, top: centerVertical ? 0 : vp.scrollTop, behavior: smooth ? 'smooth' : 'auto' });
+    } else {
+      vp.scrollLeft = 0;
+      if (centerVertical) vp.scrollTop = 0;
+    }
+    updateTablePanOverlayState();
+    return;
+  }
+
   const targetLeft = Math.max(0, Math.round((vp.scrollWidth - vp.clientWidth) / 2));
-  const targetTop = Math.max(0, Math.round((vp.scrollHeight - vp.clientHeight) / 2));
+  const targetTop = centerVertical
+    ? Math.max(0, Math.round((vp.scrollHeight - vp.clientHeight) / 2))
+    : Math.max(0, Math.min(vp.scrollTop, Math.max(0, vp.scrollHeight - vp.clientHeight)));
   if (typeof vp.scrollTo === 'function') {
     vp.scrollTo({ left: targetLeft, top: targetTop, behavior: smooth ? 'smooth' : 'auto' });
   } else {
@@ -382,13 +375,26 @@ function centerTableViewport(smooth = false) {
 }
 
 function scheduleCenterTableViewport(smooth = false) {
+  if (window.scrollX !== 0 || window.scrollY !== 0) {
+    window.scrollTo(0, 0);
+  }
   updateTablePanOverlayState();
   requestAnimationFrame(() => {
-    centerTableViewport(smooth);
+    const portrait = isPortraitOrientation();
+    if (portrait) {
+      const vp = document.getElementById('tableViewport');
+      if (vp) vp.scrollLeft = 0;
+      centerTableViewport(false, true);
+    } else {
+      centerTableViewport(smooth, false);
+    }
     clearTimeout(tableCenterTimer);
     tableCenterTimer = setTimeout(() => {
-      centerTableViewport(false);
-    }, 150);
+      if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
+      updateTablePanOverlayState();
+      const nowPortrait = isPortraitOrientation();
+      centerTableViewport(false, nowPortrait);
+    }, 180);
   });
 }
 
@@ -399,6 +405,16 @@ function handleViewportOrientationChange(forceCenter = false) {
   updateTablePanOverlayState();
   if (forceCenter || changed) {
     scheduleCenterTableViewport(false);
+    setTimeout(() => {
+      if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
+      updateTablePanOverlayState();
+      if (isPortraitOrientation()) {
+        const vp = document.getElementById('tableViewport');
+        if (vp) vp.scrollLeft = 0;
+      } else {
+        centerTableViewport(false, false);
+      }
+    }, 340);
   }
 }
 
@@ -410,17 +426,15 @@ function bindTablePanButton(btn, direction) {
 
   const panBy = (deltaPx, smooth) => {
     const vp = document.getElementById('tableViewport');
-    if (!vp) return;
-    const landscape = !isPortraitOrientation();
+    if (!vp || isPortraitOrientation()) return;
     if (smooth && typeof vp.scrollBy === 'function') {
       vp.scrollBy({
-        left: landscape ? deltaPx : 0,
-        top: landscape ? 0 : deltaPx,
+        left: deltaPx,
+        top: 0,
         behavior: 'smooth'
       });
     } else {
-      if (landscape) vp.scrollLeft += deltaPx;
-      else vp.scrollTop += deltaPx;
+      vp.scrollLeft += deltaPx;
     }
     updateTablePanOverlayState();
   };
@@ -456,10 +470,7 @@ function bindTablePanButton(btn, direction) {
       return;
     }
     const vp = document.getElementById('tableViewport');
-    const landscape = !isPortraitOrientation();
-    const step = vp
-      ? Math.max(160, Math.round((landscape ? vp.clientWidth : vp.clientHeight) * 0.48))
-      : 240;
+    const step = vp ? Math.max(160, Math.round(vp.clientWidth * 0.48)) : 240;
     panBy(direction * step, true);
   });
 }
@@ -3847,6 +3858,12 @@ if (screen && screen.orientation && typeof screen.orientation.addEventListener =
   });
 }
 
+if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+  window.visualViewport.addEventListener('resize', () => {
+    handleViewportOrientationChange(false);
+  });
+}
+
 document.addEventListener('fullscreenchange', () => {
   updateFullscreenUI();
   scheduleCenterTableViewport(false);
@@ -4338,7 +4355,7 @@ function wireControls() {
 
   bindTablePanButton(document.getElementById('btnTablePanPrev'), -1);
   bindTablePanButton(document.getElementById('btnTablePanNext'), 1);
-  bind('btnTableCenter', () => centerTableViewport(true));
+  bind('btnTableCenter', () => centerTableViewport(true, true));
   initTableViewportDragPan();
 
   const toggleHandBtn = document.getElementById('btnToggleHandDrawer');
