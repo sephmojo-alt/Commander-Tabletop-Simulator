@@ -11,7 +11,7 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>Commander Tabletop Simulator</title>
-  <link rel="stylesheet" href="./tabletop.css?v=34" />
+  <link rel="stylesheet" href="./tabletop.css?v=35" />
 </head>
 <body>
   <div id="diagBanner" style="display:none; position:fixed; bottom:0; left:0; right:0; background:#7f1d1d; color:#fecaca; padding:8px 12px; font-size:12px; z-index:99999; text-align:center;"></div>
@@ -32,7 +32,7 @@
         <div class="lobby-header-actions">
           <span id="deviceProfileBadge" class="badge" style="display:none;">Desktop</span>
           <button type="button" id="btnLobbyFullscreen" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
-          <span class="badge live">v34</span>
+          <span class="badge live">v35</span>
         </div>
       </div>
 
@@ -168,7 +168,7 @@
         <button type="button" id="btnPermissions" class="pill" style="display:none;">🔒 Control &amp; Reveals</button>
         <button type="button" id="btnCreateToken" class="pill">+ Token</button>
         <button type="button" id="btnScryTop" class="pill">Scry</button>
-        <button type="button" id="btnRollDice" class="pill">🎲 d20</button>
+        <button type="button" id="btnRollDice" class="pill" title="Open Dice Roller • Right-click for instant roll">🎲 d20</button>
         <button type="button" id="btnCmdDmg" class="pill">Cmd Dmg</button>
         <button type="button" id="btnToggleActivityBar" class="pill" style="display:none;" title="Show or hide live session activity log">&#128203; Log</button>
         <button type="button" id="btnSyncCode" class="pill">Sync Code</button>
@@ -433,6 +433,45 @@
     </div>
   </div>
 
+  <!-- Dice Roller Modal -->
+  <div id="diceModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-card-sm">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+        <h3 style="margin:0; font-size:15px;">&#127922; Dice &amp; Coin Roller</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="diceModal">&times;</button>
+      </div>
+      <p class="look-top-sub">Select a die type to switch and roll, or customize sides &amp; count.</p>
+      <div id="diceTypePresets" class="dice-presets">
+        <button type="button" class="pill dice-type-btn" data-sides="2">Coin (d2)</button>
+        <button type="button" class="pill dice-type-btn" data-sides="4">d4</button>
+        <button type="button" class="pill dice-type-btn" data-sides="6">d6</button>
+        <button type="button" class="pill dice-type-btn" data-sides="8">d8</button>
+        <button type="button" class="pill dice-type-btn" data-sides="10">d10</button>
+        <button type="button" class="pill dice-type-btn" data-sides="12">d12</button>
+        <button type="button" class="pill dice-type-btn active-pill" data-sides="20">d20</button>
+        <button type="button" class="pill dice-type-btn" data-sides="100">d100</button>
+      </div>
+      <div class="dice-custom-row">
+        <label class="dice-field">
+          <span>Count</span>
+          <input id="diceCountInput" type="number" min="1" max="10" value="1" inputmode="numeric" />
+        </label>
+        <label class="dice-field">
+          <span>Sides (dX)</span>
+          <input id="diceSidesInput" type="number" min="2" max="1000" value="20" inputmode="numeric" />
+        </label>
+      </div>
+      <div id="diceResultBox" class="dice-result-box">
+        <span id="diceResultValue" class="dice-result-value">&mdash;</span>
+        <span id="diceResultMeta" class="dice-result-meta">Ready to roll d20</span>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+        <button type="button" class="pill close-modal-btn" data-modal="diceModal">Close</button>
+        <button type="button" id="btnDiceRollNow" class="primary">Roll d20</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Permissions / Delegation Modal -->
   <div id="permModal" class="modal-backdrop" style="display:none;">
     <div class="modal-card modal-card-md">
@@ -490,6 +529,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=34"></script>
+  <script type="module" src="./app.js?v=35"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js?v=34';
+import { createFirebaseRoomBridge } from './firebase-bridge.js?v=35';
 
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
@@ -125,6 +125,8 @@ let currentZoneModal = { seatIdx: 0, zone: 'library', limit: null };
 let lookTopXModalState = { seatIdx: 0, maxCount: 1, mode: 'look' };
 let tokenModalSeatIdx = 0;
 let appConfirmCallback = null;
+let selectedDieSides = 20;
+let selectedDieCount = 1;
 let activityEvents = [];
 let activityStatusMap = {};
 let activityBarForceVisible = null;
@@ -901,8 +903,18 @@ function checkUrlInviteParams() {
 }
 
 /* Full-Table & Ready-Check Gated High-Roll Seating Assignment */
+function rollDieValue(sides) {
+  const max = Math.max(2, Math.min(1000, Math.trunc(Number(sides) || 20)));
+  if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+    const arr = new Uint32Array(1);
+    window.crypto.getRandomValues(arr);
+    return (arr[0] % max) + 1;
+  }
+  return Math.floor(Math.random() * max) + 1;
+}
+
 function rollD20Value() {
-  return Math.floor(Math.random() * 20) + 1;
+  return rollDieValue(20);
 }
 
 function isTableFull() {
@@ -3419,11 +3431,105 @@ function scryTopCards() {
   lookAtTopXCards(activeSeat, 3, 'scry');
 }
 
-function rollDice() {
-  const seat = gameState.seats[mySeat] || gameState.seats[activeSeat];
-  const val = rollD20Value();
-  recordTableAction(`rolled a d20: ${val}`, 'system');
-  showToast(`🎲 ${seat.name} rolled a d20: ${val}`);
+function getDieLabel(sides, count = 1) {
+  if (sides === 2) return count > 1 ? `${count} Coins` : 'Coin';
+  return count > 1 ? `${count}d${sides}` : `d${sides}`;
+}
+
+function syncDiceUiControls() {
+  const topBtn = document.getElementById('btnRollDice');
+  if (topBtn) {
+    topBtn.textContent = selectedDieSides === 2
+      ? `\uD83E\uDE99 ${getDieLabel(2, selectedDieCount)}`
+      : `\uD83C\uDFB2 ${getDieLabel(selectedDieSides, selectedDieCount)}`;
+  }
+  const rollNowBtn = document.getElementById('btnDiceRollNow');
+  if (rollNowBtn) {
+    rollNowBtn.textContent = selectedDieSides === 2
+      ? `Flip ${getDieLabel(2, selectedDieCount)}`
+      : `Roll ${getDieLabel(selectedDieSides, selectedDieCount)}`;
+  }
+  document.querySelectorAll('.dice-type-btn').forEach(btn => {
+    const s = parseInt(btn.getAttribute('data-sides'), 10);
+    btn.classList.toggle('active-pill', s === selectedDieSides);
+  });
+}
+
+function openDiceModal() {
+  if (isSpectatorMode()) return;
+  hidePreview();
+  closeLibrarySearchContextMenu(false);
+  const countInp = document.getElementById('diceCountInput');
+  const sidesInp = document.getElementById('diceSidesInput');
+  if (countInp) countInp.value = String(selectedDieCount);
+  if (sidesInp) sidesInp.value = String(selectedDieSides);
+  syncDiceUiControls();
+  const modal = document.getElementById('diceModal');
+  if (modal) modal.style.display = 'flex';
+}
+
+function rollDice(overrideSides = null, overrideCount = null) {
+  if (isSpectatorMode()) return;
+  const countInp = document.getElementById('diceCountInput');
+  const sidesInp = document.getElementById('diceSidesInput');
+
+  const rawSides = overrideSides !== null ? overrideSides : (sidesInp ? parseInt(sidesInp.value, 10) : selectedDieSides);
+  const rawCount = overrideCount !== null ? overrideCount : (countInp ? parseInt(countInp.value, 10) : selectedDieCount);
+  const sides = Math.max(2, Math.min(1000, Number.isFinite(rawSides) ? rawSides : 20));
+  const count = Math.max(1, Math.min(10, Number.isFinite(rawCount) ? rawCount : 1));
+
+  selectedDieSides = sides;
+  selectedDieCount = count;
+  if (sidesInp) sidesInp.value = String(sides);
+  if (countInp) countInp.value = String(count);
+  syncDiceUiControls();
+
+  const rolls = [];
+  for (let i = 0; i < count; i++) rolls.push(rollDieValue(sides));
+
+  const seat = gameState.seats[isMultiplayerLockedMode() ? mySeat : activeSeat] || gameState.seats[0];
+  const actor = seat ? seat.name : 'Player';
+
+  let bigDisplay = '';
+  let detailText = '';
+  let actionText = '';
+  let toastText = '';
+
+  if (sides === 2) {
+    const faces = rolls.map(r => (r === 1 ? 'Heads' : 'Tails'));
+    if (count === 1) {
+      bigDisplay = faces[0];
+      detailText = `${actor} flipped a coin`;
+      actionText = `flipped a coin: ${faces[0]}`;
+      toastText = `\uD83E\uDE99 ${actor} flipped a coin: ${faces[0]}`;
+    } else {
+      const heads = faces.filter(f => f === 'Heads').length;
+      bigDisplay = `${heads}H / ${count - heads}T`;
+      detailText = faces.join(', ');
+      actionText = `flipped ${count} coins: ${faces.join(', ')}`;
+      toastText = `\uD83E\uDE99 ${actor} flipped ${count} coins: ${faces.join(', ')}`;
+    }
+  } else {
+    const total = rolls.reduce((a, b) => a + b, 0);
+    bigDisplay = String(total);
+    if (count === 1) {
+      detailText = `${actor} rolled d${sides}`;
+      actionText = `rolled a d${sides}: ${total}`;
+      toastText = `\uD83C\uDFB2 ${actor} rolled a d${sides}: ${total}`;
+    } else {
+      detailText = `${count}d${sides} = [${rolls.join(', ')}]`;
+      actionText = `rolled ${count}d${sides}: ${total} (${rolls.join(', ')})`;
+      toastText = `\uD83C\uDFB2 ${actor} rolled ${count}d${sides}: ${total} (${rolls.join(', ')})`;
+    }
+  }
+
+  const valEl = document.getElementById('diceResultValue');
+  const metaEl = document.getElementById('diceResultMeta');
+  if (valEl) valEl.textContent = bigDisplay;
+  if (metaEl) metaEl.textContent = detailText;
+
+  recordTableAction(actionText, 'system');
+  showToast(toastText);
 }
 
 /* Control Delegation & Visibility Manager Modal (Owned by mySeat) */
@@ -5348,7 +5454,46 @@ function wireControls() {
   bind('btnPermissions', () => openPermissionsModal());
   bind('btnCreateToken', () => createToken(activeSeat));
   bind('btnScryTop', () => scryTopCards());
-  bind('btnRollDice', () => rollDice());
+  bind('btnRollDice', () => openDiceModal());
+  const rollDiceBtn = document.getElementById('btnRollDice');
+  if (rollDiceBtn) {
+    rollDiceBtn.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      rollDice(selectedDieSides, selectedDieCount);
+    });
+  }
+  const diceModalEl = document.getElementById('diceModal');
+  if (diceModalEl) {
+    diceModalEl.addEventListener('click', (e) => {
+      if (e.target === diceModalEl) closeModal('diceModal');
+    });
+  }
+  document.querySelectorAll('.dice-type-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const s = parseInt(btn.getAttribute('data-sides'), 10) || 20;
+      rollDice(s, null);
+    });
+  });
+  const diceCountInp = document.getElementById('diceCountInput');
+  const diceSidesInp = document.getElementById('diceSidesInput');
+  [diceCountInp, diceSidesInp].forEach(inp => {
+    if (!inp) return;
+    inp.addEventListener('input', () => {
+      const s = parseInt(diceSidesInp ? diceSidesInp.value : '20', 10);
+      const c = parseInt(diceCountInp ? diceCountInp.value : '1', 10);
+      if (Number.isFinite(s) && s >= 2 && s <= 1000) selectedDieSides = s;
+      if (Number.isFinite(c) && c >= 1 && c <= 10) selectedDieCount = c;
+      syncDiceUiControls();
+    });
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        rollDice();
+      }
+    });
+  });
+  bind('btnDiceRollNow', () => rollDice());
   bind('btnCmdDmg', () => openCmdDamageModal());
   bind('btnToggleActivityBar', () => {
     activityBarForceVisible = !shouldShowActivityBar();
@@ -5697,6 +5842,12 @@ document.addEventListener('keydown', (e) => {
   }
 
   if (e.key === 'Escape') {
+    const diceModal = document.getElementById('diceModal');
+    if (diceModal && diceModal.style.display === 'flex') {
+      e.preventDefault();
+      closeModal('diceModal');
+      return;
+    }
     const confirmModal = document.getElementById('appConfirmModal');
     if (confirmModal && confirmModal.style.display === 'flex') {
       e.preventDefault();
