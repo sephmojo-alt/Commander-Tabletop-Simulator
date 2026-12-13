@@ -1,6 +1,9 @@
 import { initializeApp, getApps } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js';
 import { getDatabase, ref, set, onValue, onDisconnect } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-database.js';
 
+// ============================================================================
+// 1. Firebase Configuration & Shared Format / Zone Constants
+// ============================================================================
 export const FIREBASE_CONFIG = {
   apiKey: "AIzaSyD7n9oSkXHWRHBfJsGU28I-Uzpm-oqscdA",
   authDomain: "mtg-tabletop-simulator.firebaseapp.com",
@@ -18,19 +21,14 @@ export const FIREBASE_FORMAT_RULES = {
   DUEL60: { id: 'DUEL60', maxSeats: 2, startingLife: 20, hasCommander: false, hasSideboard: true }
 };
 
-const CARD_ZONES = ['library', 'hand', 'battlefield', 'graveyard', 'exile', 'commandZone', 'sideboard'];
-const MANA_TYPES = ['W', 'U', 'B', 'R', 'G', 'C'];
+export const CARD_ZONES = ['library', 'hand', 'battlefield', 'graveyard', 'exile', 'commandZone', 'sideboard'];
+export const MANA_TYPES = ['W', 'U', 'B', 'R', 'G', 'C'];
 
-function sanitizeManaPoolForFirebase(pool) {
-  const clean = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 };
-  if (!pool || typeof pool !== 'object') return clean;
-  MANA_TYPES.forEach(k => {
-    const n = Number(pool[k]);
-    clean[k] = Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0;
-  });
-  return clean;
-}
+const MAX_ACTIVITY_EVENTS = 50;
 
+// ============================================================================
+// 2. State, Card, Mana & Activity Sanitization Helpers
+// ============================================================================
 function getFormatRules(formatId) {
   return FIREBASE_FORMAT_RULES[formatId] || FIREBASE_FORMAT_RULES.EDH4;
 }
@@ -50,17 +48,23 @@ function stripUndefinedDeep(value) {
   if (value === undefined) return null;
   if (value === null || typeof value !== 'object') return value;
   if (Array.isArray(value)) {
-    return value
-      .filter(item => item !== undefined)
-      .map(item => stripUndefinedDeep(item));
+    return value.filter(item => item !== undefined).map(stripUndefinedDeep);
   }
   const out = {};
   Object.entries(value).forEach(([k, v]) => {
-    if (v !== undefined) {
-      out[k] = stripUndefinedDeep(v);
-    }
+    if (v !== undefined) out[k] = stripUndefinedDeep(v);
   });
   return out;
+}
+
+function sanitizeManaPoolForFirebase(pool) {
+  const clean = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 };
+  if (!pool || typeof pool !== 'object') return clean;
+  MANA_TYPES.forEach(k => {
+    const n = Number(pool[k]);
+    clean[k] = Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0;
+  });
+  return clean;
 }
 
 function sanitizeCardForFirebase(card, rules) {
@@ -111,11 +115,7 @@ export function sanitizeGameStateForFirebase(payload, fallbackFormat = 'EDH4') {
     };
 
     CARD_ZONES.forEach(zone => {
-      if (zone === 'commandZone' && !rules.hasCommander) {
-        cleanSeat[zone] = [];
-        return;
-      }
-      if (zone === 'sideboard' && !rules.hasSideboard) {
+      if ((zone === 'commandZone' && !rules.hasCommander) || (zone === 'sideboard' && !rules.hasSideboard)) {
         cleanSeat[zone] = [];
         return;
       }
@@ -127,10 +127,7 @@ export function sanitizeGameStateForFirebase(payload, fallbackFormat = 'EDH4') {
     return cleanSeat;
   });
 
-  return {
-    format: rules.id,
-    seats
-  };
+  return { format: rules.id, seats };
 }
 
 function normalizeTurnValues(turnSeat, turnCount, formatId) {
@@ -142,10 +139,40 @@ function normalizeTurnValues(turnSeat, turnCount, formatId) {
   return { turnSeat: cleanSeat, turnCount: cleanCount };
 }
 
+function sanitizeActivityStatusEntry(pid, entry, fallbackCode) {
+  if (!entry || typeof entry.statusText !== 'string' || !entry.statusText.trim()) return null;
+  return {
+    playerId: String(pid),
+    playerName: String(entry.playerName || 'Player'),
+    statusText: entry.statusText.trim().slice(0, 140),
+    roomCode: String(entry.roomCode || fallbackCode),
+    sessionGame: Number(entry.sessionGame) || 1,
+    updatedAt: Number(entry.updatedAt) || 0
+  };
+}
+
+function sanitizeActivityEventEntry(ev, fallbackCode, fallbackActorId = '') {
+  if (!ev || typeof ev !== 'object' || !ev.id || !ev.text) return null;
+  const cleanId = String(ev.id).replace(/[^A-Za-z0-9_-]/g, '');
+  if (!cleanId) return null;
+  return {
+    id: cleanId,
+    ts: Number(ev.ts) || 0,
+    actorId: String(ev.actorId || fallbackActorId),
+    actorName: String(ev.actorName || 'Player'),
+    text: String(ev.text).slice(0, 220),
+    kind: String(ev.kind || 'play'),
+    roomCode: String(ev.roomCode || fallbackCode),
+    sessionGame: Number(ev.sessionGame) || 1
+  };
+}
+
+// ============================================================================
+// 3. Realtime Database Room Bridge
+// ============================================================================
 function getOrInitFirebaseApp() {
   const existing = getApps();
-  if (existing && existing.length > 0) return existing[0];
-  return initializeApp(FIREBASE_CONFIG);
+  return (existing && existing.length > 0) ? existing[0] : initializeApp(FIREBASE_CONFIG);
 }
 
 export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
@@ -165,17 +192,13 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
   let lastActivityEventsSig = '';
 
   const reportError = (err) => {
-    if (typeof handlers.onError === 'function') {
-      handlers.onError(err);
-    }
+    if (typeof handlers.onError === 'function') handlers.onError(err);
   };
 
   const unsubscribe = onValue(roomRef, (snap) => {
     const val = snap.val();
     if (!val) {
-      if (typeof handlers.onEmptyRoom === 'function') {
-        handlers.onEmptyRoom();
-      }
+      if (typeof handlers.onEmptyRoom === 'function') handlers.onEmptyRoom();
       return;
     }
 
@@ -233,16 +256,8 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
       const statusMap = {};
       if (val.activityStatus && typeof val.activityStatus === 'object') {
         Object.entries(val.activityStatus).forEach(([pid, entry]) => {
-          if (entry && typeof entry.statusText === 'string' && entry.statusText.trim()) {
-            statusMap[pid] = {
-              playerId: String(pid),
-              playerName: String(entry.playerName || 'Player'),
-              statusText: String(entry.statusText).slice(0, 140),
-              roomCode: String(entry.roomCode || code),
-              sessionGame: Number(entry.sessionGame) || 1,
-              updatedAt: Number(entry.updatedAt) || 0
-            };
-          }
+          const clean = sanitizeActivityStatusEntry(pid, entry, code);
+          if (clean) statusMap[pid] = clean;
         });
       }
       const sig = JSON.stringify(statusMap);
@@ -255,19 +270,10 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
     if (typeof handlers.onActivityEvents === 'function') {
       const rawEvents = val.activityEvents ? toCleanArray(Object.values(val.activityEvents)) : [];
       const cleanEvents = rawEvents
-        .filter(ev => ev && typeof ev === 'object' && ev.id && ev.text)
-        .map(ev => ({
-          id: String(ev.id),
-          ts: Number(ev.ts) || 0,
-          actorId: String(ev.actorId || ''),
-          actorName: String(ev.actorName || 'Player'),
-          text: String(ev.text).slice(0, 220),
-          kind: String(ev.kind || 'play'),
-          roomCode: String(ev.roomCode || code),
-          sessionGame: Number(ev.sessionGame) || 1
-        }))
+        .map(ev => sanitizeActivityEventEntry(ev, code))
+        .filter(Boolean)
         .sort((a, b) => b.ts - a.ts)
-        .slice(0, 50);
+        .slice(0, MAX_ACTIVITY_EVENTS);
       const sig = cleanEvents.map(e => `${e.id}:${e.ts}`).join('|');
       if (sig !== lastActivityEventsSig) {
         lastActivityEventsSig = sig;
@@ -285,6 +291,7 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
         updatedAt: Date.now()
       }).catch(reportError);
     },
+
     pushPlayerJoin(player) {
       if (!player || !player.id) return Promise.resolve();
       const cleanPlayer = {
@@ -303,6 +310,7 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
         updatedAt: Date.now()
       }).catch(reportError);
     },
+
     pushPlayerReady(playerId, ready) {
       if (!playerId) return Promise.resolve();
       return set(ref(db, `rooms/${code}/readyFlags/${playerId}`), {
@@ -311,6 +319,7 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
         updatedAt: Date.now()
       }).catch(reportError);
     },
+
     pushGameState(payload, turnSeat, turnCount, meta = null) {
       const fallbackFmt = (meta && meta.format) || (payload && payload.format) || 'EDH4';
       const cleanPayload = sanitizeGameStateForFirebase(payload, fallbackFmt);
@@ -341,53 +350,47 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
         updatedAt
       }).catch(reportError);
     },
+
     pushActivityStatus(playerId, playerName, statusText, sessionGame = 1) {
       if (!playerId) return Promise.resolve();
       const statusRef = ref(db, `rooms/${code}/activityStatus/${playerId}`);
-      const cleanText = String(statusText || '').trim().slice(0, 140);
-      if (!cleanText) {
-        return set(statusRef, null).catch(reportError);
-      }
-      return set(statusRef, {
-        playerId: String(playerId),
-        playerName: String(playerName || 'Player'),
-        statusText: cleanText,
-        roomCode: String(code),
-        sessionGame: Number(sessionGame) || 1,
-        _sender: clientId,
+      const clean = sanitizeActivityStatusEntry(playerId, {
+        playerName,
+        statusText,
+        roomCode: code,
+        sessionGame,
         updatedAt: Date.now()
-      }).catch(reportError);
+      }, code);
+      if (!clean) return set(statusRef, null).catch(reportError);
+      return set(statusRef, { ...clean, _sender: clientId }).catch(reportError);
     },
+
     pushActivityEvent(eventObj) {
-      if (!eventObj || !eventObj.id || !eventObj.text) return Promise.resolve();
-      const cleanId = String(eventObj.id).replace(/[^A-Za-z0-9_-]/g, '');
-      if (!cleanId) return Promise.resolve();
-      return set(ref(db, `rooms/${code}/activityEvents/${cleanId}`), {
-        id: cleanId,
-        ts: Number(eventObj.ts) || Date.now(),
-        actorId: String(eventObj.actorId || clientId),
-        actorName: String(eventObj.actorName || 'Player'),
-        text: String(eventObj.text).slice(0, 220),
-        kind: String(eventObj.kind || 'play'),
-        roomCode: String(code),
-        sessionGame: Number(eventObj.sessionGame) || 1,
+      const clean = sanitizeActivityEventEntry(eventObj, code, clientId);
+      if (!clean) return Promise.resolve();
+      return set(ref(db, `rooms/${code}/activityEvents/${clean.id}`), {
+        ...clean,
+        ts: clean.ts || Date.now(),
         _sender: clientId
       }).catch(reportError);
     },
+
     clearActivity() {
       return Promise.all([
         set(ref(db, `rooms/${code}/activityStatus`), null).catch(reportError),
         set(ref(db, `rooms/${code}/activityEvents`), null).catch(reportError)
       ]);
     },
+
     registerDisconnect(playerId) {
       if (!playerId) return;
       const presRef = ref(db, `rooms/${code}/presence/${playerId}`);
       onDisconnect(presRef).remove().catch(reportError);
-      set(ref(db, `rooms/${code}/presence/${playerId}`), { online: true, lastSeen: Date.now() }).catch(reportError);
+      set(presRef, { online: true, lastSeen: Date.now() }).catch(reportError);
       const statusRef = ref(db, `rooms/${code}/activityStatus/${playerId}`);
       onDisconnect(statusRef).remove().catch(reportError);
     },
+
     dispose() {
       if (typeof unsubscribe === 'function') {
         try { unsubscribe(); } catch (e) {}

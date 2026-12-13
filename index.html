@@ -11,7 +11,7 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>Commander Tabletop Simulator</title>
-  <link rel="stylesheet" href="./tabletop.css?v=41" />
+  <link rel="stylesheet" href="./tabletop.css?v=42" />
 </head>
 <body>
   <div id="diagBanner" style="display:none; position:fixed; bottom:0; left:0; right:0; background:#7f1d1d; color:#fecaca; padding:8px 12px; font-size:12px; z-index:99999; text-align:center;"></div>
@@ -53,7 +53,7 @@
         <div class="lobby-header-actions">
           <span id="deviceProfileBadge" class="badge" style="display:none;">Desktop</span>
           <button type="button" id="btnLobbyFullscreen" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
-          <span class="badge live">v41</span>
+          <span class="badge live">v42</span>
         </div>
       </div>
 
@@ -320,11 +320,11 @@
   <!-- Import Deck Modal -->
   <div id="importModal" class="modal-backdrop" style="display:none;">
     <div class="modal-card modal-card-import">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-        <h3 id="importModalTitle" style="margin:0;">Import Decklist</h3>
+      <div class="modal-header">
+        <h3 id="importModalTitle" class="modal-title">Import Decklist</h3>
         <button type="button" class="pill close-modal-btn" data-modal="importModal">&times;</button>
       </div>
-      <p id="importModalHelp" style="font-size:12px; color:var(--muted); margin:0 0 8px;"></p>
+      <p id="importModalHelp" class="look-top-sub"></p>
       <div class="deck-url-row">
         <input id="deckUrlInput" type="url" placeholder="Paste Archidekt, Moxfield, Scryfall, or MTGGoldfish deck URL..." autocomplete="off" />
         <button type="button" id="btnFetchDeckUrl" class="primary">Load URL</button>
@@ -348,7 +348,7 @@
         </div>
         <span id="progressText" style="font-size:11px; color:var(--muted);">Fetching...</span>
       </div>
-      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:10px;">
+      <div class="modal-footer">
         <button type="button" class="pill close-modal-btn" data-modal="importModal">Cancel</button>
         <button type="button" id="importSubmitBtn" class="primary">Import &amp; Draw 7</button>
       </div>
@@ -358,9 +358,9 @@
   <!-- Zone Browser Modal -->
   <div id="zoneModal" class="modal-backdrop" style="display:none;">
     <div class="modal-card zone-modal-card">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
-        <h3 id="zoneModalTitle" style="margin:0; font-size:15px;">Zone</h3>
-        <div style="display:flex; gap:6px;">
+      <div class="modal-header">
+        <h3 id="zoneModalTitle" class="modal-title">Zone</h3>
+        <div class="modal-header-actions">
           <button type="button" id="btnZoneShuffle" class="pill">Shuffle</button>
           <button type="button" id="btnZoneMenuTrigger" class="pill" aria-haspopup="menu" aria-expanded="false" aria-controls="librarySearchCtxMenu" title="Library &amp; zone quick actions">&#8942; Actions</button>
           <button type="button" class="pill close-modal-btn" data-modal="zoneModal">&times;</button>
@@ -368,7 +368,7 @@
       </div>
       <input id="zoneFilterInput" type="text" placeholder="Filter cards by name or type..." style="margin-bottom:6px;" />
       <div id="zoneModalHint" class="zone-modal-hint">Click, right-click, or tap <strong>&#8942;</strong> on any card for play &amp; zone actions. Press <code>Esc</code> to dismiss menus.</div>
-      <div class="zone-fan-container" style="position:relative; flex:1; min-height:260px; display:flex; flex-direction:column; overflow:hidden;">
+      <div class="zone-fan-container">
         <button type="button" id="btnZoneScrollUp" class="zone-float-scroll up" aria-label="Scroll Up">&uarr;</button>
         <div id="zoneModalList" class="zone-modal-list stacked-fan-list"></div>
         <button type="button" id="btnZoneScrollDown" class="zone-float-scroll down" aria-label="Scroll Down">&darr;</button>
@@ -379,12 +379,12 @@
   <!-- Look at Top X Library Modal -->
   <div id="lookTopXModal" class="modal-backdrop" style="display:none;">
     <div class="modal-card modal-card-sm">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
-        <h3 id="lookTopXTitle" style="margin:0; font-size:15px;">Look at Top X Cards</h3>
+      <div class="modal-header">
+        <h3 id="lookTopXTitle" class="modal-title">Look at Top X Cards</h3>
         <button type="button" class="pill close-modal-btn" data-modal="lookTopXModal">&times;</button>
       </div>
       <p id="lookTopXSub" class="look-top-sub">Choose how many cards from the top of your library to view.</p>
-      <div id="lookTopPresets" class="look-top-presets">
+      <div class="look-top-presets">
         <button type="button" class="pill look-top-preset-btn" data-top-count="1">Top 1</button>
         <button type="button" class="pill look-top-preset-btn" data-top-count="3">Top 3</button>
         <button type="button" class="pill look-top-preset-btn" data-top-count="4">Top 4</button>
@@ -397,7 +397,7 @@
         <input id="lookTopXInput" type="number" min="1" max="99" value="5" inputmode="numeric" aria-label="Number of top cards" />
         <button type="button" id="btnLookTopInc" class="look-top-step-btn" aria-label="Increase card count">+</button>
       </div>
-      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+      <div class="modal-footer">
         <button type="button" class="pill close-modal-btn" data-modal="lookTopXModal">Cancel</button>
         <button type="button" id="btnLookTopConfirm" class="primary">Look at Top 5</button>
       </div>
@@ -407,8 +407,8 @@
   <!-- Create Token Modal -->
   <div id="tokenModal" class="modal-backdrop" style="display:none;">
     <div class="modal-card modal-card-sm">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
-        <h3 id="tokenModalTitle" style="margin:0; font-size:15px;">Create Token</h3>
+      <div class="modal-header">
+        <h3 id="tokenModalTitle" class="modal-title">Create Token</h3>
         <button type="button" class="pill close-modal-btn" data-modal="tokenModal">&times;</button>
       </div>
       <p class="look-top-sub">Tap a quick token or enter a custom name and P/T.</p>
@@ -428,7 +428,7 @@
         <input id="tokenNameInput" type="text" placeholder="e.g. Construct 0/0 or Treasure" maxlength="40" />
         <input id="tokenQtyInput" type="number" min="1" max="20" value="1" inputmode="numeric" title="Quantity" aria-label="Token quantity" style="width:64px; text-align:center;" />
       </div>
-      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+      <div class="modal-footer">
         <button type="button" class="pill close-modal-btn" data-modal="tokenModal">Cancel</button>
         <button type="button" id="btnTokenConfirm" class="primary">Create Token</button>
       </div>
@@ -438,12 +438,12 @@
   <!-- In-App Confirm Modal -->
   <div id="appConfirmModal" class="modal-backdrop" style="display:none;">
     <div class="modal-card modal-card-sm">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
-        <h3 id="appConfirmTitle" style="margin:0; font-size:15px;">Confirm Action</h3>
+      <div class="modal-header">
+        <h3 id="appConfirmTitle" class="modal-title">Confirm Action</h3>
         <button type="button" class="pill close-modal-btn" data-modal="appConfirmModal">&times;</button>
       </div>
-      <p id="appConfirmMessage" class="look-top-sub" style="margin-bottom:14px;"></p>
-      <div style="display:flex; justify-content:flex-end; gap:8px;">
+      <p id="appConfirmMessage" class="look-top-sub"></p>
+      <div class="modal-footer">
         <button type="button" class="pill close-modal-btn" data-modal="appConfirmModal">Cancel</button>
         <button type="button" id="btnAppConfirmOk" class="danger">Confirm</button>
       </div>
@@ -453,12 +453,12 @@
   <!-- Dice Roller Modal -->
   <div id="diceModal" class="modal-backdrop" style="display:none;">
     <div class="modal-card modal-card-sm">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
-        <h3 style="margin:0; font-size:15px;">&#127922; Dice &amp; Coin Roller</h3>
+      <div class="modal-header">
+        <h3 class="modal-title">&#127922; Dice &amp; Coin Roller</h3>
         <button type="button" class="pill close-modal-btn" data-modal="diceModal">&times;</button>
       </div>
       <p class="look-top-sub">Select a die type to switch and roll, or customize sides &amp; count.</p>
-      <div id="diceTypePresets" class="dice-presets">
+      <div class="dice-presets">
         <button type="button" class="pill dice-type-btn" data-sides="2">Coin (d2)</button>
         <button type="button" class="pill dice-type-btn" data-sides="4">d4</button>
         <button type="button" class="pill dice-type-btn" data-sides="6">d6</button>
@@ -478,11 +478,11 @@
           <input id="diceSidesInput" type="number" min="2" max="1000" value="20" inputmode="numeric" />
         </label>
       </div>
-      <div id="diceResultBox" class="dice-result-box">
+      <div class="dice-result-box">
         <span id="diceResultValue" class="dice-result-value">&mdash;</span>
         <span id="diceResultMeta" class="dice-result-meta">Ready to roll d20</span>
       </div>
-      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+      <div class="modal-footer">
         <button type="button" class="pill close-modal-btn" data-modal="diceModal">Close</button>
         <button type="button" id="btnDiceRollNow" class="primary">Roll d20</button>
       </div>
@@ -492,8 +492,8 @@
   <!-- Permissions / Delegation Modal -->
   <div id="permModal" class="modal-backdrop" style="display:none;">
     <div class="modal-card modal-card-md">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-        <h3 id="permModalTitle" style="margin:0; font-size:15px;">Seat Control &amp; Visibility</h3>
+      <div class="modal-header">
+        <h3 id="permModalTitle" class="modal-title">Seat Control &amp; Visibility</h3>
         <button type="button" class="pill close-modal-btn" data-modal="permModal">&times;</button>
       </div>
       <div id="activeDelegationBox" style="display:none; justify-content:space-between; align-items:center; background:#1e293b; padding:8px; border-radius:6px; margin-bottom:8px;">
@@ -504,8 +504,8 @@
         <button type="button" id="btnToggleTableHandReveal" class="pill">Reveal My Hand to All Seats</button>
         <button type="button" id="btnToggleTableTopReveal" class="pill">Reveal Top of My Library to All</button>
       </div>
-      <div id="permSeatsList" style="display:flex; flex-direction:column; gap:8px;"></div>
-      <div style="display:flex; justify-content:space-between; margin-top:12px;">
+      <div id="permSeatsList" class="modal-stack"></div>
+      <div class="modal-footer space-between">
         <button type="button" id="btnRevokeAllPerms" class="danger">Reset All &amp; Reclaim</button>
         <button type="button" class="primary close-modal-btn" data-modal="permModal">Done</button>
       </div>
@@ -515,23 +515,23 @@
   <!-- Commander Damage Modal -->
   <div id="cmdDmgModal" class="modal-backdrop" style="display:none;">
     <div class="modal-card modal-card-md">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-        <h3 style="margin:0; font-size:15px;">Commander Damage Tracker</h3>
+      <div class="modal-header">
+        <h3 class="modal-title">Commander Damage Tracker</h3>
         <button type="button" class="pill close-modal-btn" data-modal="cmdDmgModal">&times;</button>
       </div>
-      <div id="cmdDmgGrid" style="display:flex; flex-direction:column; gap:8px;"></div>
+      <div id="cmdDmgGrid" class="modal-stack"></div>
     </div>
   </div>
 
   <!-- Sync Code Modal -->
   <div id="syncModal" class="modal-backdrop" style="display:none;">
     <div class="modal-card modal-card-md">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-        <h3 style="margin:0; font-size:15px;">POD1 State Snapshot</h3>
+      <div class="modal-header">
+        <h3 class="modal-title">POD1 State Snapshot</h3>
         <button type="button" class="pill close-modal-btn" data-modal="syncModal">&times;</button>
       </div>
       <textarea id="syncCodeBox" rows="6" style="font-family:monospace; font-size:11px;"></textarea>
-      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
+      <div class="modal-footer">
         <button type="button" id="btnCopySync" class="pill">Copy Code</button>
         <button type="button" id="btnApplySync" class="primary">Load Code</button>
       </div>
@@ -546,6 +546,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=41"></script>
+  <script type="module" src="./app.js?v=42"></script>
 </body>
 </html>

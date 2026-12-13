@@ -1,3 +1,6 @@
+/* ==========================================================================
+   1. Theme Tokens & Base Elements
+   ========================================================================== */
 :root {
   --bg: #070b14;
   --panel: #0f172a;
@@ -41,6 +44,9 @@ button.success { background: var(--success); border-color: #10b981; }
 button.warning { background: var(--warning); border-color: #f59e0b; color: #fff; }
 button.danger { background: var(--danger); border-color: #ef4444; }
 
+/* ==========================================================================
+   2. Badges, Pills & Read-Only Spectator Mode
+   ========================================================================== */
 .badge {
   display: inline-flex;
   align-items: center;
@@ -101,6 +107,9 @@ body.is-spectator .card {
 }
 .pill.active-pill, .pill.active { background: var(--primary); border-color: #60a5fa; color: #fff; }
 
+/* ==========================================================================
+   3. Lobby Screen
+   ========================================================================== */
 .lobby-wrap {
   min-height: 100vh;
   min-height: 100dvh;
@@ -187,6 +196,9 @@ body.is-spectator .card {
   text-align: center;
 }
 
+/* ==========================================================================
+   4. App Shell, Topbar, Gear Menu & Live Activity Bar
+   ========================================================================== */
 .app-shell {
   width: 100%;
   max-width: 100%;
@@ -368,7 +380,9 @@ body.is-spectator .card {
   flex-shrink: 0;
 }
 
-/* Tabletop Viewport & Orientation-Fit Grid */
+/* ==========================================================================
+   5. Tabletop Viewport, Orientation-Fit Grid, Seats & Battlefield
+   ========================================================================== */
 .table-stage {
   position: relative;
   flex: 1;
@@ -523,6 +537,9 @@ body.is-spectator .card {
 .card-counters { position: absolute; bottom: 3px; right: 3px; }
 .counter-chip { background: #020617; color: #fde047; border: 1px solid #eab308; border-radius: 999px; font-size: 10px; font-weight: 800; padding: 1px 5px; }
 
+/* ==========================================================================
+   6. Hand Drawer & Floating Mana Pool
+   ========================================================================== */
 .hand-drawer { background: var(--panel); border-top: 1px solid var(--border); padding: 8px 12px; flex-shrink: 0; }
 .hand-drawer.is-collapsed { padding-top: 6px; padding-bottom: 6px; }
 .hand-drawer.is-collapsed .hand-bar { margin-bottom: 0; }
@@ -677,6 +694,9 @@ body.is-spectator .card {
   .floating-mana-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
+/* ==========================================================================
+   7. Scroll Nav, Card Preview, Drag Ghost & Context Menus
+   ========================================================================== */
 .scroll-nav-btn {
   position: absolute;
   z-index: 5;
@@ -889,6 +909,9 @@ body.is-spectator .card {
   border-color: rgba(96, 165, 250, 0.55);
 }
 
+/* ==========================================================================
+   8. Modals (Import, Zone Browser, Look Top X, Tokens, Dice, Staging, Perms)
+   ========================================================================== */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -904,6 +927,44 @@ body.is-spectator .card {
 .modal-card-md { max-width: 540px; width: 94%; }
 .modal-card-import { max-width: 560px; width: 94%; }
 .zone-modal-card { max-width: 840px; width: 97%; max-height: 90vh; display: flex; flex-direction: column; }
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.modal-title {
+  margin: 0;
+  font-size: 15px;
+}
+.modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.modal-footer.space-between {
+  justify-content: space-between;
+}
+.modal-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.zone-fan-container {
+  position: relative;
+  flex: 1;
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 
 /* Look at Top X In-App Modal */
 .look-top-sub {
@@ -1274,7 +1335,9 @@ body.is-spectator .card {
   margin-top: -34px;
 }
 
-/* Mobile & Fullscreen Layout Controls */
+/* ==========================================================================
+   9. Mobile & Landscape Responsive Overrides
+   ========================================================================== */
 @media (max-width: 920px), (max-height: 540px) {
   .topbar {
     flex-wrap: nowrap;
@@ -1389,6 +1452,9 @@ body.is-spectator .card {
   .floating-mana-panel { width: 260px; padding: 4px 6px; gap: 4px; }
 }
 
+/* ==========================================================================
+   10. Tablet & PC Desktop Viewport-Proportional Adaptive Scaling
+   ========================================================================== */
 /* Tablet Adaptive View */
 body.device-tablet .lobby-wrap {
   padding: 24px;

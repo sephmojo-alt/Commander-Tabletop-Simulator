@@ -1,5 +1,12 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js?v=41';
+import {
+  createFirebaseRoomBridge,
+  CARD_ZONES,
+  MANA_TYPES
+} from './firebase-bridge.js?v=42';
 
+// ============================================================================
+// 1. Firebase Bridge Binding & Core Format / App State
+// ============================================================================
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
 
@@ -173,8 +180,6 @@ let touchDrag = {
 
 const cardMetaCache = {};
 
-const MANA_TYPES = ['W', 'U', 'B', 'R', 'G', 'C'];
-
 function createEmptyManaPool() {
   return { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 };
 }
@@ -263,6 +268,9 @@ function showToast(msg) {
 }
 
 /* Live Multiplayer Activity Status & Anti-Cheat Action Log */
+// ============================================================================
+// 2. Live Activity & Anti-Cheat Log
+// ============================================================================
 function getLocalActorName() {
   const idx = isMultiplayerLockedMode() ? mySeat : activeSeat;
   const seat = gameState.seats && gameState.seats[idx];
@@ -559,6 +567,9 @@ function recordTableAction(text, kind = 'play') {
 }
 
 /* Fullscreen, Orientation Centering & Tabletop Drag Panning */
+// ============================================================================
+// 3. Fullscreen, Table Gear Menu & Responsive Device / Orientation Layout
+// ============================================================================
 function isAppFullscreen() {
   return Boolean(
     document.fullscreenElement ||
@@ -842,7 +853,7 @@ function initTableViewportDragPan() {
   const vp = document.getElementById('tableViewport');
   if (!vp) return;
 
-  const INTERACTIVE_SEL = '.card, button, input, select, textarea, label, a, .zone-pile, .zone-open, .pill, .table-pan-btn, .life-btn, .scroll-nav-btn';
+  const INTERACTIVE_SEL = '.card, button, input, select, textarea, label, a, .zone-pile, .zone-open, .pill, .life-btn, .scroll-nav-btn';
   let panState = {
     active: false,
     dragging: false,
@@ -905,6 +916,9 @@ function initTableViewportDragPan() {
 }
 
 /* Invite Code & URL Deep-Link Helpers */
+// ============================================================================
+// 4. Invites, Staging Lobby, Seating Roll & Permissions
+// ============================================================================
 function buildInviteUrl() {
   const url = new URL(window.location.href.split('#')[0]);
   url.searchParams.set('room', roomCode);
@@ -1432,6 +1446,9 @@ function bindScrollButton(btn, getTargetEl, direction) {
   btn.addEventListener('pointercancel', stopHold);
 }
 
+// ============================================================================
+// 5. Mode Launchers, Multiplayer Transport (Firebase + PeerJS + Relay) & Sync
+// ============================================================================
 function showTableScreen() {
   hidePreview();
   document.getElementById('lobby').style.display = 'none';
@@ -1591,7 +1608,7 @@ function getRelayTopic(code) {
 }
 
 async function publishRoomRelayMessage(msg) {
-  if (!roomCode || !msg) return;
+  if (isSpectatorMode() || !roomCode || !msg) return;
   const wrapped = {
     _mid: localClientId + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
     _sender: localClientId,
@@ -2310,7 +2327,7 @@ function broadcastState(syncMeta = null) {
 function stripImagesForSync(state) {
   const copy = JSON.parse(JSON.stringify(state));
   copy.seats.forEach(s => {
-    ['library','hand','battlefield','graveyard','exile','commandZone','sideboard'].forEach(z => {
+    CARD_ZONES.forEach(z => {
       (s[z] || []).forEach(c => {
         if (c.img && c.img.startsWith('data:')) c.img = '';
       });
@@ -2321,7 +2338,7 @@ function stripImagesForSync(state) {
 
 function restoreImagesAfterSync(state) {
   state.seats.forEach(s => {
-    ['library','hand','battlefield','graveyard','exile','commandZone','sideboard'].forEach(z => {
+    CARD_ZONES.forEach(z => {
       (s[z] || []).forEach(c => {
         if (!c.img) {
           const cached = cardMetaCache[c.name.toLowerCase()];
@@ -2333,6 +2350,9 @@ function restoreImagesAfterSync(state) {
 }
 
 /* Custom Canvas Proxy Renderer */
+// ============================================================================
+// 6. Deck URL Importer, Decklist Parser & Scryfall Metadata Fetching
+// ============================================================================
 function generateProxyCardDataUrl(name, meta) {
   const key = name.toLowerCase();
   if (cardMetaCache[key] && cardMetaCache[key].img) return cardMetaCache[key].img;
@@ -2991,6 +3011,9 @@ function handleDeckTxtFileUpload(e) {
   e.target.value = '';
 }
 
+// ============================================================================
+// 7. Gameplay Actions (Draw, Zones, Mana, Tokens, Look Top X, Scry & Dice)
+// ============================================================================
 function shuffleArray(arr) {
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -3343,17 +3366,7 @@ function tutorCardFromLibrary(seatIdx, cardId, toZone, targetRow = null, shuffle
     seatIdx,
     format: fmt.id
   });
-  const zoneLabelMap = {
-    hand: 'Hand',
-    battlefield: 'Battlefield',
-    graveyard: 'Graveyard',
-    exile: 'Exile',
-    libraryTop: 'Top of Library',
-    libraryBottom: 'Bottom of Library',
-    sideboard: 'Sideboard',
-    commandZone: 'Command Zone'
-  };
-  const destLabel = zoneLabelMap[toZone] || toZone;
+  const destLabel = formatZoneName(toZone);
   const publicTutor = isPublicZone(toZone);
   recordTableAction(
     `tutored ${publicTutor ? card.name : 'a card'} (Library -> ${destLabel})${shuffleAfter ? ' & shuffled' : ''}`,
@@ -3496,7 +3509,7 @@ async function resolveAndApplyTokenArt(seatIdx, tokenIds, tokenName) {
   if (!seat) return;
   const idSet = new Set(tokenIds);
   let updated = false;
-  ['battlefield', 'graveyard', 'exile', 'hand', 'library', 'commandZone', 'sideboard'].forEach(z => {
+  CARD_ZONES.forEach(z => {
     (seat[z] || []).forEach(c => {
       if (idSet.has(c.id)) {
         c.img = entry.img;
@@ -3934,6 +3947,9 @@ function openZonePileMenu(x, y, seatIdx, zone) {
 }
 
 /* Unified Drop Handler */
+// ============================================================================
+// 8. Drag & Drop, Touch Drag & Core Tabletop / Hand Rendering
+// ============================================================================
 function handleCardDropOnTarget(targetEl, seatIdx, fromZone, cardId) {
   if (!targetEl) return;
   if (!assertSeatControl(seatIdx)) return;
@@ -4606,6 +4622,9 @@ function createCardEl(card, seatIdx, zone, enableTouchDrag, options = {}) {
   return div;
 }
 
+// ============================================================================
+// 9. Context Menus (Library Search & Tabletop) and Modals
+// ============================================================================
 function clampContextMenuToViewport(menuEl, x, y, margin = 8) {
   if (!menuEl) return;
   const prevVis = menuEl.style.visibility;
@@ -5580,9 +5599,23 @@ function adjCmdDmg(tIdx, sIdx, delta) {
   }
 }
 
+function encodeUtf8Base64(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+function decodeUtf8Base64(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
 function openSyncModal() {
   const slim = stripImagesForSync(gameState);
-  document.getElementById('syncCodeBox').value = 'POD1:' + btoa(unescape(encodeURIComponent(JSON.stringify(slim))));
+  document.getElementById('syncCodeBox').value = 'POD1:' + encodeUtf8Base64(JSON.stringify(slim));
   document.getElementById('syncModal').style.display = 'flex';
 }
 
@@ -5600,7 +5633,7 @@ function applySyncCode() {
     return;
   }
   try {
-    const parsed = JSON.parse(decodeURIComponent(escape(atob(raw.slice(5)))));
+    const parsed = JSON.parse(decodeUtf8Base64(raw.slice(5)));
     restoreImagesAfterSync(parsed);
     if (parsed.format && FORMAT_CONFIGS[parsed.format]) {
       selectedFormat = parsed.format;
@@ -5670,6 +5703,9 @@ function resetTable() {
   });
 }
 
+// ============================================================================
+// 10. Control Wiring, Global Keyboard Shortcuts & Initialization
+// ============================================================================
 function wireControls() {
   const bind = (id, fn) => {
     const el = document.getElementById(id);
@@ -5779,12 +5815,6 @@ function wireControls() {
     rollDiceBtn.addEventListener('touchend', () => clearTimeout(dicePressTimer));
     rollDiceBtn.addEventListener('touchmove', () => clearTimeout(dicePressTimer));
     rollDiceBtn.addEventListener('touchcancel', () => clearTimeout(dicePressTimer));
-  }
-  const diceModalEl = document.getElementById('diceModal');
-  if (diceModalEl) {
-    diceModalEl.addEventListener('click', (e) => {
-      if (e.target === diceModalEl) closeModal('diceModal');
-    });
   }
   document.querySelectorAll('.dice-type-btn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -5908,24 +5938,27 @@ function wireControls() {
     libCtxMenu.addEventListener('click', (e) => e.stopPropagation());
     libCtxMenu.addEventListener('contextmenu', (e) => e.preventDefault());
   }
-  const zoneModalEl = document.getElementById('zoneModal');
-  if (zoneModalEl) {
-    zoneModalEl.addEventListener('click', (e) => {
-      if (e.target === zoneModalEl) {
-        if (suppressNextZoneBackdropClose) {
-          suppressNextZoneBackdropClose = false;
-          return;
-        }
-        closeModal('zoneModal');
-      }
+  const bindModalBackdropClose = (id, onBeforeClose) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('click', (e) => {
+      if (e.target !== el) return;
+      if (typeof onBeforeClose === 'function' && onBeforeClose() === false) return;
+      closeModal(id);
     });
-  }
-  const lookTopXModalEl = document.getElementById('lookTopXModal');
-  if (lookTopXModalEl) {
-    lookTopXModalEl.addEventListener('click', (e) => {
-      if (e.target === lookTopXModalEl) closeModal('lookTopXModal');
-    });
-  }
+  };
+
+  bindModalBackdropClose('zoneModal', () => {
+    if (suppressNextZoneBackdropClose) {
+      suppressNextZoneBackdropClose = false;
+      return false;
+    }
+    return true;
+  });
+  ['lookTopXModal', 'tokenModal', 'diceModal', 'importModal', 'permModal', 'cmdDmgModal', 'syncModal'].forEach(id => {
+    bindModalBackdropClose(id);
+  });
+  bindModalBackdropClose('appConfirmModal', () => { appConfirmCallback = null; });
   const lookTopInput = document.getElementById('lookTopXInput');
   if (lookTopInput) {
     lookTopInput.addEventListener('input', () => {
@@ -5963,12 +5996,6 @@ function wireControls() {
     });
   });
 
-  const tokenModalEl = document.getElementById('tokenModal');
-  if (tokenModalEl) {
-    tokenModalEl.addEventListener('click', (e) => {
-      if (e.target === tokenModalEl) closeModal('tokenModal');
-    });
-  }
   const tokenNameInput = document.getElementById('tokenNameInput');
   const tokenQtyInput = document.getElementById('tokenQtyInput');
   [tokenNameInput, tokenQtyInput].forEach(inp => {
@@ -5989,15 +6016,6 @@ function wireControls() {
     });
   });
 
-  const confirmModalEl = document.getElementById('appConfirmModal');
-  if (confirmModalEl) {
-    confirmModalEl.addEventListener('click', (e) => {
-      if (e.target === confirmModalEl) {
-        appConfirmCallback = null;
-        closeModal('appConfirmModal');
-      }
-    });
-  }
   bind('btnAppConfirmOk', () => {
     const cb = appConfirmCallback;
     appConfirmCallback = null;
@@ -6135,6 +6153,19 @@ if (document.readyState === 'loading') {
   wireControls();
 }
 
+const ESCAPE_MODAL_ORDER = [
+  'diceModal',
+  'appConfirmModal',
+  'tokenModal',
+  'lookTopXModal',
+  'cardZoomModal',
+  'zoneModal',
+  'importModal',
+  'permModal',
+  'cmdDmgModal',
+  'syncModal'
+];
+
 document.addEventListener('keydown', (e) => {
   if (librarySearchCtxState.open) {
     const libMenu = document.getElementById('librarySearchCtxMenu');
@@ -6152,15 +6183,10 @@ document.addEventListener('keydown', (e) => {
       const items = getEnabledLibrarySearchMenuItems(libMenu);
       if (!items.length) return;
       const curIdx = items.indexOf(document.activeElement);
-      if (e.key === 'Home') {
-        focusLibrarySearchMenuItem(libMenu, 0);
-      } else if (e.key === 'End') {
-        focusLibrarySearchMenuItem(libMenu, items.length - 1);
-      } else if (e.key === 'ArrowDown') {
-        focusLibrarySearchMenuItem(libMenu, curIdx === -1 ? 0 : curIdx + 1);
-      } else if (e.key === 'ArrowUp') {
-        focusLibrarySearchMenuItem(libMenu, curIdx === -1 ? items.length - 1 : curIdx - 1);
-      }
+      if (e.key === 'Home') focusLibrarySearchMenuItem(libMenu, 0);
+      else if (e.key === 'End') focusLibrarySearchMenuItem(libMenu, items.length - 1);
+      else if (e.key === 'ArrowDown') focusLibrarySearchMenuItem(libMenu, curIdx === -1 ? 0 : curIdx + 1);
+      else if (e.key === 'ArrowUp') focusLibrarySearchMenuItem(libMenu, curIdx === -1 ? items.length - 1 : curIdx - 1);
       return;
     }
   }
@@ -6172,60 +6198,32 @@ document.addEventListener('keydown', (e) => {
       closeTableSettingsMenu(true);
       return;
     }
-    const diceModal = document.getElementById('diceModal');
-    if (diceModal && diceModal.style.display === 'flex') {
-      e.preventDefault();
-      closeModal('diceModal');
-      return;
-    }
-    const confirmModal = document.getElementById('appConfirmModal');
-    if (confirmModal && confirmModal.style.display === 'flex') {
-      e.preventDefault();
-      appConfirmCallback = null;
-      closeModal('appConfirmModal');
-      return;
-    }
-    const tokenModal = document.getElementById('tokenModal');
-    if (tokenModal && tokenModal.style.display === 'flex') {
-      e.preventDefault();
-      closeModal('tokenModal');
-      return;
-    }
-    const lookTopModal = document.getElementById('lookTopXModal');
-    if (lookTopModal && lookTopModal.style.display === 'flex') {
-      e.preventDefault();
-      closeModal('lookTopXModal');
-      return;
-    }
-    const zoomModal = document.getElementById('cardZoomModal');
-    if (zoomModal && zoomModal.style.display === 'flex') {
-      e.preventDefault();
-      closeCardZoom();
-      return;
-    }
     const tableCtx = document.getElementById('ctxMenu');
     if (tableCtx && tableCtx.style.display !== 'none') {
       e.preventDefault();
       tableCtx.style.display = 'none';
       return;
     }
-    const zoneModal = document.getElementById('zoneModal');
-    if (zoneModal && zoneModal.style.display === 'flex') {
-      e.preventDefault();
-      closeModal('zoneModal');
-      return;
+    for (const modalId of ESCAPE_MODAL_ORDER) {
+      const mEl = document.getElementById(modalId);
+      if (mEl && mEl.style.display === 'flex') {
+        e.preventDefault();
+        if (modalId === 'appConfirmModal') appConfirmCallback = null;
+        if (modalId === 'cardZoomModal') closeCardZoom();
+        else closeModal(modalId);
+        return;
+      }
     }
   }
 
   if (isSpectatorMode()) return;
-  if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+  if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
   const fmt = getFmt();
   if (e.key.toLowerCase() === 'd') drawCard(activeSeat);
   if (e.key.toLowerCase() === 'u') untapAll(activeSeat);
   if (e.key.toLowerCase() === 'f') openZoneModal(activeSeat, 'library');
-  if (e.key === 'Escape') {
-    closeCardZoom();
-    if (roomMode !== 'FISHBOWL') setBoardFocus(null);
+  if (e.key === 'Escape' && roomMode !== 'FISHBOWL') {
+    setBoardFocus(null);
   }
   if (roomMode !== 'FISHBOWL') {
     if (e.key === '1' && fmt.maxSeats >= 1) setBoardFocus(0);
@@ -6235,21 +6233,3 @@ document.addEventListener('keydown', (e) => {
     if (e.key === '0') setBoardFocus(null);
   }
 });
-
-const __origBroadcastStaging = window.broadcastStaging;
-window.broadcastStaging = function() {
-  if (typeof __origBroadcastStaging === 'function') __origBroadcastStaging();
-  __ensureFirebaseBridgeBound();
-  if (__fbRoomBridge && typeof stagingState !== 'undefined') {
-    __fbRoomBridge.pushStaging(stagingState);
-  }
-};
-
-const __origBroadcastState = window.broadcastState;
-window.broadcastState = function(syncMeta = null) {
-  if (typeof __origBroadcastState === 'function') __origBroadcastState(syncMeta);
-  __ensureFirebaseBridgeBound();
-  if (__fbRoomBridge && typeof gameState !== 'undefined' && typeof stripImagesForSync === 'function') {
-    __fbRoomBridge.pushGameState(stripImagesForSync(gameState), turnSeat, turnCount, syncMeta);
-  }
-};
