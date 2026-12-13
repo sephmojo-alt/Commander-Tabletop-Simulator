@@ -1,4 +1,4 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js?v=31';
+import { createFirebaseRoomBridge } from './firebase-bridge.js?v=32';
 
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
@@ -37,6 +37,16 @@ function __ensureFirebaseBridgeBound() {
           turnSeat: incGame.turnSeat,
           turnCount: incGame.turnCount
         }, null);
+      }
+    },
+    onActivityStatus(statusMap) {
+      if (typeof applyIncomingActivityStatusMap === 'function') {
+        applyIncomingActivityStatusMap(statusMap);
+      }
+    },
+    onActivityEvents(eventsList) {
+      if (typeof applyIncomingActivityEvents === 'function') {
+        applyIncomingActivityEvents(eventsList);
       }
     }
   });
@@ -110,6 +120,11 @@ let currentZoneModal = { seatIdx: 0, zone: 'library', limit: null };
 let lookTopXModalState = { seatIdx: 0, maxCount: 1, mode: 'look' };
 let tokenModalSeatIdx = 0;
 let appConfirmCallback = null;
+let activityEvents = [];
+let activityStatusMap = {};
+let activityBarForceVisible = null;
+let lastLocalZoneActivityDesc = '';
+let lastLocalZoneWasPrivate = false;
 let librarySearchCtxState = {
   open: false,
   mode: 'card',
@@ -240,7 +255,210 @@ function showToast(msg) {
   toastTimer = setTimeout(() => { t.style.display = 'none'; }, 3000);
 }
 
-/* Fullscreen, Orientation Centering, Edge Overlays & Tabletop Drag Panning */
+/* Live Multiplayer Activity Status & Anti-Cheat Action Log */
+function getLocalActorName() {
+  const idx = isMultiplayerLockedMode() ? mySeat : activeSeat;
+  const seat = gameState.seats && gameState.seats[idx];
+  if (seat && seat.name) return seat.name;
+  const inp = document.getElementById('playerNameInput');
+  return (inp && inp.value.trim()) || 'Player';
+}
+
+function getTargetSeatPossessive(seatIdx) {
+  const actorIdx = isMultiplayerLockedMode() ? mySeat : activeSeat;
+  const target = gameState.seats && gameState.seats[seatIdx];
+  if (!target) return '';
+  return seatIdx === actorIdx ? 'their ' : `${target.name}'s `;
+}
+
+function formatActivityTime(ts) {
+  const d = new Date(ts || Date.now());
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+function formatZoneName(z) {
+  const map = {
+    library: 'Library',
+    libraryTop: 'Top of Library',
+    libraryBottom: 'Bottom of Library',
+    hand: 'Hand',
+    battlefield: 'Battlefield',
+    graveyard: 'Graveyard',
+    exile: 'Exile',
+    commandZone: 'Command Zone',
+    sideboard: 'Sideboard'
+  };
+  return map[z] || z;
+}
+
+function isPublicZone(z) {
+  return z === 'battlefield' || z === 'graveyard' || z === 'exile' || z === 'commandZone';
+}
+
+function shouldShowActivityBar() {
+  if (activityBarForceVisible !== null) return activityBarForceVisible;
+  return isMultiplayerLockedMode();
+}
+
+function renderActivityBar() {
+  const bar = document.getElementById('tableActivityBar');
+  const topBtn = document.getElementById('btnToggleActivityBar');
+  const showBar = shouldShowActivityBar();
+  if (topBtn) topBtn.classList.toggle('active-pill', showBar);
+  if (!bar) return;
+  bar.style.display = showBar ? 'flex' : 'none';
+  if (!showBar) return;
+
+  const now = Date.now();
+  const activeStatuses = Object.values(activityStatusMap).filter(
+    st => st && st.statusText && (!st.updatedAt || (now - st.updatedAt) < 1000 * 60 * 15)
+  );
+  bar.classList.toggle('has-active-inspect', activeStatuses.length > 0);
+
+  const chipsWrap = document.getElementById('activityLiveStatusWrap');
+  if (chipsWrap) {
+    chipsWrap.innerHTML = '';
+    if (activeStatuses.length > 0) {
+      chipsWrap.style.display = 'flex';
+      activeStatuses.forEach(st => {
+        const chip = document.createElement('span');
+        chip.className = 'activity-status-chip';
+        chip.textContent = `\uD83D\uDC41 ${st.playerName} ${st.statusText}`;
+        chipsWrap.appendChild(chip);
+      });
+    } else {
+      chipsWrap.style.display = 'none';
+    }
+  }
+
+  const latestEl = document.getElementById('activityLatestText');
+  if (latestEl) {
+    if (activityEvents.length > 0) {
+      const top = activityEvents[0];
+      latestEl.innerHTML = `<span style="color:#64748b;margin-right:6px;">${formatActivityTime(top.ts)}</span><strong>${escapeHtmlStr(top.actorName)}</strong> ${escapeHtmlStr(top.text)}`;
+    } else {
+      latestEl.textContent = 'Table activity log active — library searches and player actions appear here.';
+    }
+  }
+
+  const toggleBtn = document.getElementById('btnToggleActivityDrawer');
+  const drawer = document.getElementById('activityLogDrawer');
+  if (toggleBtn) {
+    const isOpen = Boolean(drawer && drawer.style.display !== 'none');
+    toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    toggleBtn.innerHTML = `History (${activityEvents.length}) ${isOpen ? '&#9652;' : '&#9662;'}`;
+  }
+
+  const listEl = document.getElementById('activityLogList');
+  if (listEl) {
+    listEl.innerHTML = '';
+    if (!activityEvents.length) {
+      listEl.innerHTML = '<div class="activity-log-row">No actions logged yet.</div>';
+    } else {
+      activityEvents.slice(0, 40).forEach(ev => {
+        const row = document.createElement('div');
+        row.className = `activity-log-row kind-${ev.kind || 'play'}`;
+        row.innerHTML = `<span class="activity-log-time">${formatActivityTime(ev.ts)}</span><span><strong>${escapeHtmlStr(ev.actorName)}</strong> ${escapeHtmlStr(ev.text)}</span>`;
+        listEl.appendChild(row);
+      });
+    }
+  }
+}
+
+function mergeActivityEvents(incomingList) {
+  if (!Array.isArray(incomingList) || !incomingList.length) return;
+  const byId = new Map();
+  activityEvents.forEach(ev => { if (ev && ev.id) byId.set(ev.id, ev); });
+  incomingList.forEach(ev => {
+    if (ev && ev.id && ev.text && !byId.has(ev.id)) {
+      byId.set(ev.id, {
+        id: String(ev.id),
+        ts: Number(ev.ts) || Date.now(),
+        actorId: String(ev.actorId || ''),
+        actorName: String(ev.actorName || 'Player'),
+        text: String(ev.text),
+        kind: String(ev.kind || 'play')
+      });
+    }
+  });
+  activityEvents = Array.from(byId.values())
+    .sort((a, b) => b.ts - a.ts)
+    .slice(0, 50);
+  renderActivityBar();
+}
+
+function applyIncomingActivityStatusMap(statusMap) {
+  const next = {};
+  if (statusMap && typeof statusMap === 'object') {
+    Object.entries(statusMap).forEach(([pid, entry]) => {
+      if (entry && entry.statusText) next[pid] = entry;
+    });
+  }
+  if (activityStatusMap[localClientId] && activityStatusMap[localClientId].statusText) {
+    next[localClientId] = activityStatusMap[localClientId];
+  }
+  activityStatusMap = next;
+  renderActivityBar();
+}
+
+function applyIncomingActivityEvents(eventsList) {
+  mergeActivityEvents(eventsList);
+}
+
+function setMyActivityStatus(statusText) {
+  const clean = String(statusText || '').trim();
+  const actorName = getLocalActorName();
+  if (clean) {
+    activityStatusMap[localClientId] = {
+      playerId: localClientId,
+      playerName: actorName,
+      statusText: clean,
+      updatedAt: Date.now()
+    };
+  } else {
+    delete activityStatusMap[localClientId];
+  }
+  renderActivityBar();
+
+  if (typeof __ensureFirebaseBridgeBound === 'function') __ensureFirebaseBridgeBound();
+  if (__fbRoomBridge && typeof __fbRoomBridge.pushActivityStatus === 'function') {
+    __fbRoomBridge.pushActivityStatus(localClientId, actorName, clean);
+  }
+  const msg = { type: 'ACTIVITY_STATUS', playerId: localClientId, playerName: actorName, statusText: clean, updatedAt: Date.now() };
+  publishRoomRelayMessage(msg);
+  if (roomMode === 'ONLINE' && connections.length) {
+    connections.forEach(c => { if (c.open) c.send(msg); });
+  }
+}
+
+function recordTableAction(text, kind = 'play') {
+  const cleanText = String(text || '').trim();
+  if (!cleanText) return;
+  const ev = {
+    id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    ts: Date.now(),
+    actorId: localClientId,
+    actorName: getLocalActorName(),
+    text: cleanText,
+    kind
+  };
+  mergeActivityEvents([ev]);
+
+  if (typeof __ensureFirebaseBridgeBound === 'function') __ensureFirebaseBridgeBound();
+  if (__fbRoomBridge && typeof __fbRoomBridge.pushActivityEvent === 'function') {
+    __fbRoomBridge.pushActivityEvent(ev);
+  }
+  const msg = { type: 'ACTIVITY_EVENT', event: ev };
+  publishRoomRelayMessage(msg);
+  if (roomMode === 'ONLINE' && connections.length) {
+    connections.forEach(c => { if (c.open) c.send(msg); });
+  }
+}
+
+/* Fullscreen, Orientation Centering & Tabletop Drag Panning */
 function isAppFullscreen() {
   return Boolean(
     document.fullscreenElement ||
@@ -1081,6 +1299,7 @@ function applyModeChrome() {
   }
   document.getElementById('turnCounterBadge').textContent = 'Turn ' + turnCount;
   updateControlAlertBar();
+  renderActivityBar();
 }
 
 function updateControlAlertBar() {
@@ -1289,11 +1508,19 @@ function setStagingConnDiag(msg, showRetry) {
 }
 
 function teardownNetworkConnections() {
+  if (__fbRoomBridge && typeof __fbRoomBridge.pushActivityStatus === 'function') {
+    __fbRoomBridge.pushActivityStatus(localClientId, getLocalActorName(), '');
+  }
   if (__fbRoomBridge && typeof __fbRoomBridge.dispose === 'function') {
     __fbRoomBridge.dispose();
   }
   __fbBoundCode = '';
   __fbRoomBridge = null;
+  activityEvents = [];
+  activityStatusMap = {};
+  activityBarForceVisible = null;
+  lastLocalZoneActivityDesc = '';
+  lastLocalZoneWasPrivate = false;
   clearInterval(joinHandshakeTimer);
   joinHandshakeTimer = null;
   stopRoomRelayLoop();
@@ -1414,6 +1641,26 @@ function applyIncomingGameState(msg) {
 
 function processRoomMessage(msg, sourceConn) {
   if (!msg) return;
+
+  if (msg.type === 'ACTIVITY_STATUS' && msg.playerId) {
+    if (msg.statusText && String(msg.statusText).trim()) {
+      activityStatusMap[msg.playerId] = {
+        playerId: String(msg.playerId),
+        playerName: String(msg.playerName || 'Player'),
+        statusText: String(msg.statusText).trim(),
+        updatedAt: Number(msg.updatedAt) || Date.now()
+      };
+    } else {
+      delete activityStatusMap[msg.playerId];
+    }
+    renderActivityBar();
+    return;
+  }
+
+  if (msg.type === 'ACTIVITY_EVENT' && msg.event) {
+    mergeActivityEvents([msg.event]);
+    return;
+  }
 
   if (msg.type === 'JOIN_STAGING' && msg.player && msg.player.id) {
     const maxP = getFmt().maxSeats;
@@ -2410,6 +2657,10 @@ async function importDeckFromModal() {
   applyModeChrome();
   renderAll();
   broadcastState();
+  const importedTotal = commanders.length
+    + mainboard.reduce((sum, e) => sum + (e.qty || 1), 0)
+    + sideboard.reduce((sum, e) => sum + (e.qty || 1), 0);
+  recordTableAction(`imported a deck (${importedTotal} cards) & drew 7`, 'system');
 }
 
 function handleDeckTxtFileUpload(e) {
@@ -2481,30 +2732,41 @@ function drawCard(seatIdx, syncMeta = null) {
   renderAll();
   refreshZoneModalIfOpen();
   broadcastState(syncMeta || { source: 'table', action: 'drawCard', zone: 'hand', seatIdx });
+  recordTableAction(`drew a card (${getTargetSeatPossessive(seatIdx)}library: ${s.library.length} left)`, 'library');
 }
 
 function exileTopCards(seatIdx, count, syncMeta = null) {
   if (!assertSeatControl(seatIdx)) return;
   const s = gameState.seats[seatIdx];
   if (!s) return;
+  const exiledNames = [];
   for (let i = 0; i < count && s.library.length; i++) {
-    s.exile.push(s.library.pop());
+    const c = s.library.pop();
+    s.exile.push(c);
+    if (c && c.name) exiledNames.push(c.name);
   }
+  if (!exiledNames.length) return;
   renderAll();
   refreshZoneModalIfOpen();
   broadcastState(syncMeta || { source: 'table', action: 'exileTopCards', zone: 'exile', seatIdx });
+  recordTableAction(`exiled top ${exiledNames.length} (${exiledNames.join(', ')})`, 'library');
 }
 
 function millCards(seatIdx, count, syncMeta = null) {
   if (!assertSeatControl(seatIdx)) return;
   const s = gameState.seats[seatIdx];
   if (!s) return;
+  const milledNames = [];
   for (let i = 0; i < count && s.library.length; i++) {
-    s.graveyard.push(s.library.pop());
+    const c = s.library.pop();
+    s.graveyard.push(c);
+    if (c && c.name) milledNames.push(c.name);
   }
+  if (!milledNames.length) return;
   renderAll();
   refreshZoneModalIfOpen();
   broadcastState(syncMeta || { source: 'table', action: 'millCards', zone: 'graveyard', seatIdx });
+  recordTableAction(`milled ${milledNames.length} (${milledNames.join(', ')})`, 'library');
 }
 
 function shuffleLibrary(seatIdx, syncMeta = null) {
@@ -2515,6 +2777,7 @@ function shuffleLibrary(seatIdx, syncMeta = null) {
   renderAll();
   refreshZoneModalIfOpen();
   broadcastState(syncMeta || { source: 'table', action: 'shuffleLibrary', zone: 'library', seatIdx });
+  recordTableAction(`shuffled ${getTargetSeatPossessive(seatIdx)}library`, 'library');
 }
 
 function mulliganHand(seatIdx) {
@@ -2528,6 +2791,7 @@ function mulliganHand(seatIdx) {
   renderAll();
   refreshZoneModalIfOpen();
   broadcastState({ source: 'table', action: 'mulliganHand', zone: 'hand', seatIdx });
+  recordTableAction(`mulliganed to ${s.hand.length}`, 'library');
 }
 
 function untapAll(seatIdx) {
@@ -2566,6 +2830,8 @@ function nextTurn() {
     drawCard(turnSeat);
   }
   applyModeChrome();
+  const curTurnName = gameState.seats[turnSeat] ? gameState.seats[turnSeat].name : `Seat ${turnSeat + 1}`;
+  recordTableAction(`advanced to Turn ${turnCount} (${curTurnName})`, 'system');
 }
 
 function adjustLife(seatIdx, delta) {
@@ -2573,6 +2839,7 @@ function adjustLife(seatIdx, delta) {
   gameState.seats[seatIdx].life += delta;
   renderAll();
   broadcastState();
+  recordTableAction(`adjusted ${getTargetSeatPossessive(seatIdx)}life (${delta > 0 ? '+' : ''}${delta} -> ${gameState.seats[seatIdx].life})`, 'system');
 }
 
 function adjustFloatingMana(seatIdx, manaType, delta) {
@@ -2626,6 +2893,7 @@ function placeOnStack(seatIdx, fromZone, cardId, syncMeta = null) {
   renderAll();
   refreshZoneModalIfOpen();
   broadcastState(syncMeta || { source: 'table', action: 'placeOnStack', zone: 'battlefield', seatIdx });
+  recordTableAction(`put ${card.name} onto the stack/board (from ${formatZoneName(fromZone)})`, 'play');
   showToast(`Placed ${card.name} onto the stack/board.`);
 }
 
@@ -2679,6 +2947,11 @@ function moveCard(seatIdx, fromZone, cardId, toZone, targetRow, syncMeta = null)
   renderAll();
   refreshZoneModalIfOpen();
   broadcastState(syncMeta || { source: 'table', action: 'moveCard', zone: toZone, seatIdx });
+  const cardLabel = (isPublicZone(fromZone) || isPublicZone(toZone)) ? card.name : 'a card';
+  recordTableAction(
+    `moved ${cardLabel} (${formatZoneName(fromZone)} -> ${formatZoneName(toZone)})`,
+    isPublicZone(toZone) ? 'play' : 'library'
+  );
 }
 
 function tutorCardFromLibrary(seatIdx, cardId, toZone, targetRow = null, shuffleAfter = true) {
@@ -2743,7 +3016,13 @@ function tutorCardFromLibrary(seatIdx, cardId, toZone, targetRow = null, shuffle
     sideboard: 'Sideboard',
     commandZone: 'Command Zone'
   };
-  showToast(`Tutored ${card.name} to ${zoneLabelMap[toZone] || toZone}${shuffleAfter ? ' & shuffled library' : ''}.`);
+  const destLabel = zoneLabelMap[toZone] || toZone;
+  const publicTutor = isPublicZone(toZone);
+  recordTableAction(
+    `tutored ${publicTutor ? card.name : 'a card'} (Library -> ${destLabel})${shuffleAfter ? ' & shuffled' : ''}`,
+    publicTutor ? 'play' : 'library'
+  );
+  showToast(`Tutored ${card.name} to ${destLabel}${shuffleAfter ? ' & shuffled library' : ''}.`);
 }
 
 function setCardBoardRow(seatIdx, cardId, newRow) {
@@ -2827,6 +3106,7 @@ function submitTokenCreation(explicitName = null, explicitQty = null) {
   closeModal('tokenModal');
   renderAll();
   broadcastState({ source: 'token-modal', action: 'createToken', zone: 'battlefield', seatIdx });
+  recordTableAction(`created ${qty > 1 ? qty + 'x ' : ''}${name} token${qty > 1 ? 's' : ''}`, 'play');
   showToast(`Created ${qty > 1 ? qty + '× ' : ''}${name} token${qty > 1 ? 's' : ''}.`);
 }
 
@@ -2936,6 +3216,7 @@ function scryTopCards() {
 function rollDice() {
   const seat = gameState.seats[mySeat] || gameState.seats[activeSeat];
   const val = rollD20Value();
+  recordTableAction(`rolled a d20: ${val}`, 'system');
   showToast(`🎲 ${seat.name} rolled a d20: ${val}`);
 }
 
@@ -3052,6 +3333,7 @@ function openZonePileMenu(x, y, seatIdx, zone) {
           seat.playWithTopRevealed = !seat.playWithTopRevealed;
           renderAll();
           broadcastState();
+          recordTableAction(seat.playWithTopRevealed ? `revealed top of ${getTargetSeatPossessive(seatIdx)}library` : `hid top of ${getTargetSeatPossessive(seatIdx)}library`, 'inspect');
         }
       });
       items.push({ label: 'Shuffle Library', fn: () => shuffleLibrary(seatIdx) });
@@ -4215,6 +4497,7 @@ function openLibrarySearchZoneMenu(anchorEl) {
           renderAll();
           refreshZoneModalIfOpen();
           broadcastState(ctxMeta('toggleTopReveal', 'library'));
+          recordTableAction(seat.playWithTopRevealed ? `revealed top of ${getTargetSeatPossessive(seatIdx)}library` : `hid top of ${getTargetSeatPossessive(seatIdx)}library`, 'inspect');
         }
       });
       items.push({
@@ -4459,6 +4742,16 @@ function openImportModal() {
 function closeModal(id) {
   if (id === 'zoneModal') {
     closeLibrarySearchContextMenu(false);
+    if (lastLocalZoneActivityDesc) {
+      const doneDesc = lastLocalZoneActivityDesc;
+      const wasPrivate = lastLocalZoneWasPrivate;
+      lastLocalZoneActivityDesc = '';
+      lastLocalZoneWasPrivate = false;
+      setMyActivityStatus('');
+      if (wasPrivate) {
+        recordTableAction(`finished ${doneDesc}`, 'inspect');
+      }
+    }
   }
   const el = document.getElementById(id);
   if (el) el.style.display = 'none';
@@ -4487,6 +4780,20 @@ function openZoneModal(seatIdx, zone, limitTopN) {
   }
   renderZoneModalList();
   document.getElementById('zoneModal').style.display = 'flex';
+
+  const poss = getTargetSeatPossessive(seatIdx);
+  let desc = '';
+  if (zone === 'library') {
+    desc = limitTopN
+      ? `viewing Top ${limitTopN} of ${poss}library`
+      : `searching ${poss}library`;
+  } else {
+    desc = `viewing ${poss}${formatZoneName(zone)}`;
+  }
+  lastLocalZoneActivityDesc = desc;
+  lastLocalZoneWasPrivate = (zone === 'library' || zone === 'sideboard' || zone === 'hand');
+  setMyActivityStatus(`is ${desc}`);
+  recordTableAction(`is ${desc}`, 'inspect');
 }
 
 function renderZoneModalList() {
@@ -4644,6 +4951,11 @@ function adjCmdDmg(tIdx, sIdx, delta) {
   openCmdDamageModal();
   renderPod();
   broadcastState();
+  const target = gameState.seats[tIdx];
+  const src = gameState.seats[sIdx];
+  if (target && src) {
+    recordTableAction(`adjusted commander damage on ${target.name} from ${src.name} (${delta > 0 ? '+' : ''}${delta} -> ${target.cmdDamage[sIdx]})`, 'system');
+  }
 }
 
 function openSyncModal() {
@@ -4711,6 +5023,7 @@ function resetTable() {
         gameState.seats[mySeat] = fresh;
         renderAll();
         broadcastState();
+        recordTableAction('reset their seat', 'system');
       }
     });
     return;
@@ -4730,6 +5043,7 @@ function resetTable() {
       applyModeChrome();
       renderAll();
       broadcastState();
+      recordTableAction('reset the table', 'system');
     }
   });
 }
@@ -4786,6 +5100,16 @@ function wireControls() {
   bind('btnScryTop', () => scryTopCards());
   bind('btnRollDice', () => rollDice());
   bind('btnCmdDmg', () => openCmdDamageModal());
+  bind('btnToggleActivityBar', () => {
+    activityBarForceVisible = !shouldShowActivityBar();
+    renderActivityBar();
+  });
+  bind('btnToggleActivityDrawer', () => {
+    const drawer = document.getElementById('activityLogDrawer');
+    if (!drawer) return;
+    drawer.style.display = drawer.style.display === 'none' ? 'block' : 'none';
+    renderActivityBar();
+  });
   bind('btnSyncCode', () => openSyncModal());
   bind('btnResetTable', () => resetTable());
   bind('btnSearchLibHand', () => openZoneModal(activeSeat, 'library'));
@@ -4972,6 +5296,7 @@ function wireControls() {
     owner.handRevealedToAll = !owner.handRevealedToAll;
     renderAll();
     broadcastState();
+    recordTableAction(owner.handRevealedToAll ? 'revealed their hand to the table' : 'hid their hand', 'inspect');
     showToast(owner.handRevealedToAll ? 'Your hand is now revealed to the table.' : 'Your hand is now private.');
   });
 
@@ -4981,6 +5306,7 @@ function wireControls() {
     openPermissionsModal();
     renderAll();
     broadcastState();
+    recordTableAction(owner.handRevealedToAll ? 'revealed their hand to the table' : 'hid their hand', 'inspect');
   });
   bind('btnToggleTableTopReveal', () => {
     const owner = gameState.seats[mySeat];
@@ -4988,6 +5314,7 @@ function wireControls() {
     openPermissionsModal();
     renderAll();
     broadcastState();
+    recordTableAction(owner.playWithTopRevealed ? 'revealed top of their library' : 'hid top of their library', 'inspect');
   });
   bind('btnRevokeAllPerms', () => {
     const owner = gameState.seats[mySeat];

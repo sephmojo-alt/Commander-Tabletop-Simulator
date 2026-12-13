@@ -161,6 +161,8 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
   let lastGameSig = '';
   let lastSentGameTs = 0;
   let localGameRev = 0;
+  let lastActivityStatusSig = '';
+  let lastActivityEventsSig = '';
 
   const reportError = (err) => {
     if (typeof handlers.onError === 'function') {
@@ -219,6 +221,48 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
           turnSeat,
           turnCount
         });
+      }
+    }
+
+    if (typeof handlers.onActivityStatus === 'function') {
+      const statusMap = {};
+      if (val.activityStatus && typeof val.activityStatus === 'object') {
+        Object.entries(val.activityStatus).forEach(([pid, entry]) => {
+          if (entry && typeof entry.statusText === 'string' && entry.statusText.trim()) {
+            statusMap[pid] = {
+              playerId: String(pid),
+              playerName: String(entry.playerName || 'Player'),
+              statusText: String(entry.statusText).slice(0, 140),
+              updatedAt: Number(entry.updatedAt) || 0
+            };
+          }
+        });
+      }
+      const sig = JSON.stringify(statusMap);
+      if (sig !== lastActivityStatusSig) {
+        lastActivityStatusSig = sig;
+        handlers.onActivityStatus(statusMap);
+      }
+    }
+
+    if (val.activityEvents && typeof handlers.onActivityEvents === 'function') {
+      const rawEvents = toCleanArray(Object.values(val.activityEvents));
+      const cleanEvents = rawEvents
+        .filter(ev => ev && typeof ev === 'object' && ev.id && ev.text)
+        .map(ev => ({
+          id: String(ev.id),
+          ts: Number(ev.ts) || 0,
+          actorId: String(ev.actorId || ''),
+          actorName: String(ev.actorName || 'Player'),
+          text: String(ev.text).slice(0, 220),
+          kind: String(ev.kind || 'play')
+        }))
+        .sort((a, b) => b.ts - a.ts)
+        .slice(0, 50);
+      const sig = cleanEvents.map(e => `${e.id}:${e.ts}`).join('|');
+      if (sig !== lastActivityEventsSig) {
+        lastActivityEventsSig = sig;
+        handlers.onActivityEvents(cleanEvents);
       }
     }
   }, reportError);
@@ -288,11 +332,42 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
         updatedAt
       }).catch(reportError);
     },
+    pushActivityStatus(playerId, playerName, statusText) {
+      if (!playerId) return Promise.resolve();
+      const statusRef = ref(db, `rooms/${code}/activityStatus/${playerId}`);
+      const cleanText = String(statusText || '').trim().slice(0, 140);
+      if (!cleanText) {
+        return set(statusRef, null).catch(reportError);
+      }
+      return set(statusRef, {
+        playerId: String(playerId),
+        playerName: String(playerName || 'Player'),
+        statusText: cleanText,
+        _sender: clientId,
+        updatedAt: Date.now()
+      }).catch(reportError);
+    },
+    pushActivityEvent(eventObj) {
+      if (!eventObj || !eventObj.id || !eventObj.text) return Promise.resolve();
+      const cleanId = String(eventObj.id).replace(/[^A-Za-z0-9_-]/g, '');
+      if (!cleanId) return Promise.resolve();
+      return set(ref(db, `rooms/${code}/activityEvents/${cleanId}`), {
+        id: cleanId,
+        ts: Number(eventObj.ts) || Date.now(),
+        actorId: String(eventObj.actorId || clientId),
+        actorName: String(eventObj.actorName || 'Player'),
+        text: String(eventObj.text).slice(0, 220),
+        kind: String(eventObj.kind || 'play'),
+        _sender: clientId
+      }).catch(reportError);
+    },
     registerDisconnect(playerId) {
       if (!playerId) return;
       const presRef = ref(db, `rooms/${code}/presence/${playerId}`);
       onDisconnect(presRef).remove().catch(reportError);
       set(ref(db, `rooms/${code}/presence/${playerId}`), { online: true, lastSeen: Date.now() }).catch(reportError);
+      const statusRef = ref(db, `rooms/${code}/activityStatus/${playerId}`);
+      onDisconnect(statusRef).remove().catch(reportError);
     },
     dispose() {
       if (typeof unsubscribe === 'function') {

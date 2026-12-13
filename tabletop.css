@@ -202,6 +202,120 @@ button.danger { background: var(--danger); border-color: #ef4444; }
   flex-shrink: 0;
 }
 
+/* Live Multiplayer Table Activity & Anti-Cheat Log Bar */
+.activity-bar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: rgba(15, 23, 42, 0.96);
+  border-bottom: 1px solid #334155;
+  flex-shrink: 0;
+  z-index: 60;
+}
+.activity-bar-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  min-height: 30px;
+  overflow: hidden;
+}
+.activity-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.75);
+  flex-shrink: 0;
+}
+.activity-bar.has-active-inspect .activity-live-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.9);
+}
+.activity-live-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+  max-width: 55%;
+}
+.activity-live-chips::-webkit-scrollbar { display: none; }
+.activity-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: rgba(217, 119, 6, 0.24);
+  border: 1px solid #f59e0b;
+  color: #fde68a;
+}
+.activity-latest-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: #cbd5e1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.activity-latest-text strong {
+  color: #f8fafc;
+}
+.activity-toggle-btn {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  font-size: 10.5px;
+}
+.activity-log-drawer {
+  border-top: 1px solid var(--border);
+  background: #0b1220;
+  max-height: 185px;
+  overflow-y: auto;
+  padding: 6px 12px;
+}
+.activity-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.activity-log-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #cbd5e1;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: rgba(22, 32, 51, 0.55);
+}
+.activity-log-row.kind-inspect {
+  border-left: 2px solid #f59e0b;
+  color: #fde68a;
+}
+.activity-log-row.kind-library {
+  border-left: 2px solid #38bdf8;
+}
+.activity-log-row.kind-play {
+  border-left: 2px solid #10b981;
+}
+.activity-log-row.kind-system {
+  border-left: 2px solid #818cf8;
+}
+.activity-log-time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  color: #64748b;
+  flex-shrink: 0;
+}
+
 /* Tabletop Viewport & Orientation-Fit Grid */
 .table-stage {
   position: relative;
@@ -1279,6 +1393,19 @@ body.device-desktop .lobby-header-actions .badge,
 body.device-desktop .lobby-header-actions .pill {
   padding: calc(3px * var(--ui-scale)) calc(9px * var(--ui-scale));
   font-size: calc(11px * var(--ui-scale));
+}
+body.device-desktop .activity-bar-main {
+  padding: calc(4px * var(--ui-scale)) calc(12px * var(--ui-scale));
+  min-height: calc(28px * var(--ui-scale));
+}
+body.device-desktop .activity-status-chip,
+body.device-desktop .activity-latest-text,
+body.device-desktop .activity-log-row {
+  font-size: calc(11px * var(--ui-scale));
+}
+body.device-desktop .activity-toggle-btn {
+  padding: calc(2px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  font-size: calc(10px * var(--ui-scale));
 }
 body.device-desktop .table-viewport {
   overflow-y: auto;

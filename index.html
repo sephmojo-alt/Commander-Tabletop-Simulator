@@ -11,7 +11,7 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>Commander Tabletop Simulator</title>
-  <link rel="stylesheet" href="./tabletop.css?v=31" />
+  <link rel="stylesheet" href="./tabletop.css?v=32" />
 </head>
 <body>
   <div id="diagBanner" style="display:none; position:fixed; bottom:0; left:0; right:0; background:#7f1d1d; color:#fecaca; padding:8px 12px; font-size:12px; z-index:99999; text-align:center;"></div>
@@ -32,7 +32,7 @@
         <div class="lobby-header-actions">
           <span id="deviceProfileBadge" class="badge" style="display:none;">Desktop</span>
           <button type="button" id="btnLobbyFullscreen" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
-          <span class="badge live">v31</span>
+          <span class="badge live">v32</span>
         </div>
       </div>
 
@@ -168,6 +168,7 @@
         <button type="button" id="btnScryTop" class="pill">Scry</button>
         <button type="button" id="btnRollDice" class="pill">🎲 d20</button>
         <button type="button" id="btnCmdDmg" class="pill">Cmd Dmg</button>
+        <button type="button" id="btnToggleActivityBar" class="pill" title="Show or hide live table activity log">&#128203; Log</button>
         <button type="button" id="btnSyncCode" class="pill">Sync Code</button>
         <button type="button" id="btnResetTable" class="danger">Reset</button>
       </div>
@@ -176,6 +177,18 @@
     <div id="controlAlertBar" class="control-alert-bar" style="display:none;">
       <span id="controlAlertText"></span>
       <button type="button" id="btnControlAlertAction" class="success">Return Control</button>
+    </div>
+
+    <div id="tableActivityBar" class="activity-bar" style="display:none;" aria-live="polite">
+      <div class="activity-bar-main">
+        <span class="activity-live-dot" aria-hidden="true"></span>
+        <div id="activityLiveStatusWrap" class="activity-live-chips" style="display:none;"></div>
+        <span id="activityLatestText" class="activity-latest-text">Table activity log ready — all player actions appear here.</span>
+        <button type="button" id="btnToggleActivityDrawer" class="pill activity-toggle-btn" aria-expanded="false" aria-controls="activityLogDrawer">History (0) &#9662;</button>
+      </div>
+      <div id="activityLogDrawer" class="activity-log-drawer" style="display:none;">
+        <div id="activityLogList" class="activity-log-list"></div>
+      </div>
     </div>
 
     <div id="tableStage" class="table-stage is-landscape">
@@ -475,6 +488,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=31"></script>
+  <script type="module" src="./app.js?v=32"></script>
 </body>
 </html>
