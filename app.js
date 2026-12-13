@@ -1,4 +1,4 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js?v=38';
+import { createFirebaseRoomBridge } from './firebase-bridge.js?v=39';
 
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
@@ -3320,6 +3320,101 @@ function createToken(seatIdx) {
   }
 }
 
+async function fetchScryfallTokenArt(rawTokenName) {
+  const cleaned = String(rawTokenName || '').trim();
+  if (!cleaned) return null;
+  const cacheKey = 'token:' + cleaned.toLowerCase();
+  if (cardMetaCache[cacheKey] && cardMetaCache[cacheKey].img) {
+    return cardMetaCache[cacheKey];
+  }
+
+  const ptMatch = cleaned.match(/(\d+|\*)\s*\/\s*(\d+|\*)/);
+  const power = ptMatch ? ptMatch[1] : null;
+  const toughness = ptMatch ? ptMatch[2] : null;
+  const baseName = cleaned
+    .replace(/(\d+|\*)\s*\/\s*(\d+|\*)/g, '')
+    .replace(/\btoken\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim() || cleaned;
+
+  const searchUrls = [];
+  if (power !== null && toughness !== null) {
+    searchUrls.push(
+      `https://api.scryfall.com/cards/search?q=${encodeURIComponent(`t:token !"${baseName}" pow=${power} tou=${toughness}`)}&order=released`
+    );
+  }
+  searchUrls.push(
+    `https://api.scryfall.com/cards/search?q=${encodeURIComponent(`t:token !"${baseName}"`)}&order=released`
+  );
+  searchUrls.push(
+    `https://api.scryfall.com/cards/search?q=${encodeURIComponent(`t:token name:"${baseName}"`)}&order=released`
+  );
+
+  for (const url of searchUrls) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const resp = await fetch(url);
+        if (resp.status === 429 && attempt === 0) {
+          await new Promise(r => setTimeout(r, 250));
+          continue;
+        }
+        if (resp.ok) {
+          const data = await resp.json();
+          const hit = Array.isArray(data && data.data)
+            ? data.data.find(c => (c.image_uris && c.image_uris.normal) || (c.card_faces && c.card_faces[0] && c.card_faces[0].image_uris && c.card_faces[0].image_uris.normal))
+            : null;
+          if (hit) {
+            const entry = storeScryfallCard(cleaned, hit);
+            if (entry && entry.img) {
+              cardMetaCache[cacheKey] = entry;
+              return entry;
+            }
+          }
+        }
+        break;
+      } catch (e) {
+        if (attempt === 0) await new Promise(r => setTimeout(r, 200));
+      }
+    }
+  }
+
+  try {
+    const fallback = await fetchScryfallMetadata([baseName]);
+    const hit = fallback[baseName.toLowerCase()];
+    if (hit && hit.img) {
+      cardMetaCache[cacheKey] = hit;
+      cardMetaCache[cleaned.toLowerCase()] = hit;
+      return hit;
+    }
+  } catch (e) {}
+
+  return null;
+}
+
+async function resolveAndApplyTokenArt(seatIdx, tokenIds, tokenName) {
+  const entry = await fetchScryfallTokenArt(tokenName);
+  if (!entry || !entry.img) return;
+  const seat = gameState.seats[seatIdx];
+  if (!seat) return;
+  const idSet = new Set(tokenIds);
+  let updated = false;
+  ['battlefield', 'graveyard', 'exile', 'hand', 'library', 'commandZone', 'sideboard'].forEach(z => {
+    (seat[z] || []).forEach(c => {
+      if (idSet.has(c.id)) {
+        c.img = entry.img;
+        if (entry.typeLine) c.typeLine = entry.typeLine;
+        if (entry.row) c.row = entry.row;
+        updated = true;
+      }
+    });
+  });
+  if (updated) {
+    renderAll();
+    refreshZoneModalIfOpen();
+    broadcastState({ source: 'token-art-sync', action: 'refreshTokenArt', zone: 'battlefield', seatIdx });
+  }
+}
+
 function submitTokenCreation(explicitName = null, explicitQty = null) {
   const seatIdx = tokenModalSeatIdx;
   if (!assertSeatControl(seatIdx)) return;
@@ -3334,11 +3429,16 @@ function submitTokenCreation(explicitName = null, explicitQty = null) {
   const qty = Math.max(1, Math.min(20, Number.isFinite(rawQty) ? rawQty : 1));
   const isArtifact = /\b(treasure|clue|food|blood|map|powerstone|thopter|servo|construct|golem|myr)\b/i.test(name);
   const isCreature = /\d+\/\d+/.test(name) || /\b(token|saproling|goblin|elf|zombie|soldier|spirit|angel|dragon|beast|bird|human|knight|wizard|thopter|servo|construct|golem|myr)\b/i.test(name);
-  const row = isCreature ? 'creatures' : (isArtifact ? 'misc' : 'creatures');
-  const img = generateProxyCardDataUrl(name, isCreature ? 'Creature Token' : 'Artifact Token');
+  const cached = cardMetaCache['token:' + name.toLowerCase()];
+  const row = (cached && cached.row) || (isCreature ? 'creatures' : (isArtifact ? 'misc' : 'creatures'));
+  const typeLine = (cached && cached.typeLine) || (isCreature ? 'Token Creature' : 'Token Artifact');
+  const img = (cached && cached.img) || generateProxyCardDataUrl(name, isCreature ? 'Creature Token' : 'Artifact Token');
+  const createdIds = [];
   for (let i = 0; i < qty; i++) {
+    const tokenId = uid();
+    createdIds.push(tokenId);
     gameState.seats[seatIdx].battlefield.push({
-      id: uid(), name, img, meta: 'Token', typeLine: isCreature ? 'Token Creature' : 'Token Artifact',
+      id: tokenId, name, img, meta: 'Token', typeLine,
       row, isCommander: false, tapped: false, counters: 0
     });
   }
@@ -3347,6 +3447,9 @@ function submitTokenCreation(explicitName = null, explicitQty = null) {
   broadcastState({ source: 'token-modal', action: 'createToken', zone: 'battlefield', seatIdx });
   recordTableAction(`created ${qty > 1 ? qty + 'x ' : ''}${name} token${qty > 1 ? 's' : ''}`, 'play');
   showToast(`Created ${qty > 1 ? qty + '× ' : ''}${name} token${qty > 1 ? 's' : ''}.`);
+  if (!cached || !cached.img) {
+    resolveAndApplyTokenArt(seatIdx, createdIds, name);
+  }
 }
 
 function syncLookTopXButtonLabel() {
@@ -4728,8 +4831,9 @@ function openLibrarySearchCardMenu(x, y, seatIdx, zone, card, opts = {}) {
     items.push({
       label: 'Retry Scryfall Art/Type',
       fn: async () => {
-        const res = await fetchScryfallMetadata([card.name]);
-        const meta = res[card.name.toLowerCase()];
+        const meta = card.meta === 'Token'
+          ? await fetchScryfallTokenArt(card.name)
+          : (await fetchScryfallMetadata([card.name]))[card.name.toLowerCase()];
         if (meta) {
           card.img = meta.img;
           card.typeLine = meta.typeLine;
@@ -4959,12 +5063,15 @@ function openContextMenu(x, y, seatIdx, zone, card) {
     items.push({ label: 'Put on Top of Library', fn: () => moveCard(seatIdx, zone, card.id, 'libraryTop') });
     items.push({ label: 'Put on Bottom of Library', fn: () => moveCard(seatIdx, zone, card.id, 'libraryBottom') });
     items.push({ label: 'Retry Scryfall Fetch', fn: async () => {
-      const res = await fetchScryfallMetadata([card.name]);
-      if (res[card.name.toLowerCase()]) {
-        card.img = res[card.name.toLowerCase()].img;
-        card.typeLine = res[card.name.toLowerCase()].typeLine;
-        card.row = res[card.name.toLowerCase()].row;
+      const meta = card.meta === 'Token'
+        ? await fetchScryfallTokenArt(card.name)
+        : (await fetchScryfallMetadata([card.name]))[card.name.toLowerCase()];
+      if (meta) {
+        card.img = meta.img;
+        card.typeLine = meta.typeLine;
+        card.row = meta.row;
         renderAll();
+        broadcastState();
       }
     }});
   }
