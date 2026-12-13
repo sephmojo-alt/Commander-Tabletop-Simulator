@@ -1,4 +1,4 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js?v=30';
+import { createFirebaseRoomBridge } from './firebase-bridge.js?v=31';
 
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
@@ -107,7 +107,9 @@ let myPeerId = '';
 let connections = [];
 let draggedCardInfo = null;
 let currentZoneModal = { seatIdx: 0, zone: 'library', limit: null };
-let lookTopXModalState = { seatIdx: 0, maxCount: 1 };
+let lookTopXModalState = { seatIdx: 0, maxCount: 1, mode: 'look' };
+let tokenModalSeatIdx = 0;
+let appConfirmCallback = null;
 let librarySearchCtxState = {
   open: false,
   mode: 'card',
@@ -624,17 +626,25 @@ function setLocalPlayerReady(isReady) {
   }
 }
 
-function hostStartNewGameReset() {
-  if (!isMultiplayerLockedMode()) return;
-  if (roomMode === 'ONLINE' && !isRoomHost) {
-    showToast('Only the room host can initiate a New Game seating reset.');
-    return;
+function openAppConfirmModal({ title, message, confirmLabel = 'Confirm', confirmClass = 'danger', onConfirm }) {
+  hidePreview();
+  closeLibrarySearchContextMenu(false);
+  appConfirmCallback = typeof onConfirm === 'function' ? onConfirm : null;
+  const titleEl = document.getElementById('appConfirmTitle');
+  const msgEl = document.getElementById('appConfirmMessage');
+  const okBtn = document.getElementById('btnAppConfirmOk');
+  if (titleEl) titleEl.textContent = title || 'Confirm Action';
+  if (msgEl) msgEl.textContent = message || '';
+  if (okBtn) {
+    okBtn.textContent = confirmLabel;
+    okBtn.className = confirmClass;
   }
-  const fmt = getFmt();
-  if (!confirm(`Start a new ${fmt.label} game? All boards will reset to ${fmt.startingLife} life and every player must check Ready before seating & turn order are re-randomized.`)) {
-    return;
-  }
+  const modal = document.getElementById('appConfirmModal');
+  if (modal) modal.style.display = 'flex';
+}
 
+function executeHostNewGameReset() {
+  const fmt = getFmt();
   if (!stagingState.players.length) {
     gameState.seats.slice(0, fmt.maxSeats).forEach((s, idx) => {
       if (s.ownerId) {
@@ -673,6 +683,22 @@ function hostStartNewGameReset() {
 
   openStagingLobby();
   broadcastStaging();
+}
+
+function hostStartNewGameReset() {
+  if (!isMultiplayerLockedMode()) return;
+  if (roomMode === 'ONLINE' && !isRoomHost) {
+    showToast('Only the room host can initiate a New Game seating reset.');
+    return;
+  }
+  const fmt = getFmt();
+  openAppConfirmModal({
+    title: `New ${fmt.label} Game`,
+    message: `Start a new ${fmt.label} game? All boards will reset to ${fmt.startingLife} life and every player must check Ready before seating & turn order are re-randomized.`,
+    confirmLabel: 'Start New Game',
+    confirmClass: 'warning',
+    onConfirm: executeHostNewGameReset
+  });
 }
 
 function computeSeatingFromRolls(playersList) {
@@ -2754,18 +2780,54 @@ function adjustCounters(seatIdx, cardId, delta) {
 
 function createToken(seatIdx) {
   if (!assertSeatControl(seatIdx)) return;
-  const name = prompt('Token Name & P/T (e.g. Construct 0/0, Treasure, or Saproling 1/1):', 'Construct 0/0');
-  if (!name) return;
+  hidePreview();
+  closeLibrarySearchContextMenu(false);
+  tokenModalSeatIdx = seatIdx;
+  const seat = gameState.seats[seatIdx];
+  const titleEl = document.getElementById('tokenModalTitle');
+  const nameInput = document.getElementById('tokenNameInput');
+  const qtyInput = document.getElementById('tokenQtyInput');
+  if (titleEl) titleEl.textContent = `${seat ? seat.name : 'Seat'} — Create Token`;
+  if (nameInput) nameInput.value = 'Construct 0/0';
+  if (qtyInput) qtyInput.value = '1';
+  const modal = document.getElementById('tokenModal');
+  if (modal) {
+    modal.style.display = 'flex';
+    if (nameInput) {
+      requestAnimationFrame(() => {
+        nameInput.focus();
+        nameInput.select();
+      });
+    }
+  }
+}
+
+function submitTokenCreation(explicitName = null, explicitQty = null) {
+  const seatIdx = tokenModalSeatIdx;
+  if (!assertSeatControl(seatIdx)) return;
+  const nameInput = document.getElementById('tokenNameInput');
+  const qtyInput = document.getElementById('tokenQtyInput');
+  const name = String(explicitName !== null ? explicitName : (nameInput ? nameInput.value : '')).trim();
+  if (!name) {
+    showToast('Enter a token name.');
+    return;
+  }
+  const rawQty = explicitQty !== null ? explicitQty : (qtyInput ? parseInt(qtyInput.value, 10) : 1);
+  const qty = Math.max(1, Math.min(20, Number.isFinite(rawQty) ? rawQty : 1));
   const isArtifact = /\b(treasure|clue|food|blood|map|powerstone|thopter|servo|construct|golem|myr)\b/i.test(name);
   const isCreature = /\d+\/\d+/.test(name) || /\b(token|saproling|goblin|elf|zombie|soldier|spirit|angel|dragon|beast|bird|human|knight|wizard|thopter|servo|construct|golem|myr)\b/i.test(name);
   const row = isCreature ? 'creatures' : (isArtifact ? 'misc' : 'creatures');
   const img = generateProxyCardDataUrl(name, isCreature ? 'Creature Token' : 'Artifact Token');
-  gameState.seats[seatIdx].battlefield.push({
-    id: uid(), name, img, meta: 'Token', typeLine: isCreature ? 'Token Creature' : 'Token Artifact',
-    row, isCommander: false, tapped: false, counters: 0
-  });
+  for (let i = 0; i < qty; i++) {
+    gameState.seats[seatIdx].battlefield.push({
+      id: uid(), name, img, meta: 'Token', typeLine: isCreature ? 'Token Creature' : 'Token Artifact',
+      row, isCommander: false, tapped: false, counters: 0
+    });
+  }
+  closeModal('tokenModal');
   renderAll();
-  broadcastState();
+  broadcastState({ source: 'token-modal', action: 'createToken', zone: 'battlefield', seatIdx });
+  showToast(`Created ${qty > 1 ? qty + '× ' : ''}${name} token${qty > 1 ? 's' : ''}.`);
 }
 
 function syncLookTopXButtonLabel() {
@@ -2775,15 +2837,19 @@ function syncLookTopXButtonLabel() {
   const incBtn = document.getElementById('btnLookTopInc');
   if (!input) return;
   const max = Math.max(1, lookTopXModalState.maxCount || 1);
+  const isScry = lookTopXModalState.mode === 'scry';
   let val = parseInt(input.value, 10);
   if (!Number.isFinite(val)) val = 1;
   const clamped = Math.max(1, Math.min(max, val));
-  if (confirmBtn) confirmBtn.textContent = clamped === 1 ? 'Look at Top Card' : `Look at Top ${clamped}`;
+  if (confirmBtn) {
+    if (isScry) confirmBtn.textContent = `Scry ${clamped}`;
+    else confirmBtn.textContent = clamped === 1 ? 'Look at Top Card' : `Look at Top ${clamped}`;
+  }
   if (decBtn) decBtn.disabled = clamped <= 1;
   if (incBtn) incBtn.disabled = clamped >= max;
 }
 
-function lookAtTopXCards(seatIdx, defaultCount = 5) {
+function lookAtTopXCards(seatIdx, defaultCount = 5, mode = 'look') {
   hidePreview();
   closeLibrarySearchContextMenu(false);
   if (!canViewDeck(seatIdx)) {
@@ -2797,22 +2863,34 @@ function lookAtTopXCards(seatIdx, defaultCount = 5) {
     return;
   }
 
+  const isScry = mode === 'scry';
   const maxCount = seat.library.length;
   const initial = Math.max(1, Math.min(defaultCount, maxCount));
-  lookTopXModalState = { seatIdx, maxCount };
+  lookTopXModalState = { seatIdx, maxCount, mode: isScry ? 'scry' : 'look' };
 
   const titleEl = document.getElementById('lookTopXTitle');
   const subEl = document.getElementById('lookTopXSub');
   const input = document.getElementById('lookTopXInput');
-  if (titleEl) titleEl.textContent = `${seat.name} — Look at Top X Cards`;
-  if (subEl) subEl.textContent = `Library has ${maxCount} card${maxCount === 1 ? '' : 's'}. Pick a quick preset or enter any number (1–${maxCount}).`;
+  if (titleEl) {
+    titleEl.textContent = isScry
+      ? `${seat.name} — Scry Top X Cards`
+      : `${seat.name} — Look at Top X Cards`;
+  }
+  if (subEl) {
+    subEl.textContent = isScry
+      ? `Library has ${maxCount} card${maxCount === 1 ? '' : 's'}. Pick a quick Scry amount or enter any number (1–${maxCount}).`
+      : `Library has ${maxCount} card${maxCount === 1 ? '' : 's'}. Pick a quick preset or enter any number (1–${maxCount}).`;
+  }
   if (input) {
     input.min = '1';
     input.max = String(maxCount);
     input.value = String(initial);
   }
-  document.querySelectorAll('.look-top-preset-btn').forEach(btn => {
-    const c = parseInt(btn.getAttribute('data-top-count'), 10) || 1;
+  const presetValues = isScry ? [1, 2, 3, 4, 5, 7] : [1, 3, 4, 5, 7, 10];
+  document.querySelectorAll('.look-top-preset-btn').forEach((btn, idx) => {
+    const c = presetValues[idx] || parseInt(btn.getAttribute('data-top-count'), 10) || 1;
+    btn.setAttribute('data-top-count', String(c));
+    btn.textContent = isScry ? `Scry ${c}` : `Top ${c}`;
     btn.disabled = c > maxCount;
     btn.classList.toggle('active-pill', c === initial);
   });
@@ -2852,13 +2930,13 @@ function confirmLookTopX(explicitCount = null) {
 
 function scryTopCards() {
   if (!assertSeatControl(activeSeat)) return;
-  lookAtTopXCards(activeSeat, 3);
+  lookAtTopXCards(activeSeat, 3, 'scry');
 }
 
 function rollDice() {
   const seat = gameState.seats[mySeat] || gameState.seats[activeSeat];
   const val = rollD20Value();
-  alert(seat.name + ' rolled a d20: ' + val);
+  showToast(`🎲 ${seat.name} rolled a d20: ${val}`);
 }
 
 /* Control Delegation & Visibility Manager Modal (Owned by mySeat) */
@@ -4583,7 +4661,10 @@ function copySyncCode() {
 
 function applySyncCode() {
   const raw = document.getElementById('syncCodeBox').value.trim();
-  if (!raw.startsWith('POD1:')) return alert('Invalid POD1 state code.');
+  if (!raw.startsWith('POD1:')) {
+    showToast('Invalid POD1 state code.');
+    return;
+  }
   try {
     const parsed = JSON.parse(decodeURIComponent(escape(atob(raw.slice(5)))));
     restoreImagesAfterSync(parsed);
@@ -4604,7 +4685,7 @@ function applySyncCode() {
     renderAll();
     showToast('Loaded POD1 state.');
   } catch (e) {
-    alert('Could not decode state string.');
+    showToast('Could not decode state string.');
   }
 }
 
@@ -4618,25 +4699,39 @@ function switchViewingSeat(idx) {
 function resetTable() {
   const fmt = getFmt();
   if (isMultiplayerLockedMode()) {
-    if (!confirm(`Reset your seat (${gameState.seats[mySeat].name}) to ${fmt.startingLife} life and empty zones?`)) return;
-    const prev = gameState.seats[mySeat];
-    const fresh = createDefaultSeat(mySeat, prev.name, prev.ownerId);
-    fresh.seatingRoll = prev.seatingRoll;
-    gameState.seats[mySeat] = fresh;
-    renderAll();
-    broadcastState();
+    openAppConfirmModal({
+      title: 'Reset Your Seat',
+      message: `Reset your seat (${gameState.seats[mySeat].name}) to ${fmt.startingLife} life and empty zones?`,
+      confirmLabel: 'Reset Seat',
+      confirmClass: 'danger',
+      onConfirm: () => {
+        const prev = gameState.seats[mySeat];
+        const fresh = createDefaultSeat(mySeat, prev.name, prev.ownerId);
+        fresh.seatingRoll = prev.seatingRoll;
+        gameState.seats[mySeat] = fresh;
+        renderAll();
+        broadcastState();
+      }
+    });
     return;
   }
   const promptMsg = roomMode === 'FISHBOWL'
     ? `Reset your Fishbowl board to ${fmt.startingLife} life and Turn 1?`
     : `Reset all seats to ${fmt.startingLife} life and empty zones?`;
-  if (!confirm(promptMsg)) return;
-  gameState.seats = gameState.seats.map((s, i) => createDefaultSeat(i, s.name));
-  turnSeat = 0;
-  turnCount = 1;
-  applyModeChrome();
-  renderAll();
-  broadcastState();
+  openAppConfirmModal({
+    title: 'Reset Table',
+    message: promptMsg,
+    confirmLabel: 'Reset Table',
+    confirmClass: 'danger',
+    onConfirm: () => {
+      gameState.seats = gameState.seats.map((s, i) => createDefaultSeat(i, s.name));
+      turnSeat = 0;
+      turnCount = 1;
+      applyModeChrome();
+      renderAll();
+      broadcastState();
+    }
+  });
 }
 
 function wireControls() {
@@ -4825,6 +4920,48 @@ function wireControls() {
     });
   });
 
+  const tokenModalEl = document.getElementById('tokenModal');
+  if (tokenModalEl) {
+    tokenModalEl.addEventListener('click', (e) => {
+      if (e.target === tokenModalEl) closeModal('tokenModal');
+    });
+  }
+  const tokenNameInput = document.getElementById('tokenNameInput');
+  const tokenQtyInput = document.getElementById('tokenQtyInput');
+  [tokenNameInput, tokenQtyInput].forEach(inp => {
+    if (!inp) return;
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitTokenCreation();
+      }
+    });
+  });
+  bind('btnTokenConfirm', () => submitTokenCreation());
+  document.querySelectorAll('.token-preset-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const tName = btn.getAttribute('data-token-name') || '';
+      if (tokenNameInput) tokenNameInput.value = tName;
+      submitTokenCreation(tName);
+    });
+  });
+
+  const confirmModalEl = document.getElementById('appConfirmModal');
+  if (confirmModalEl) {
+    confirmModalEl.addEventListener('click', (e) => {
+      if (e.target === confirmModalEl) {
+        appConfirmCallback = null;
+        closeModal('appConfirmModal');
+      }
+    });
+  }
+  bind('btnAppConfirmOk', () => {
+    const cb = appConfirmCallback;
+    appConfirmCallback = null;
+    closeModal('appConfirmModal');
+    if (typeof cb === 'function') cb();
+  });
+
   bind('btnReclaimOwnSeat', () => {
     returnControlOfSeat(mySeat);
     openPermissionsModal();
@@ -4983,6 +5120,19 @@ document.addEventListener('keydown', (e) => {
   }
 
   if (e.key === 'Escape') {
+    const confirmModal = document.getElementById('appConfirmModal');
+    if (confirmModal && confirmModal.style.display === 'flex') {
+      e.preventDefault();
+      appConfirmCallback = null;
+      closeModal('appConfirmModal');
+      return;
+    }
+    const tokenModal = document.getElementById('tokenModal');
+    if (tokenModal && tokenModal.style.display === 'flex') {
+      e.preventDefault();
+      closeModal('tokenModal');
+      return;
+    }
     const lookTopModal = document.getElementById('lookTopXModal');
     if (lookTopModal && lookTopModal.style.display === 'flex') {
       e.preventDefault();

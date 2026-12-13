@@ -11,7 +11,7 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>Commander Tabletop Simulator</title>
-  <link rel="stylesheet" href="./tabletop.css?v=30" />
+  <link rel="stylesheet" href="./tabletop.css?v=31" />
 </head>
 <body>
   <div id="diagBanner" style="display:none; position:fixed; bottom:0; left:0; right:0; background:#7f1d1d; color:#fecaca; padding:8px 12px; font-size:12px; z-index:99999; text-align:center;"></div>
@@ -32,7 +32,7 @@
         <div class="lobby-header-actions">
           <span id="deviceProfileBadge" class="badge" style="display:none;">Desktop</span>
           <button type="button" id="btnLobbyFullscreen" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
-          <span class="badge live">v30</span>
+          <span class="badge live">v31</span>
         </div>
       </div>
 
@@ -372,6 +372,52 @@
     </div>
   </div>
 
+  <!-- Create Token Modal -->
+  <div id="tokenModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-card-sm">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+        <h3 id="tokenModalTitle" style="margin:0; font-size:15px;">Create Token</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="tokenModal">&times;</button>
+      </div>
+      <p class="look-top-sub">Tap a quick token or enter a custom name and P/T.</p>
+      <div class="token-presets">
+        <button type="button" class="pill token-preset-btn" data-token-name="Treasure">Treasure</button>
+        <button type="button" class="pill token-preset-btn" data-token-name="Food">Food</button>
+        <button type="button" class="pill token-preset-btn" data-token-name="Clue">Clue</button>
+        <button type="button" class="pill token-preset-btn" data-token-name="Soldier 1/1">Soldier 1/1</button>
+        <button type="button" class="pill token-preset-btn" data-token-name="Goblin 1/1">Goblin 1/1</button>
+        <button type="button" class="pill token-preset-btn" data-token-name="Saproling 1/1">Saproling 1/1</button>
+        <button type="button" class="pill token-preset-btn" data-token-name="Spirit 1/1">Spirit 1/1</button>
+        <button type="button" class="pill token-preset-btn" data-token-name="Zombie 2/2">Zombie 2/2</button>
+        <button type="button" class="pill token-preset-btn" data-token-name="Construct 0/0">Construct 0/0</button>
+        <button type="button" class="pill token-preset-btn" data-token-name="Thopter 1/1">Thopter 1/1</button>
+      </div>
+      <div class="token-form-row">
+        <input id="tokenNameInput" type="text" placeholder="e.g. Construct 0/0 or Treasure" maxlength="40" />
+        <input id="tokenQtyInput" type="number" min="1" max="20" value="1" inputmode="numeric" title="Quantity" aria-label="Token quantity" style="width:64px; text-align:center;" />
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+        <button type="button" class="pill close-modal-btn" data-modal="tokenModal">Cancel</button>
+        <button type="button" id="btnTokenConfirm" class="primary">Create Token</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-App Confirm Modal -->
+  <div id="appConfirmModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-card-sm">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+        <h3 id="appConfirmTitle" style="margin:0; font-size:15px;">Confirm Action</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="appConfirmModal">&times;</button>
+      </div>
+      <p id="appConfirmMessage" class="look-top-sub" style="margin-bottom:14px;"></p>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" class="pill close-modal-btn" data-modal="appConfirmModal">Cancel</button>
+        <button type="button" id="btnAppConfirmOk" class="danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Permissions / Delegation Modal -->
   <div id="permModal" class="modal-backdrop" style="display:none;">
     <div class="modal-card modal-card-md">
@@ -429,6 +475,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=30"></script>
+  <script type="module" src="./app.js?v=31"></script>
 </body>
 </html>
