@@ -1,4 +1,4 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js?v=35';
+import { createFirebaseRoomBridge } from './firebase-bridge.js?v=36';
 
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
@@ -3012,6 +3012,27 @@ function mulliganHand(seatIdx) {
   recordTableAction(`mulliganed to ${s.hand.length}`, 'library');
 }
 
+function discardRandomFromHand(seatIdx) {
+  if (!assertSeatControl(seatIdx)) return;
+  hidePreview();
+  const s = gameState.seats[seatIdx];
+  if (!s || !Array.isArray(s.hand) || s.hand.length === 0) {
+    showToast(`${s ? s.name : 'Seat'}'s hand is empty.`);
+    return;
+  }
+  const pickIdx = s.hand.length === 1 ? 0 : (rollDieValue(s.hand.length) - 1);
+  const [card] = s.hand.splice(pickIdx, 1);
+  if (!card) return;
+  card.tapped = false;
+  card.counters = 0;
+  s.graveyard.push(card);
+  renderAll();
+  refreshZoneModalIfOpen();
+  broadcastState({ source: 'hand-bar', action: 'randomDiscard', zone: 'graveyard', seatIdx });
+  recordTableAction(`discarded ${card.name} at random`, 'play');
+  showToast(`Discarded ${card.name} at random to Graveyard.`);
+}
+
 function untapAll(seatIdx) {
   if (!assertSeatControl(seatIdx)) return;
   const s = gameState.seats[seatIdx];
@@ -4260,6 +4281,8 @@ function renderHand() {
     const b = document.getElementById(id);
     if (b) b.disabled = !controllable;
   });
+  const randDiscBtn = document.getElementById('btnRandomDiscardHand');
+  if (randDiscBtn) randDiscBtn.disabled = !controllable || seat.hand.length === 0;
   const searchBtn = document.getElementById('btnSearchLibHand');
   if (searchBtn) searchBtn.disabled = !canViewDeck(activeSeat);
 
@@ -5518,6 +5541,7 @@ function wireControls() {
   }
   bind('btnShuffleHand', () => shuffleLibrary(activeSeat));
   bind('btnMillTopHand', () => millCards(activeSeat, 1));
+  bind('btnRandomDiscardHand', () => discardRandomFromHand(activeSeat));
   bind('btnMulliganHand', () => mulliganHand(activeSeat));
   bind('btnClearManaPool', () => clearFloatingMana(activeSeat));
   const manaGrid = document.getElementById('floatingManaGrid');
