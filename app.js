@@ -1,4 +1,4 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js?v=37';
+import { createFirebaseRoomBridge } from './firebase-bridge.js?v=38';
 
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
@@ -5095,8 +5095,19 @@ function openImportModal() {
   document.getElementById('importModal').style.display = 'flex';
 }
 function closeModal(id) {
+  const el = document.getElementById(id);
+  const wasOpen = Boolean(el && el.style.display !== 'none');
+  if (el) el.style.display = 'none';
+
   if (id === 'zoneModal') {
     closeLibrarySearchContextMenu(false);
+    const shouldAutoShuffle = wasOpen
+      && !isSpectatorMode()
+      && currentZoneModal
+      && currentZoneModal.zone === 'library'
+      && !currentZoneModal.limit
+      && canControlSeat(currentZoneModal.seatIdx);
+
     if (lastLocalZoneActivityDesc) {
       const doneDesc = lastLocalZoneActivityDesc;
       const wasPrivate = lastLocalZoneWasPrivate;
@@ -5107,9 +5118,21 @@ function closeModal(id) {
         recordTableAction(`finished ${doneDesc}`, 'inspect');
       }
     }
+
+    if (shouldAutoShuffle) {
+      const s = gameState.seats[currentZoneModal.seatIdx];
+      if (s && Array.isArray(s.library) && s.library.length > 1) {
+        shuffleLibrary(currentZoneModal.seatIdx, {
+          source: 'library-search-autoshuffle',
+          action: 'autoShuffleLibrary',
+          zone: 'library',
+          seatIdx: currentZoneModal.seatIdx,
+          format: getFmt().id
+        });
+        showToast(`Auto-shuffled ${s.name}'s library.`);
+      }
+    }
   }
-  const el = document.getElementById(id);
-  if (el) el.style.display = 'none';
 }
 
 function openZoneModal(seatIdx, zone, limitTopN) {
@@ -5134,10 +5157,12 @@ function openZoneModal(seatIdx, zone, limitTopN) {
   if (hintEl) {
     if (isSpectatorMode()) {
       hintEl.textContent = 'Spectator View (Read-Only) — click any card to zoom. Press Esc to close.';
+    } else if (zone === 'library' && !limitTopN) {
+      hintEl.innerHTML = 'Click, right-click, or tap <strong>&#8942;</strong> on any card to cast, tutor, or move. <strong>Library auto-shuffles when closed.</strong>';
+    } else if (zone === 'library' && limitTopN) {
+      hintEl.innerHTML = `Viewing Top ${limitTopN} — click, right-click, or tap <strong>&#8942;</strong> to reorder or play (order preserved on close).`;
     } else {
-      hintEl.innerHTML = zone === 'library'
-        ? 'Click, right-click, or tap <strong>&#8942;</strong> on any card to cast, tutor, or reorder. Press <code>Esc</code> to dismiss menus.'
-        : 'Click, right-click, or tap <strong>&#8942;</strong> on any card for play &amp; zone actions. Press <code>Esc</code> to dismiss menus.';
+      hintEl.innerHTML = 'Click, right-click, or tap <strong>&#8942;</strong> on any card for play &amp; zone actions. Press <code>Esc</code> to dismiss menus.';
     }
   }
   renderZoneModalList();
