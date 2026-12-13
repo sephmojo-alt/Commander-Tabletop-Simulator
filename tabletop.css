@@ -165,7 +165,7 @@ button.danger { background: var(--danger); border-color: #ef4444; }
   flex-shrink: 0;
 }
 
-/* Tabletop Pannable Stage & Screen-Edge Navigation Overlays */
+/* Tabletop Viewport & Orientation-Fit Grid */
 .table-stage {
   position: relative;
   flex: 1;
@@ -179,12 +179,13 @@ button.danger { background: var(--danger); border-color: #ef4444; }
 .table-viewport {
   flex: 1;
   width: 100%;
+  min-width: 0;
   height: 100%;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
-  touch-action: pan-x pan-y;
+  touch-action: pan-y;
   overscroll-behavior: contain;
-  cursor: grab;
 }
 .table-viewport.is-panning {
   cursor: grabbing;
@@ -192,113 +193,36 @@ button.danger { background: var(--danger); border-color: #ef4444; }
   -webkit-user-select: none;
 }
 
-.table-pan-overlays {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 40;
-}
-.table-stage.is-portrait .table-pan-overlays {
-  display: none;
-}
-.table-pan-btn {
-  pointer-events: auto;
-  position: absolute;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  min-height: 22px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.8);
-  border: 1px solid rgba(96, 165, 250, 0.5);
-  color: #e2e8f0;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1.1;
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  box-shadow: 0 3px 10px rgba(2, 6, 23, 0.45);
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease, transform 90ms ease;
-}
-.table-pan-btn:hover,
-.table-pan-btn:focus-visible {
-  background: rgba(37, 99, 235, 0.88);
-  border-color: #93c5fd;
-  color: #ffffff;
-  outline: none;
-}
-.table-pan-btn:active {
-  background: rgba(37, 99, 235, 0.96);
-  transform: scale(0.95);
-}
-.table-pan-btn.is-edge-dim {
-  opacity: 0.36;
-}
-.table-pan-btn .pan-arrow {
-  font-size: 9px;
-  line-height: 1;
-}
-
-/* Landscape-only compact Top-Left (Left), Top-Center (Center), Top-Right (Right) */
-.table-stage.is-landscape .table-pan-btn.pan-primary {
-  top: 5px;
-  left: 6px;
-}
-.table-stage.is-landscape .table-pan-btn.pan-secondary {
-  top: 5px;
-  right: 6px;
-}
-.table-stage.is-landscape .table-pan-btn.pan-center {
-  top: 5px;
-  left: 50%;
-  transform: translateX(-50%);
-}
-.table-stage.is-landscape .table-pan-btn.pan-center:active {
-  transform: translateX(-50%) scale(0.95);
-}
-
 .pod-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(330px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   padding: 10px;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 100%;
   align-content: start;
 }
-.pod-grid.pod-1v1 { grid-template-columns: repeat(2, minmax(330px, 1fr)); }
-.pod-grid.focus-mode { grid-template-columns: 1fr; min-width: 100%; }
+.pod-grid.pod-1v1 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pod-grid.focus-mode { grid-template-columns: minmax(0, 1fr); width: 100%; min-width: 0; }
 
-/* Landscape: full 2D panning (left/right & up/down) */
-.table-stage.is-landscape .table-viewport {
-  overflow: auto;
-  touch-action: pan-x pan-y;
-}
+/* Landscape: both columns fit cleanly inside 100% viewport width */
 .table-stage.is-landscape .pod-grid {
-  padding: 32px 8px 12px;
+  padding: 8px;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 .table-stage.is-landscape .pod-grid:not(.focus-mode) {
-  grid-template-columns: repeat(2, minmax(420px, 1fr));
-  width: max(100%, 860px);
-  min-width: max(100%, 860px);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .table-stage.is-landscape .pod-grid.focus-mode {
-  grid-template-columns: 1fr;
-  width: 100%;
-  min-width: 100%;
+  grid-template-columns: minmax(0, 1fr);
 }
 
-/* Portrait: clean full-width vertical display with zero horizontal distortion */
-.table-stage.is-portrait .table-viewport {
-  overflow-y: auto;
-  overflow-x: hidden;
-  touch-action: pan-y;
-}
+/* Portrait: clean full-width single-column vertical layout */
 .table-stage.is-portrait .pod-grid,
 .table-stage.is-portrait .pod-grid.pod-1v1,
 .table-stage.is-portrait .pod-grid.focus-mode {
@@ -1025,9 +949,65 @@ button.danger { background: var(--danger); border-color: #ef4444; }
   }
 }
 
-@media (max-height: 460px) and (orientation: landscape) {
-  .seat-board-body { min-height: 220px; }
-  .hand-cards { min-height: 78px; }
-  .hand-cards .card { width: 56px; height: 78px; }
-  .floating-mana-panel { padding: 4px 6px; gap: 4px; }
+@media (max-width: 960px) and (orientation: landscape), (max-height: 500px) and (orientation: landscape) {
+  .table-stage.is-landscape .pod-grid {
+    padding: 6px;
+    gap: 6px;
+  }
+  .table-stage.is-landscape .seat {
+    padding: 6px;
+    gap: 5px;
+  }
+  .table-stage.is-landscape .seat-header {
+    gap: 4px;
+  }
+  .table-stage.is-landscape .seat-name {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .table-stage.is-landscape .life-val {
+    font-size: 13px;
+    min-width: 20px;
+  }
+  .table-stage.is-landscape .life-btn {
+    padding: 1px 6px;
+  }
+  .table-stage.is-landscape .zone-pills {
+    gap: 4px;
+  }
+  .table-stage.is-landscape .zone-pills .pill {
+    padding: 3px 7px;
+    font-size: 10px;
+  }
+  .table-stage.is-landscape .seat-board-body {
+    min-height: 196px;
+    gap: 5px;
+  }
+  .table-stage.is-landscape .field-zone-dock {
+    width: 68px;
+    gap: 4px;
+  }
+  .table-stage.is-landscape .zone-pile {
+    min-height: 44px;
+  }
+  .table-stage.is-landscape .zone-pile-title {
+    font-size: 9px;
+  }
+  .table-stage.is-landscape .zone-pile-count {
+    font-size: 11px;
+  }
+  .table-stage.is-landscape .bf-lane-wrap {
+    min-height: 62px;
+  }
+  .table-stage.is-landscape .bf-lane {
+    padding: 15px 22px 4px;
+    gap: 4px;
+  }
+  .table-stage.is-landscape .bf-lane .card {
+    width: 48px;
+    height: 67px;
+  }
+  .hand-cards { min-height: 74px; }
+  .hand-cards .card { width: 54px; height: 76px; }
+  .floating-mana-panel { width: 260px; padding: 4px 6px; gap: 4px; }
 }

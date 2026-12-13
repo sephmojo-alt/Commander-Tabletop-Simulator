@@ -323,8 +323,6 @@ function isPortraitOrientation() {
 function updateTablePanOverlayState() {
   const stage = document.getElementById('tableStage');
   const vp = document.getElementById('tableViewport');
-  const prevBtn = document.getElementById('btnTablePanPrev');
-  const nextBtn = document.getElementById('btnTablePanNext');
   const portrait = isPortraitOrientation();
   const landscape = !portrait;
 
@@ -335,40 +333,20 @@ function updateTablePanOverlayState() {
   document.body.classList.toggle('is-portrait', portrait);
   document.body.classList.toggle('is-landscape', landscape);
 
-  if (portrait && vp && vp.scrollLeft !== 0) {
+  if (vp && vp.scrollLeft !== 0) {
     vp.scrollLeft = 0;
-  }
-
-  if (vp && prevBtn && nextBtn && landscape) {
-    const maxX = Math.max(0, vp.scrollWidth - vp.clientWidth);
-    prevBtn.classList.toggle('is-edge-dim', maxX <= 2 || vp.scrollLeft <= 2);
-    nextBtn.classList.toggle('is-edge-dim', maxX <= 2 || vp.scrollLeft >= maxX - 2);
   }
 }
 
-function centerTableViewport(smooth = false, centerVertical = false) {
+function centerTableViewport(smooth = false, resetTop = false) {
   const vp = document.getElementById('tableViewport');
   if (!vp) return;
-  const portrait = isPortraitOrientation();
-  if (portrait) {
-    if (typeof vp.scrollTo === 'function') {
-      vp.scrollTo({ left: 0, top: centerVertical ? 0 : vp.scrollTop, behavior: smooth ? 'smooth' : 'auto' });
-    } else {
-      vp.scrollLeft = 0;
-      if (centerVertical) vp.scrollTop = 0;
-    }
-    updateTablePanOverlayState();
-    return;
-  }
-
-  const targetLeft = Math.max(0, Math.round((vp.scrollWidth - vp.clientWidth) / 2));
-  const targetTop = centerVertical
-    ? Math.max(0, Math.round((vp.scrollHeight - vp.clientHeight) / 2))
-    : Math.max(0, Math.min(vp.scrollTop, Math.max(0, vp.scrollHeight - vp.clientHeight)));
+  const maxTop = Math.max(0, vp.scrollHeight - vp.clientHeight);
+  const targetTop = resetTop ? 0 : Math.max(0, Math.min(vp.scrollTop, maxTop));
   if (typeof vp.scrollTo === 'function') {
-    vp.scrollTo({ left: targetLeft, top: targetTop, behavior: smooth ? 'smooth' : 'auto' });
+    vp.scrollTo({ left: 0, top: targetTop, behavior: smooth ? 'smooth' : 'auto' });
   } else {
-    vp.scrollLeft = targetLeft;
+    vp.scrollLeft = 0;
     vp.scrollTop = targetTop;
   }
   updateTablePanOverlayState();
@@ -380,99 +358,29 @@ function scheduleCenterTableViewport(smooth = false) {
   }
   updateTablePanOverlayState();
   requestAnimationFrame(() => {
-    const portrait = isPortraitOrientation();
-    if (portrait) {
-      const vp = document.getElementById('tableViewport');
-      if (vp) vp.scrollLeft = 0;
-      centerTableViewport(false, true);
-    } else {
-      centerTableViewport(smooth, false);
-    }
+    centerTableViewport(smooth, true);
     clearTimeout(tableCenterTimer);
     tableCenterTimer = setTimeout(() => {
       if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
       updateTablePanOverlayState();
-      const nowPortrait = isPortraitOrientation();
-      centerTableViewport(false, nowPortrait);
+      centerTableViewport(false, false);
     }, 180);
   });
 }
 
-function handleViewportOrientationChange(forceCenter = false) {
+function handleViewportOrientationChange(forceReflow = false) {
   const nowPortrait = isPortraitOrientation();
   const changed = lastOrientationIsPortrait !== null && lastOrientationIsPortrait !== nowPortrait;
   lastOrientationIsPortrait = nowPortrait;
   updateTablePanOverlayState();
-  if (forceCenter || changed) {
+  if (forceReflow || changed) {
     scheduleCenterTableViewport(false);
     setTimeout(() => {
       if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
       updateTablePanOverlayState();
-      if (isPortraitOrientation()) {
-        const vp = document.getElementById('tableViewport');
-        if (vp) vp.scrollLeft = 0;
-      } else {
-        centerTableViewport(false, false);
-      }
+      centerTableViewport(false, false);
     }, 340);
   }
-}
-
-function bindTablePanButton(btn, direction) {
-  if (!btn) return;
-  let holdTimer = null;
-  let holdInterval = null;
-  let didHold = false;
-
-  const panBy = (deltaPx, smooth) => {
-    const vp = document.getElementById('tableViewport');
-    if (!vp || isPortraitOrientation()) return;
-    if (smooth && typeof vp.scrollBy === 'function') {
-      vp.scrollBy({
-        left: deltaPx,
-        top: 0,
-        behavior: 'smooth'
-      });
-    } else {
-      vp.scrollLeft += deltaPx;
-    }
-    updateTablePanOverlayState();
-  };
-
-  const stopHold = () => {
-    clearTimeout(holdTimer);
-    clearInterval(holdInterval);
-    holdTimer = null;
-    holdInterval = null;
-  };
-
-  btn.addEventListener('pointerdown', (e) => {
-    if (e.button !== undefined && e.button !== 0) return;
-    e.stopPropagation();
-    didHold = false;
-    stopHold();
-    holdTimer = setTimeout(() => {
-      didHold = true;
-      holdInterval = setInterval(() => {
-        panBy(direction * 18, false);
-      }, 16);
-    }, 220);
-  });
-
-  btn.addEventListener('pointerup', stopHold);
-  btn.addEventListener('pointerleave', stopHold);
-  btn.addEventListener('pointercancel', stopHold);
-
-  btn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (didHold) {
-      didHold = false;
-      return;
-    }
-    const vp = document.getElementById('tableViewport');
-    const step = vp ? Math.max(160, Math.round(vp.clientWidth * 0.48)) : 240;
-    panBy(direction * step, true);
-  });
 }
 
 function initTableViewportDragPan() {
@@ -4353,9 +4261,6 @@ function wireControls() {
   bindScrollButton(document.getElementById('btnHandScrollLeft'), () => document.getElementById('handCards'), -1);
   bindScrollButton(document.getElementById('btnHandScrollRight'), () => document.getElementById('handCards'), 1);
 
-  bindTablePanButton(document.getElementById('btnTablePanPrev'), -1);
-  bindTablePanButton(document.getElementById('btnTablePanNext'), 1);
-  bind('btnTableCenter', () => centerTableViewport(true, true));
   initTableViewportDragPan();
 
   const toggleHandBtn = document.getElementById('btnToggleHandDrawer');
