@@ -24,12 +24,13 @@
   <!-- Lobby Screen -->
   <div id="lobby" class="lobby-wrap">
     <div class="lobby-card">
-      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
-        <div>
-          <h1 style="margin:0; font-size:20px;">Commander Tabletop Simulator</h1>
-          <p style="margin:4px 0 0; color:var(--muted); font-size:12px;">Multiplayer &amp; Solo Tabletop Pod • No Account Required</p>
+      <div class="lobby-header">
+        <div class="lobby-brand">
+          <h1 class="lobby-title">Commander Tabletop Simulator</h1>
+          <p class="lobby-subtitle">Multiplayer &amp; Solo Tabletop Pod • No Account Required</p>
         </div>
-        <div style="display:flex; align-items:center; gap:6px;">
+        <div class="lobby-header-actions">
+          <span id="deviceProfileBadge" class="badge" style="display:none;">Desktop</span>
           <button type="button" id="btnLobbyFullscreen" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
           <span class="badge live">v28</span>
         </div>
@@ -37,55 +38,61 @@
 
       <div id="netBanner" class="net-banner" style="display:none;"></div>
 
-      <div class="lobby-section">
-        <label class="field-label" for="playerNameInput">Your Display Name</label>
-        <input id="playerNameInput" type="text" placeholder="Enter your name (e.g. Joe)" maxlength="24" />
-      </div>
+      <div class="lobby-body-grid">
+        <div class="lobby-col-main">
+          <div class="lobby-section">
+            <label class="field-label" for="playerNameInput">Your Display Name</label>
+            <input id="playerNameInput" type="text" placeholder="Enter your name (e.g. Joe)" maxlength="24" />
+          </div>
 
-      <div class="lobby-section">
-        <label class="field-label">1. Choose Format</label>
-        <div class="fmt-grid">
-          <div class="fmt-card selected" data-format="EDH4">
-            <strong>EDH 4-Pod</strong>
-            <span>4 Players • 40 Life • Commander</span>
-          </div>
-          <div class="fmt-card" data-format="CALI">
-            <strong>Cali Commander</strong>
-            <span>2 Players • 30 Life • Commander</span>
-          </div>
-          <div class="fmt-card" data-format="DUEL60">
-            <strong>1v1 60-Card</strong>
-            <span>2 Players • 20 Life • Sideboard</span>
+          <div class="lobby-section">
+            <label class="field-label">1. Choose Format</label>
+            <div class="fmt-grid">
+              <div class="fmt-card selected" data-format="EDH4">
+                <strong>EDH 4-Pod</strong>
+                <span>4 Players • 40 Life • Commander</span>
+              </div>
+              <div class="fmt-card" data-format="CALI">
+                <strong>Cali Commander</strong>
+                <span>2 Players • 30 Life • Commander</span>
+              </div>
+              <div class="fmt-card" data-format="DUEL60">
+                <strong>1v1 60-Card</strong>
+                <span>2 Players • 20 Life • Sideboard</span>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
 
-      <div class="lobby-section">
-        <label class="field-label">2. Online Multiplayer Room (Firebase Realtime Sync)</label>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <input id="roomCodeInput" type="text" placeholder="Invite Code (e.g. VOFW1A)" maxlength="8" style="flex:1; min-width:140px; text-transform:uppercase;" />
-          <button type="button" id="btnJoinRoom" class="primary">Join Room</button>
-          <button type="button" id="btnHostRoom" class="success">+ Host New Room</button>
-        </div>
-      </div>
+        <div class="lobby-col-side">
+          <div class="lobby-section lobby-multiplayer-box">
+            <label class="field-label">2. Online Multiplayer Room (Firebase Realtime Sync)</label>
+            <div class="lobby-room-row">
+              <input id="roomCodeInput" type="text" placeholder="Invite Code (e.g. VOFW1A)" maxlength="8" style="flex:1; min-width:140px; text-transform:uppercase;" />
+              <button type="button" id="btnJoinRoom" class="primary">Join Room</button>
+              <button type="button" id="btnHostRoom" class="success">+ Host New Room</button>
+            </div>
+          </div>
 
-      <div class="lobby-section" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
-        <div class="mode-box">
-          <strong>Solo Fishbowl</strong>
-          <p style="font-size:11px; color:var(--muted); margin:4px 0 8px;">Goldfish a single deck with full zone access and quick mulligans.</p>
-          <button type="button" id="btnLaunchFishbowl" style="width:100%;">Launch Fishbowl</button>
-        </div>
-        <div class="mode-box">
-          <strong>Local Device Pod</strong>
-          <p id="localModeDesc" style="font-size:11px; color:var(--muted); margin:4px 0 8px;">Pass-and-play or solo multi-deck testing on one device with full access to all 4 seats.</p>
-          <div style="display:flex; gap:6px;">
-            <select id="seatSelect" style="width:92px;">
-              <option value="0">Seat 1</option>
-              <option value="1">Seat 2</option>
-              <option value="2">Seat 3</option>
-              <option value="3">Seat 4</option>
-            </select>
-            <button type="button" id="btnLaunchLocal" style="flex:1;">Launch Local 4-Seat Pod</button>
+          <div class="lobby-section lobby-modes-grid">
+            <div class="mode-box">
+              <strong>Solo Fishbowl</strong>
+              <p class="mode-desc">Goldfish a single deck with full zone access and quick mulligans.</p>
+              <button type="button" id="btnLaunchFishbowl" style="width:100%;">Launch Fishbowl</button>
+            </div>
+            <div class="mode-box">
+              <strong>Local Device Pod</strong>
+              <p id="localModeDesc" class="mode-desc">Pass-and-play or solo multi-deck testing on one device with full access to all 4 seats.</p>
+              <div class="mode-local-row">
+                <select id="seatSelect" style="width:92px;">
+                  <option value="0">Seat 1</option>
+                  <option value="1">Seat 2</option>
+                  <option value="2">Seat 3</option>
+                  <option value="3">Seat 4</option>
+                </select>
+                <button type="button" id="btnLaunchLocal" style="flex:1;">Launch Local 4-Seat Pod</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -94,7 +101,7 @@
 
   <!-- Staging / Ready-Check Modal -->
   <div id="stagingModal" class="modal-backdrop" style="display:none;">
-    <div class="modal-card" style="max-width:520px; width:94%;">
+    <div class="modal-card modal-card-md">
       <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
         <h2 id="stagingModalTitle" style="margin:0; font-size:17px;">Pod Lobby &amp; Seating Roll</h2>
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -280,7 +287,7 @@
 
   <!-- Import Deck Modal -->
   <div id="importModal" class="modal-backdrop" style="display:none;">
-    <div class="modal-card" style="max-width:540px; width:94%;">
+    <div class="modal-card modal-card-import">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
         <h3 id="importModalTitle" style="margin:0;">Import Decklist</h3>
         <button type="button" class="pill close-modal-btn" data-modal="importModal">&times;</button>
@@ -318,7 +325,7 @@
 
   <!-- Zone Browser Modal -->
   <div id="zoneModal" class="modal-backdrop" style="display:none;">
-    <div class="modal-card zone-modal-card" style="max-width:840px; width:97%; max-height:90vh; display:flex; flex-direction:column;">
+    <div class="modal-card zone-modal-card">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
         <h3 id="zoneModalTitle" style="margin:0; font-size:15px;">Zone</h3>
         <div style="display:flex; gap:6px;">
@@ -339,7 +346,7 @@
 
   <!-- Permissions / Delegation Modal -->
   <div id="permModal" class="modal-backdrop" style="display:none;">
-    <div class="modal-card" style="max-width:520px; width:94%;">
+    <div class="modal-card modal-card-md">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
         <h3 id="permModalTitle" style="margin:0; font-size:15px;">Seat Control &amp; Visibility</h3>
         <button type="button" class="pill close-modal-btn" data-modal="permModal">&times;</button>
@@ -362,7 +369,7 @@
 
   <!-- Commander Damage Modal -->
   <div id="cmdDmgModal" class="modal-backdrop" style="display:none;">
-    <div class="modal-card" style="max-width:520px; width:94%;">
+    <div class="modal-card modal-card-md">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
         <h3 style="margin:0; font-size:15px;">Commander Damage Tracker</h3>
         <button type="button" class="pill close-modal-btn" data-modal="cmdDmgModal">&times;</button>
@@ -373,7 +380,7 @@
 
   <!-- Sync Code Modal -->
   <div id="syncModal" class="modal-backdrop" style="display:none;">
-    <div class="modal-card" style="max-width:520px; width:94%;">
+    <div class="modal-card modal-card-md">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
         <h3 style="margin:0; font-size:15px;">POD1 State Snapshot</h3>
         <button type="button" class="pill close-modal-btn" data-modal="syncModal">&times;</button>

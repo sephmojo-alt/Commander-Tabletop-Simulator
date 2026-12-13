@@ -313,17 +313,70 @@ function toggleFullscreen() {
   else requestAppFullscreen(false);
 }
 
-function isPortraitOrientation() {
+function getViewportDimensions() {
   const vv = window.visualViewport;
-  const w = (vv && vv.width) ? vv.width : (window.innerWidth || document.documentElement.clientWidth || 1024);
-  const h = (vv && vv.height) ? vv.height : (window.innerHeight || document.documentElement.clientHeight || 768);
-  return h >= w;
+  const width = (vv && vv.width) ? vv.width : (window.innerWidth || document.documentElement.clientWidth || 1024);
+  const height = (vv && vv.height) ? vv.height : (window.innerHeight || document.documentElement.clientHeight || 768);
+  return { width, height };
+}
+
+function detectDeviceLayoutProfile() {
+  const { width, height } = getViewportDimensions();
+  const finePointer = isFinePointer();
+  const coarsePointer = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  const uaMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
+  const touchCapable = (navigator.maxTouchPoints || 0) > 0 || coarsePointer;
+  const minDim = Math.min(width, height);
+
+  let device = 'desktop';
+  if ((uaMobile || coarsePointer) && minDim < 680) {
+    device = 'mobile';
+  } else if (width < 680 || (touchCapable && height <= 500)) {
+    device = 'mobile';
+  } else if (width < 1024 || (touchCapable && !finePointer && width < 1200)) {
+    device = 'tablet';
+  } else {
+    device = 'desktop';
+  }
+
+  let screenTier = 'lg';
+  if (width < 720) screenTier = 'sm';
+  else if (width < 1180) screenTier = 'md';
+  else if (width < 1560) screenTier = 'lg';
+  else screenTier = 'xl';
+
+  return { device, screenTier, width, height, portrait: height >= width };
+}
+
+function applyDeviceLayoutProfile() {
+  const profile = detectDeviceLayoutProfile();
+  const targets = [document.documentElement, document.body].filter(Boolean);
+  targets.forEach(el => {
+    el.classList.remove('device-mobile', 'device-tablet', 'device-desktop', 'screen-sm', 'screen-md', 'screen-lg', 'screen-xl');
+    el.classList.add(`device-${profile.device}`, `screen-${profile.screenTier}`);
+    el.setAttribute('data-device', profile.device);
+    el.setAttribute('data-screen', profile.screenTier);
+  });
+
+  const badge = document.getElementById('deviceProfileBadge');
+  if (badge) {
+    const labelMap = { desktop: 'Desktop View', tablet: 'Tablet View', mobile: 'Mobile View' };
+    badge.textContent = labelMap[profile.device] || 'Desktop View';
+    badge.style.display = 'inline-flex';
+  }
+  return profile;
+}
+
+function isPortraitOrientation() {
+  const { width, height } = getViewportDimensions();
+  return height >= width;
 }
 
 function updateTablePanOverlayState() {
+  const profile = applyDeviceLayoutProfile();
   const stage = document.getElementById('tableStage');
   const vp = document.getElementById('tableViewport');
-  const portrait = isPortraitOrientation();
+  const portrait = profile.portrait;
   const landscape = !portrait;
 
   if (stage) {
