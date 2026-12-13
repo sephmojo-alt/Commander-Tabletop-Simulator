@@ -1,4 +1,4 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js?v=28';
+import { createFirebaseRoomBridge } from './firebase-bridge.js?v=29';
 
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
@@ -350,7 +350,8 @@ function detectDeviceLayoutProfile() {
 
 function applyDeviceLayoutProfile() {
   const profile = detectDeviceLayoutProfile();
-  const targets = [document.documentElement, document.body].filter(Boolean);
+  const root = document.documentElement;
+  const targets = [root, document.body].filter(Boolean);
   targets.forEach(el => {
     el.classList.remove('device-mobile', 'device-tablet', 'device-desktop', 'screen-sm', 'screen-md', 'screen-lg', 'screen-xl');
     el.classList.add(`device-${profile.device}`, `screen-${profile.screenTier}`);
@@ -358,9 +359,40 @@ function applyDeviceLayoutProfile() {
     el.setAttribute('data-screen', profile.screenTier);
   });
 
+  if (root) {
+    if (profile.device === 'desktop') {
+      const scaleW = profile.width / 1180;
+      const scaleH = profile.height / 680;
+      const uiScale = Math.max(1.05, Math.min(2.45, Math.min(scaleW, scaleH)));
+      const handCardH = Math.round(Math.max(118, Math.min(230, profile.height * 0.145)));
+      const bfCardH = Math.round(Math.max(96, Math.min(210, profile.height * 0.115)));
+      const dockW = Math.round(Math.max(106, Math.min(195, 96 * uiScale)));
+      const manaW = Math.round(Math.max(360, Math.min(620, 320 * uiScale)));
+      const previewW = Math.round(Math.max(255, Math.min(460, 225 * uiScale)));
+
+      root.style.setProperty('--ui-scale', uiScale.toFixed(3));
+      root.style.setProperty('--desktop-card-h', `${bfCardH}px`);
+      root.style.setProperty('--desktop-hand-card-h', `${handCardH}px`);
+      root.style.setProperty('--desktop-dock-w', `${dockW}px`);
+      root.style.setProperty('--desktop-mana-w', `${manaW}px`);
+      root.style.setProperty('--desktop-preview-w', `${previewW}px`);
+    } else {
+      root.style.setProperty('--ui-scale', '1');
+      root.style.removeProperty('--desktop-card-h');
+      root.style.removeProperty('--desktop-hand-card-h');
+      root.style.removeProperty('--desktop-dock-w');
+      root.style.removeProperty('--desktop-mana-w');
+      root.style.removeProperty('--desktop-preview-w');
+    }
+  }
+
   const badge = document.getElementById('deviceProfileBadge');
   if (badge) {
-    const labelMap = { desktop: 'Desktop View', tablet: 'Tablet View', mobile: 'Mobile View' };
+    const labelMap = {
+      desktop: `Desktop (${Math.round(profile.width)}×${Math.round(profile.height)})`,
+      tablet: 'Tablet View',
+      mobile: 'Mobile View'
+    };
     badge.textContent = labelMap[profile.device] || 'Desktop View';
     badge.style.display = 'inline-flex';
   }
@@ -3097,6 +3129,7 @@ function renderPod() {
   const effectiveFocus = roomMode === 'FISHBOWL' ? 0 : focusedSeat;
   grid.classList.toggle('focus-mode', effectiveFocus !== null);
   grid.classList.toggle('pod-1v1', effectiveFocus === null && fmt.maxSeats === 2);
+  grid.classList.toggle('pod-4', effectiveFocus === null && fmt.maxSeats > 2);
   grid.innerHTML = '';
 
   gameState.seats.forEach((seat, idx) => {
