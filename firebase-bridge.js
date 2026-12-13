@@ -233,6 +233,8 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
               playerId: String(pid),
               playerName: String(entry.playerName || 'Player'),
               statusText: String(entry.statusText).slice(0, 140),
+              roomCode: String(entry.roomCode || code),
+              sessionGame: Number(entry.sessionGame) || 1,
               updatedAt: Number(entry.updatedAt) || 0
             };
           }
@@ -245,8 +247,8 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
       }
     }
 
-    if (val.activityEvents && typeof handlers.onActivityEvents === 'function') {
-      const rawEvents = toCleanArray(Object.values(val.activityEvents));
+    if (typeof handlers.onActivityEvents === 'function') {
+      const rawEvents = val.activityEvents ? toCleanArray(Object.values(val.activityEvents)) : [];
       const cleanEvents = rawEvents
         .filter(ev => ev && typeof ev === 'object' && ev.id && ev.text)
         .map(ev => ({
@@ -255,7 +257,9 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
           actorId: String(ev.actorId || ''),
           actorName: String(ev.actorName || 'Player'),
           text: String(ev.text).slice(0, 220),
-          kind: String(ev.kind || 'play')
+          kind: String(ev.kind || 'play'),
+          roomCode: String(ev.roomCode || code),
+          sessionGame: Number(ev.sessionGame) || 1
         }))
         .sort((a, b) => b.ts - a.ts)
         .slice(0, 50);
@@ -332,7 +336,7 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
         updatedAt
       }).catch(reportError);
     },
-    pushActivityStatus(playerId, playerName, statusText) {
+    pushActivityStatus(playerId, playerName, statusText, sessionGame = 1) {
       if (!playerId) return Promise.resolve();
       const statusRef = ref(db, `rooms/${code}/activityStatus/${playerId}`);
       const cleanText = String(statusText || '').trim().slice(0, 140);
@@ -343,6 +347,8 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
         playerId: String(playerId),
         playerName: String(playerName || 'Player'),
         statusText: cleanText,
+        roomCode: String(code),
+        sessionGame: Number(sessionGame) || 1,
         _sender: clientId,
         updatedAt: Date.now()
       }).catch(reportError);
@@ -358,8 +364,16 @@ export function createFirebaseRoomBridge(code, clientId, handlers = {}) {
         actorName: String(eventObj.actorName || 'Player'),
         text: String(eventObj.text).slice(0, 220),
         kind: String(eventObj.kind || 'play'),
+        roomCode: String(code),
+        sessionGame: Number(eventObj.sessionGame) || 1,
         _sender: clientId
       }).catch(reportError);
+    },
+    clearActivity() {
+      return Promise.all([
+        set(ref(db, `rooms/${code}/activityStatus`), null).catch(reportError),
+        set(ref(db, `rooms/${code}/activityEvents`), null).catch(reportError)
+      ]);
     },
     registerDisconnect(playerId) {
       if (!playerId) return;

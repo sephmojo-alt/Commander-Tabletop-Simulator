@@ -1,4 +1,4 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js?v=32';
+import { createFirebaseRoomBridge } from './firebase-bridge.js?v=33';
 
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
@@ -298,24 +298,67 @@ function isPublicZone(z) {
   return z === 'battlefield' || z === 'graveyard' || z === 'exile' || z === 'commandZone';
 }
 
+function isInActiveMultiplayerSession() {
+  return isMultiplayerLockedMode() && Boolean(roomCode);
+}
+
+function getCurrentSessionGameNum() {
+  return Math.max(1, Number(stagingState && stagingState.gameNumber) || 1);
+}
+
+function isSessionParticipant(playerId) {
+  if (!playerId) return false;
+  if (playerId === localClientId) return true;
+  if (gameState && Array.isArray(gameState.seats) && gameState.seats.some(s => s && s.ownerId === playerId)) {
+    return true;
+  }
+  if (stagingState && Array.isArray(stagingState.players) && stagingState.players.some(p => p && p.id === playerId)) {
+    return true;
+  }
+  return false;
+}
+
 function shouldShowActivityBar() {
+  if (!isInActiveMultiplayerSession()) return false;
   if (activityBarForceVisible !== null) return activityBarForceVisible;
-  return isMultiplayerLockedMode();
+  return true;
 }
 
 function renderActivityBar() {
   const bar = document.getElementById('tableActivityBar');
   const topBtn = document.getElementById('btnToggleActivityBar');
+  const inSession = isInActiveMultiplayerSession();
   const showBar = shouldShowActivityBar();
-  if (topBtn) topBtn.classList.toggle('active-pill', showBar);
+
+  if (topBtn) {
+    topBtn.style.display = inSession ? 'inline-flex' : 'none';
+    topBtn.classList.toggle('active-pill', showBar);
+  }
   if (!bar) return;
   bar.style.display = showBar ? 'flex' : 'none';
-  if (!showBar) return;
+  if (!showBar) {
+    const drawer = document.getElementById('activityLogDrawer');
+    if (drawer) drawer.style.display = 'none';
+    return;
+  }
 
   const now = Date.now();
+  const curGame = getCurrentSessionGameNum();
   const activeStatuses = Object.values(activityStatusMap).filter(
-    st => st && st.statusText && (!st.updatedAt || (now - st.updatedAt) < 1000 * 60 * 15)
+    st => st
+      && st.statusText
+      && (!st.roomCode || st.roomCode === roomCode)
+      && (!st.sessionGame || st.sessionGame === curGame)
+      && isSessionParticipant(st.playerId)
+      && (!st.updatedAt || (now - st.updatedAt) < 1000 * 60 * 15)
   );
+  const sessionEvents = activityEvents.filter(
+    ev => ev
+      && (!ev.roomCode || ev.roomCode === roomCode)
+      && (!ev.sessionGame || ev.sessionGame === curGame)
+      && isSessionParticipant(ev.actorId)
+  );
+
   bar.classList.toggle('has-active-inspect', activeStatuses.length > 0);
 
   const chipsWrap = document.getElementById('activityLiveStatusWrap');
@@ -336,11 +379,11 @@ function renderActivityBar() {
 
   const latestEl = document.getElementById('activityLatestText');
   if (latestEl) {
-    if (activityEvents.length > 0) {
-      const top = activityEvents[0];
+    if (sessionEvents.length > 0) {
+      const top = sessionEvents[0];
       latestEl.innerHTML = `<span style="color:#64748b;margin-right:6px;">${formatActivityTime(top.ts)}</span><strong>${escapeHtmlStr(top.actorName)}</strong> ${escapeHtmlStr(top.text)}`;
     } else {
-      latestEl.textContent = 'Table activity log active — library searches and player actions appear here.';
+      latestEl.textContent = `Session ${roomCode} activity log active — library searches and player actions appear here.`;
     }
   }
 
@@ -349,16 +392,16 @@ function renderActivityBar() {
   if (toggleBtn) {
     const isOpen = Boolean(drawer && drawer.style.display !== 'none');
     toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-    toggleBtn.innerHTML = `History (${activityEvents.length}) ${isOpen ? '&#9652;' : '&#9662;'}`;
+    toggleBtn.innerHTML = `History (${sessionEvents.length}) ${isOpen ? '&#9652;' : '&#9662;'}`;
   }
 
   const listEl = document.getElementById('activityLogList');
   if (listEl) {
     listEl.innerHTML = '';
-    if (!activityEvents.length) {
-      listEl.innerHTML = '<div class="activity-log-row">No actions logged yet.</div>';
+    if (!sessionEvents.length) {
+      listEl.innerHTML = '<div class="activity-log-row">No actions logged in this session yet.</div>';
     } else {
-      activityEvents.slice(0, 40).forEach(ev => {
+      sessionEvents.slice(0, 40).forEach(ev => {
         const row = document.createElement('div');
         row.className = `activity-log-row kind-${ev.kind || 'play'}`;
         row.innerHTML = `<span class="activity-log-time">${formatActivityTime(ev.ts)}</span><span><strong>${escapeHtmlStr(ev.actorName)}</strong> ${escapeHtmlStr(ev.text)}</span>`;
@@ -369,18 +412,29 @@ function renderActivityBar() {
 }
 
 function mergeActivityEvents(incomingList) {
-  if (!Array.isArray(incomingList) || !incomingList.length) return;
+  if (!isInActiveMultiplayerSession()) return;
+  if (!Array.isArray(incomingList)) return;
+  const curGame = getCurrentSessionGameNum();
   const byId = new Map();
-  activityEvents.forEach(ev => { if (ev && ev.id) byId.set(ev.id, ev); });
+  activityEvents.forEach(ev => {
+    if (ev && ev.id && (!ev.roomCode || ev.roomCode === roomCode) && (!ev.sessionGame || ev.sessionGame === curGame)) {
+      byId.set(ev.id, ev);
+    }
+  });
   incomingList.forEach(ev => {
-    if (ev && ev.id && ev.text && !byId.has(ev.id)) {
+    if (!ev || !ev.id || !ev.text) return;
+    if (ev.roomCode && ev.roomCode !== roomCode) return;
+    if (ev.sessionGame && ev.sessionGame !== curGame) return;
+    if (!byId.has(ev.id)) {
       byId.set(ev.id, {
         id: String(ev.id),
         ts: Number(ev.ts) || Date.now(),
         actorId: String(ev.actorId || ''),
         actorName: String(ev.actorName || 'Player'),
         text: String(ev.text),
-        kind: String(ev.kind || 'play')
+        kind: String(ev.kind || 'play'),
+        roomCode: String(ev.roomCode || roomCode),
+        sessionGame: Number(ev.sessionGame) || curGame
       });
     }
   });
@@ -391,10 +445,15 @@ function mergeActivityEvents(incomingList) {
 }
 
 function applyIncomingActivityStatusMap(statusMap) {
+  if (!isInActiveMultiplayerSession()) return;
+  const curGame = getCurrentSessionGameNum();
   const next = {};
   if (statusMap && typeof statusMap === 'object') {
     Object.entries(statusMap).forEach(([pid, entry]) => {
-      if (entry && entry.statusText) next[pid] = entry;
+      if (!entry || !entry.statusText) return;
+      if (entry.roomCode && entry.roomCode !== roomCode) return;
+      if (entry.sessionGame && entry.sessionGame !== curGame) return;
+      next[pid] = entry;
     });
   }
   if (activityStatusMap[localClientId] && activityStatusMap[localClientId].statusText) {
@@ -405,17 +464,27 @@ function applyIncomingActivityStatusMap(statusMap) {
 }
 
 function applyIncomingActivityEvents(eventsList) {
+  if (!isInActiveMultiplayerSession()) return;
+  if (Array.isArray(eventsList) && eventsList.length === 0) {
+    activityEvents = [];
+    renderActivityBar();
+    return;
+  }
   mergeActivityEvents(eventsList);
 }
 
 function setMyActivityStatus(statusText) {
+  if (!isInActiveMultiplayerSession()) return;
   const clean = String(statusText || '').trim();
   const actorName = getLocalActorName();
+  const curGame = getCurrentSessionGameNum();
   if (clean) {
     activityStatusMap[localClientId] = {
       playerId: localClientId,
       playerName: actorName,
       statusText: clean,
+      roomCode,
+      sessionGame: curGame,
       updatedAt: Date.now()
     };
   } else {
@@ -425,9 +494,17 @@ function setMyActivityStatus(statusText) {
 
   if (typeof __ensureFirebaseBridgeBound === 'function') __ensureFirebaseBridgeBound();
   if (__fbRoomBridge && typeof __fbRoomBridge.pushActivityStatus === 'function') {
-    __fbRoomBridge.pushActivityStatus(localClientId, actorName, clean);
+    __fbRoomBridge.pushActivityStatus(localClientId, actorName, clean, curGame);
   }
-  const msg = { type: 'ACTIVITY_STATUS', playerId: localClientId, playerName: actorName, statusText: clean, updatedAt: Date.now() };
+  const msg = {
+    type: 'ACTIVITY_STATUS',
+    roomCode,
+    sessionGame: curGame,
+    playerId: localClientId,
+    playerName: actorName,
+    statusText: clean,
+    updatedAt: Date.now()
+  };
   publishRoomRelayMessage(msg);
   if (roomMode === 'ONLINE' && connections.length) {
     connections.forEach(c => { if (c.open) c.send(msg); });
@@ -435,15 +512,19 @@ function setMyActivityStatus(statusText) {
 }
 
 function recordTableAction(text, kind = 'play') {
+  if (!isInActiveMultiplayerSession()) return;
   const cleanText = String(text || '').trim();
   if (!cleanText) return;
+  const curGame = getCurrentSessionGameNum();
   const ev = {
     id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     ts: Date.now(),
     actorId: localClientId,
     actorName: getLocalActorName(),
     text: cleanText,
-    kind
+    kind,
+    roomCode,
+    sessionGame: curGame
   };
   mergeActivityEvents([ev]);
 
@@ -451,7 +532,7 @@ function recordTableAction(text, kind = 'play') {
   if (__fbRoomBridge && typeof __fbRoomBridge.pushActivityEvent === 'function') {
     __fbRoomBridge.pushActivityEvent(ev);
   }
-  const msg = { type: 'ACTIVITY_EVENT', event: ev };
+  const msg = { type: 'ACTIVITY_EVENT', roomCode, sessionGame: curGame, event: ev };
   publishRoomRelayMessage(msg);
   if (roomMode === 'ONLINE' && connections.length) {
     connections.forEach(c => { if (c.open) c.send(msg); });
@@ -898,6 +979,13 @@ function executeHostNewGameReset() {
   turnSeat = 0;
   turnCount = 1;
   focusedSeat = null;
+  activityEvents = [];
+  activityStatusMap = {};
+  lastLocalZoneActivityDesc = '';
+  lastLocalZoneWasPrivate = false;
+  if (__fbRoomBridge && typeof __fbRoomBridge.clearActivity === 'function') {
+    __fbRoomBridge.clearActivity();
+  }
 
   openStagingLobby();
   broadcastStaging();
@@ -1643,11 +1731,16 @@ function processRoomMessage(msg, sourceConn) {
   if (!msg) return;
 
   if (msg.type === 'ACTIVITY_STATUS' && msg.playerId) {
+    if (!isInActiveMultiplayerSession()) return;
+    if (msg.roomCode && msg.roomCode !== roomCode) return;
+    if (msg.sessionGame && msg.sessionGame !== getCurrentSessionGameNum()) return;
     if (msg.statusText && String(msg.statusText).trim()) {
       activityStatusMap[msg.playerId] = {
         playerId: String(msg.playerId),
         playerName: String(msg.playerName || 'Player'),
         statusText: String(msg.statusText).trim(),
+        roomCode: String(msg.roomCode || roomCode),
+        sessionGame: Number(msg.sessionGame) || getCurrentSessionGameNum(),
         updatedAt: Number(msg.updatedAt) || Date.now()
       };
     } else {
@@ -1658,6 +1751,8 @@ function processRoomMessage(msg, sourceConn) {
   }
 
   if (msg.type === 'ACTIVITY_EVENT' && msg.event) {
+    if (!isInActiveMultiplayerSession()) return;
+    if (msg.roomCode && msg.roomCode !== roomCode) return;
     mergeActivityEvents([msg.event]);
     return;
   }
@@ -1866,6 +1961,9 @@ async function joinOrHostRoom(isHost, brokerIdx = 0) {
   __ensureFirebaseBridgeBound();
   if (__fbRoomBridge) {
     if (isRoomHost) {
+      if (typeof __fbRoomBridge.clearActivity === 'function') {
+        __fbRoomBridge.clearActivity();
+      }
       __fbRoomBridge.pushStaging(stagingState);
     } else if (typeof __fbRoomBridge.pushPlayerJoin === 'function') {
       __fbRoomBridge.pushPlayerJoin(localPlayerEntry);
