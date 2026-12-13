@@ -1,4 +1,4 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js?v=39';
+import { createFirebaseRoomBridge } from './firebase-bridge.js?v=40';
 
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
@@ -325,8 +325,12 @@ function isSessionParticipant(playerId) {
   return false;
 }
 
+function getCurrentActivityScopeKey() {
+  if (isInActiveMultiplayerSession()) return String(roomCode);
+  return `LOCAL:${roomMode || 'LOCAL'}`;
+}
+
 function shouldShowActivityBar() {
-  if (!isInActiveMultiplayerSession()) return false;
   if (activityBarForceVisible !== null) return activityBarForceVisible;
   return true;
 }
@@ -334,11 +338,12 @@ function shouldShowActivityBar() {
 function renderActivityBar() {
   const bar = document.getElementById('tableActivityBar');
   const topBtn = document.getElementById('btnToggleActivityBar');
-  const inSession = isInActiveMultiplayerSession();
+  const inMultiSession = isInActiveMultiplayerSession();
+  const scopeKey = getCurrentActivityScopeKey();
   const showBar = shouldShowActivityBar();
 
   if (topBtn) {
-    topBtn.style.display = (inSession && !isSpectatorMode()) ? 'inline-flex' : 'none';
+    topBtn.style.display = isSpectatorMode() ? 'none' : 'inline-flex';
     topBtn.classList.toggle('active-pill', showBar);
   }
   if (!bar) return;
@@ -354,16 +359,16 @@ function renderActivityBar() {
   const activeStatuses = Object.values(activityStatusMap).filter(
     st => st
       && st.statusText
-      && (!st.roomCode || st.roomCode === roomCode)
-      && (!st.sessionGame || st.sessionGame === curGame)
-      && isSessionParticipant(st.playerId)
+      && (!st.roomCode || st.roomCode === scopeKey)
+      && (!inMultiSession || !st.sessionGame || st.sessionGame === curGame)
+      && (!inMultiSession || isSessionParticipant(st.playerId))
       && (!st.updatedAt || (now - st.updatedAt) < 1000 * 60 * 15)
   );
   const sessionEvents = activityEvents.filter(
     ev => ev
-      && (!ev.roomCode || ev.roomCode === roomCode)
-      && (!ev.sessionGame || ev.sessionGame === curGame)
-      && isSessionParticipant(ev.actorId)
+      && (!ev.roomCode || ev.roomCode === scopeKey)
+      && (!inMultiSession || !ev.sessionGame || ev.sessionGame === curGame)
+      && (!inMultiSession || isSessionParticipant(ev.actorId))
   );
 
   bar.classList.toggle('has-active-inspect', activeStatuses.length > 0);
@@ -390,7 +395,9 @@ function renderActivityBar() {
       const top = sessionEvents[0];
       latestEl.innerHTML = `<span style="color:#64748b;margin-right:6px;">${formatActivityTime(top.ts)}</span><strong>${escapeHtmlStr(top.actorName)}</strong> ${escapeHtmlStr(top.text)}`;
     } else {
-      latestEl.textContent = `Session ${roomCode} activity log active — library searches and player actions appear here.`;
+      latestEl.textContent = inMultiSession
+        ? `Session ${roomCode} activity log active — library searches and player actions appear here.`
+        : 'Table activity log active — library searches and actions appear here.';
     }
   }
 
@@ -406,7 +413,7 @@ function renderActivityBar() {
   if (listEl) {
     listEl.innerHTML = '';
     if (!sessionEvents.length) {
-      listEl.innerHTML = '<div class="activity-log-row">No actions logged in this session yet.</div>';
+      listEl.innerHTML = '<div class="activity-log-row">No actions logged yet.</div>';
     } else {
       sessionEvents.slice(0, 40).forEach(ev => {
         const row = document.createElement('div');
@@ -419,19 +426,20 @@ function renderActivityBar() {
 }
 
 function mergeActivityEvents(incomingList) {
-  if (!isInActiveMultiplayerSession()) return;
   if (!Array.isArray(incomingList)) return;
+  const scopeKey = getCurrentActivityScopeKey();
+  const inMultiSession = isInActiveMultiplayerSession();
   const curGame = getCurrentSessionGameNum();
   const byId = new Map();
   activityEvents.forEach(ev => {
-    if (ev && ev.id && (!ev.roomCode || ev.roomCode === roomCode) && (!ev.sessionGame || ev.sessionGame === curGame)) {
+    if (ev && ev.id && (!ev.roomCode || ev.roomCode === scopeKey) && (!inMultiSession || !ev.sessionGame || ev.sessionGame === curGame)) {
       byId.set(ev.id, ev);
     }
   });
   incomingList.forEach(ev => {
     if (!ev || !ev.id || !ev.text) return;
-    if (ev.roomCode && ev.roomCode !== roomCode) return;
-    if (ev.sessionGame && ev.sessionGame !== curGame) return;
+    if (ev.roomCode && ev.roomCode !== scopeKey) return;
+    if (inMultiSession && ev.sessionGame && ev.sessionGame !== curGame) return;
     if (!byId.has(ev.id)) {
       byId.set(ev.id, {
         id: String(ev.id),
@@ -440,7 +448,7 @@ function mergeActivityEvents(incomingList) {
         actorName: String(ev.actorName || 'Player'),
         text: String(ev.text),
         kind: String(ev.kind || 'play'),
-        roomCode: String(ev.roomCode || roomCode),
+        roomCode: String(ev.roomCode || scopeKey),
         sessionGame: Number(ev.sessionGame) || curGame
       });
     }
@@ -481,16 +489,17 @@ function applyIncomingActivityEvents(eventsList) {
 }
 
 function setMyActivityStatus(statusText) {
-  if (!isInActiveMultiplayerSession() || isSpectatorMode()) return;
+  if (isSpectatorMode()) return;
   const clean = String(statusText || '').trim();
   const actorName = getLocalActorName();
+  const scopeKey = getCurrentActivityScopeKey();
   const curGame = getCurrentSessionGameNum();
   if (clean) {
     activityStatusMap[localClientId] = {
       playerId: localClientId,
       playerName: actorName,
       statusText: clean,
-      roomCode,
+      roomCode: scopeKey,
       sessionGame: curGame,
       updatedAt: Date.now()
     };
@@ -499,6 +508,7 @@ function setMyActivityStatus(statusText) {
   }
   renderActivityBar();
 
+  if (!isInActiveMultiplayerSession()) return;
   if (typeof __ensureFirebaseBridgeBound === 'function') __ensureFirebaseBridgeBound();
   if (__fbRoomBridge && typeof __fbRoomBridge.pushActivityStatus === 'function') {
     __fbRoomBridge.pushActivityStatus(localClientId, actorName, clean, curGame);
@@ -519,9 +529,10 @@ function setMyActivityStatus(statusText) {
 }
 
 function recordTableAction(text, kind = 'play') {
-  if (!isInActiveMultiplayerSession() || isSpectatorMode()) return;
+  if (isSpectatorMode()) return;
   const cleanText = String(text || '').trim();
   if (!cleanText) return;
+  const scopeKey = getCurrentActivityScopeKey();
   const curGame = getCurrentSessionGameNum();
   const ev = {
     id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -530,11 +541,12 @@ function recordTableAction(text, kind = 'play') {
     actorName: getLocalActorName(),
     text: cleanText,
     kind,
-    roomCode,
+    roomCode: scopeKey,
     sessionGame: curGame
   };
   mergeActivityEvents([ev]);
 
+  if (!isInActiveMultiplayerSession()) return;
   if (typeof __ensureFirebaseBridgeBound === 'function') __ensureFirebaseBridgeBound();
   if (__fbRoomBridge && typeof __fbRoomBridge.pushActivityEvent === 'function') {
     __fbRoomBridge.pushActivityEvent(ev);
@@ -1473,6 +1485,10 @@ function launchFishbowl() {
   gameState.format = selectedFormat;
   gameState.seats = [0, 1, 2, 3].map(i => createDefaultSeat(i, i === 0 ? (customName || 'Fishbowl Pilot') : `Seat ${i + 1}`));
   roomMode = 'FISHBOWL';
+  roomCode = '';
+  activityEvents = [];
+  activityStatusMap = {};
+  activityBarForceVisible = null;
   const badge = document.getElementById('roomBadge');
   badge.textContent = 'FISH BOWL';
   badge.className = 'badge fish';
@@ -1496,6 +1512,10 @@ function launchLocalPod() {
   gameState.format = selectedFormat;
   gameState.seats = [0, 1, 2, 3].map(i => createDefaultSeat(i, i === mySeat && customName ? customName : `Seat ${i + 1}`));
   roomMode = 'LOCAL';
+  roomCode = '';
+  activityEvents = [];
+  activityStatusMap = {};
+  activityBarForceVisible = null;
   const badge = document.getElementById('roomBadge');
   badge.textContent = fmt.maxSeats === 2 ? 'LOCAL 1v1' : 'LOCAL POD';
   badge.className = 'badge';
