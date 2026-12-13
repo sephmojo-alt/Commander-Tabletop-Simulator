@@ -1710,6 +1710,370 @@ function generateProxyCardDataUrl(name, meta) {
   return url;
 }
 
+/* External Deck URL Importer (Archidekt, Moxfield, Scryfall, MTGGoldfish, Raw Text) */
+function escapeHtmlStr(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function setDeckUrlStatus(kind, htmlMsg) {
+  const el = document.getElementById('deckUrlStatus');
+  if (!el) return;
+  if (!htmlMsg) {
+    el.style.display = 'none';
+    el.className = 'deck-url-status';
+    el.innerHTML = '';
+    return;
+  }
+  el.style.display = 'block';
+  el.className = 'deck-url-status' + (kind ? ` is-${kind}` : '');
+  el.innerHTML = htmlMsg;
+}
+
+function detectDeckUrlProvider(rawInput) {
+  const trimmed = String(rawInput || '').trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  let parsed;
+  try {
+    const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : ('https://' + trimmed);
+    parsed = new URL(normalized);
+  } catch (e) {
+    return null;
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  const path = parsed.pathname || '';
+
+  if (host === 'archidekt.com') {
+    const m = path.match(/\/decks\/(\d+)/i);
+    if (!m) return null;
+    const id = m[1];
+    return {
+      provider: 'archidekt',
+      label: 'Archidekt',
+      id,
+      canonicalUrl: parsed.href,
+      expectJson: true,
+      fetchUrls: [
+        `https://archidekt.com/api/decks/${id}/`,
+        `https://archidekt.com/api/decks/${id}/small/`
+      ]
+    };
+  }
+
+  if (host === 'moxfield.com' || host === 'api2.moxfield.com') {
+    const m = path.match(/\/decks\/(?:all\/)?([A-Za-z0-9_-]+)/i);
+    if (!m) return null;
+    const id = m[1];
+    return {
+      provider: 'moxfield',
+      label: 'Moxfield',
+      id,
+      canonicalUrl: `https://www.moxfield.com/decks/${id}`,
+      expectJson: true,
+      fetchUrls: [
+        `https://api2.moxfield.com/v3/decks/all/${encodeURIComponent(id)}`,
+        `https://api2.moxfield.com/v2/decks/all/${encodeURIComponent(id)}`
+      ]
+    };
+  }
+
+  if (host === 'scryfall.com' || host === 'api.scryfall.com') {
+    const m = path.match(/\/decks\/([0-9a-f-]{8,})/i);
+    if (!m) return null;
+    const id = m[1];
+    return {
+      provider: 'scryfall',
+      label: 'Scryfall',
+      id,
+      canonicalUrl: parsed.href,
+      expectJson: false,
+      fetchUrls: [
+        `https://api.scryfall.com/decks/${encodeURIComponent(id)}/export/text`
+      ]
+    };
+  }
+
+  if (host === 'mtggoldfish.com') {
+    const m = path.match(/\/deck\/(?:download\/)?(\d+)/i);
+    if (!m) return null;
+    const id = m[1];
+    return {
+      provider: 'mtggoldfish',
+      label: 'MTGGoldfish',
+      id,
+      canonicalUrl: parsed.href,
+      expectJson: false,
+      fetchUrls: [
+        `https://www.mtggoldfish.com/deck/download/${id}`
+      ]
+    };
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    return {
+      provider: 'raw',
+      label: parsed.hostname,
+      id: '',
+      canonicalUrl: parsed.href,
+      expectJson: false,
+      fetchUrls: [parsed.href]
+    };
+  }
+  return null;
+}
+
+function isLikelyHtmlOrChallenge(text) {
+  const head = String(text || '').trim().slice(0, 320).toLowerCase();
+  return head.startsWith('<!doctype') || head.startsWith('<html') || head.includes('just a moment') || head.includes('cf-browser-verification');
+}
+
+async function fetchTextWithTimeout(url, timeoutMs = 10000) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const resp = await fetch(url, {
+      method: 'GET',
+      signal: controller ? controller.signal : undefined,
+      headers: { Accept: 'application/json, text/plain, */*' }
+    });
+    const text = await resp.text();
+    return { ok: resp.ok, status: resp.status, text };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function fetchDeckResource(targetUrl, expectJson) {
+  const attempts = [
+    { url: targetUrl, viaProxy: false },
+    { url: 'https://corsproxy.io/?url=' + encodeURIComponent(targetUrl), viaProxy: true },
+    { url: 'https://api.allorigins.win/raw?url=' + encodeURIComponent(targetUrl), viaProxy: true }
+  ];
+
+  let lastBlocked = false;
+  let lastStatus = 0;
+
+  for (const att of attempts) {
+    try {
+      const res = await fetchTextWithTimeout(att.url, 10000);
+      lastStatus = res.status;
+      if (res.status === 403 || res.status === 429) {
+        lastBlocked = true;
+        continue;
+      }
+      if (!res.ok || !res.text) continue;
+      if (isLikelyHtmlOrChallenge(res.text)) {
+        lastBlocked = true;
+        continue;
+      }
+      if (expectJson) {
+        try {
+          const data = JSON.parse(res.text);
+          if (data && typeof data === 'object') {
+            return { ok: true, data };
+          }
+        } catch (e) {
+          continue;
+        }
+      } else {
+        return { ok: true, text: res.text };
+      }
+    } catch (e) {
+      // Network or CORS rejection; try next fallback
+    }
+  }
+  return { ok: false, blocked: lastBlocked, status: lastStatus };
+}
+
+function parseArchidektDeckJson(data) {
+  const deckName = (data && data.name) ? String(data.name) : 'Archidekt Deck';
+  const catMeta = new Map();
+  if (Array.isArray(data && data.categories)) {
+    data.categories.forEach(cat => {
+      if (!cat || !cat.name) return;
+      catMeta.set(String(cat.name).toLowerCase(), {
+        includedInDeck: cat.includedInDeck !== false,
+        isPremier: Boolean(cat.isPremier)
+      });
+    });
+  }
+
+  let cardEntries = Array.isArray(data && data.cards) ? data.cards : [];
+  if (!cardEntries.length && Array.isArray(data && data.categories)) {
+    data.categories.forEach(cat => {
+      if (Array.isArray(cat && cat.cards)) {
+        cat.cards.forEach(entry => {
+          cardEntries.push({
+            ...entry,
+            categories: Array.isArray(entry.categories) && entry.categories.length ? entry.categories : [cat.name]
+          });
+        });
+      }
+    });
+  }
+
+  const commanders = [];
+  const mainboard = [];
+  const sideboard = [];
+
+  cardEntries.forEach(entry => {
+    if (!entry || typeof entry !== 'object') return;
+    const qty = Math.max(1, parseInt(entry.quantity, 10) || 1);
+    const cardObj = entry.card || {};
+    const oracle = cardObj.oracleCard || cardObj;
+    const name = String(oracle.name || cardObj.name || entry.name || '').trim();
+    if (!name) return;
+
+    const cats = (Array.isArray(entry.categories) ? entry.categories : [])
+      .map(c => (typeof c === 'string' ? c : (c && c.name) || ''))
+      .filter(Boolean)
+      .map(c => c.toLowerCase());
+
+    const isCommander = cats.some(c => c === 'commander' || (catMeta.get(c) && catMeta.get(c).isPremier));
+    if (isCommander) {
+      commanders.push({ name, qty });
+      return;
+    }
+
+    const isSideboard = cats.includes('sideboard');
+    if (isSideboard) {
+      sideboard.push({ name, qty });
+      return;
+    }
+
+    if (entry.includedInDeck === false) return;
+    if (cats.some(c => c === 'maybeboard' || c === 'considering')) return;
+    if (cats.length > 0 && cats.every(c => catMeta.has(c) && !catMeta.get(c).includedInDeck)) return;
+
+    mainboard.push({ name, qty });
+  });
+
+  return { deckName, commanders, mainboard, sideboard };
+}
+
+function parseMoxfieldDeckJson(data) {
+  const deckName = (data && data.name) ? String(data.name) : 'Moxfield Deck';
+  const extractBoard = (boardObj) => {
+    if (!boardObj || typeof boardObj !== 'object') return [];
+    const cardsMap = (boardObj.cards && typeof boardObj.cards === 'object') ? boardObj.cards : boardObj;
+    const list = Array.isArray(cardsMap) ? cardsMap : Object.values(cardsMap);
+    const out = [];
+    list.forEach(entry => {
+      if (!entry || typeof entry !== 'object') return;
+      const qty = Math.max(1, parseInt(entry.quantity, 10) || 1);
+      const name = String((entry.card && entry.card.name) || entry.name || '').trim();
+      if (name) out.push({ name, qty });
+    });
+    return out;
+  };
+
+  const boards = (data && data.boards && typeof data.boards === 'object') ? data.boards : data;
+  const commanders = extractBoard(boards && boards.commanders);
+  const mainboard = extractBoard(boards && boards.mainboard);
+  const sideboard = extractBoard(boards && boards.sideboard);
+  return { deckName, commanders, mainboard, sideboard };
+}
+
+function formatParsedDeckToText({ commanders, mainboard, sideboard }) {
+  const lines = [];
+  if (commanders && commanders.length) {
+    lines.push('COMMANDER:');
+    commanders.forEach(c => lines.push(`${c.qty || 1} ${c.name}`));
+    lines.push('');
+  }
+  if (mainboard && mainboard.length) {
+    lines.push('Deck');
+    mainboard.forEach(c => lines.push(`${c.qty || 1} ${c.name}`));
+  }
+  if (sideboard && sideboard.length) {
+    lines.push('');
+    lines.push('Sideboard');
+    sideboard.forEach(c => lines.push(`${c.qty || 1} ${c.name}`));
+  }
+  return lines.join('\n').trim();
+}
+
+async function loadDeckFromUrl(rawUrl) {
+  const info = detectDeckUrlProvider(rawUrl);
+  if (!info) {
+    setDeckUrlStatus('error', 'Enter a valid deck link from <strong>Archidekt</strong>, <strong>Moxfield</strong>, <strong>Scryfall</strong>, or <strong>MTGGoldfish</strong>.');
+    return null;
+  }
+
+  const loadBtn = document.getElementById('btnFetchDeckUrl');
+  const submitBtn = document.getElementById('importSubmitBtn');
+  if (loadBtn) loadBtn.disabled = true;
+  if (submitBtn) submitBtn.disabled = true;
+  setDeckUrlStatus('loading', `Fetching deck from <strong>${escapeHtmlStr(info.label)}</strong>...`);
+
+  try {
+    let fetched = null;
+    let wasBlocked = false;
+    for (const url of info.fetchUrls) {
+      const res = await fetchDeckResource(url, info.expectJson);
+      if (res.ok) {
+        fetched = res;
+        break;
+      }
+      if (res.blocked) wasBlocked = true;
+    }
+
+    if (!fetched) {
+      const safeLink = escapeHtmlStr(info.canonicalUrl);
+      const exportHint = info.provider === 'moxfield'
+        ? 'Open the deck, click <strong>More &rarr; Export &rarr; Copy for MTGO / Text</strong>, then paste below.'
+        : (info.provider === 'archidekt'
+          ? 'Make sure the deck is set to <strong>Public</strong>, or open it and use <strong>Extras &rarr; Export Deck</strong>, then paste below.'
+          : 'Make sure the deck link is public, or copy its text export and paste below.');
+      setDeckUrlStatus(
+        'error',
+        `Could not fetch directly from <strong>${escapeHtmlStr(info.label)}</strong>${wasBlocked ? ' (blocked by site CORS/anti-bot protection)' : ''}. ` +
+        `<a href="${safeLink}" target="_blank" rel="noopener noreferrer">Open Deck &nearr;</a> — ${exportHint}`
+      );
+      return null;
+    }
+
+    let formattedText = '';
+    let summaryLabel = info.label;
+    let totalCount = 0;
+
+    if (info.provider === 'archidekt') {
+      const parsed = parseArchidektDeckJson(fetched.data);
+      formattedText = formatParsedDeckToText(parsed);
+      summaryLabel = `${parsed.deckName} (${info.label})`;
+      totalCount = [...parsed.commanders, ...parsed.mainboard, ...parsed.sideboard].reduce((sum, c) => sum + (c.qty || 1), 0);
+    } else if (info.provider === 'moxfield') {
+      const parsed = parseMoxfieldDeckJson(fetched.data);
+      formattedText = formatParsedDeckToText(parsed);
+      summaryLabel = `${parsed.deckName} (${info.label})`;
+      totalCount = [...parsed.commanders, ...parsed.mainboard, ...parsed.sideboard].reduce((sum, c) => sum + (c.qty || 1), 0);
+    } else {
+      formattedText = String(fetched.text || '').trim();
+      const parsedCount = parseDecklist(formattedText);
+      totalCount = [...parsedCount.commanders, ...parsedCount.mainboard, ...parsedCount.sideboard].reduce((sum, c) => sum + (c.qty || 1), 0);
+    }
+
+    if (!formattedText || totalCount === 0) {
+      setDeckUrlStatus('error', `Loaded response from <strong>${escapeHtmlStr(info.label)}</strong>, but no playable cards were found. Verify the deck is public and non-empty.`);
+      return null;
+    }
+
+    const inputEl = document.getElementById('decklistInput');
+    if (inputEl) inputEl.value = formattedText;
+    setDeckUrlStatus('success', `&#10003; Loaded <strong>${escapeHtmlStr(summaryLabel)}</strong> — ${totalCount} card(s) ready to import.`);
+    showToast(`Loaded ${totalCount} cards from ${info.label}.`);
+    return formattedText;
+  } finally {
+    if (loadBtn) loadBtn.disabled = false;
+    if (submitBtn) submitBtn.disabled = false;
+  }
+}
+
 /* Deck Parsing (Supports Commander formats + 60-Card Mainboard/Sideboard formats) */
 function parseDecklist(raw) {
   const fmt = getFmt();
@@ -1845,7 +2209,18 @@ async function fetchScryfallMetadata(uniqueNames, onProgress) {
 }
 
 async function importDeckFromModal() {
-  const raw = document.getElementById('decklistInput').value.trim();
+  const urlInputEl = document.getElementById('deckUrlInput');
+  const deckInputEl = document.getElementById('decklistInput');
+  let raw = deckInputEl ? deckInputEl.value.trim() : '';
+  const suppliedUrl = urlInputEl ? urlInputEl.value.trim() : '';
+
+  if ((!raw && suppliedUrl) || (raw && !raw.includes('\n') && detectDeckUrlProvider(raw))) {
+    const targetUrl = raw && detectDeckUrlProvider(raw) ? raw : suppliedUrl;
+    if (urlInputEl && !suppliedUrl) urlInputEl.value = targetUrl;
+    const loaded = await loadDeckFromUrl(targetUrl);
+    if (!loaded) return;
+    raw = loaded.trim();
+  }
   if (!raw) return;
   const fmt = getFmt();
   const seatIdx = roomMode === 'FISHBOWL'
@@ -3809,8 +4184,9 @@ function openImportModal() {
     ? `Import 100-Card ${fmt.label} Decklist`
     : 'Import 60-Card Decklist (+ Optional 15-Card Sideboard)';
   document.getElementById('importModalHelp').innerHTML = fmt.hasCommander
-    ? 'Paste your plain-text 100-card decklist below or import a <code>.txt</code> file. Separate your <strong>Commander(s)</strong> at the top with a blank line (or prefix with <code>COMMANDER:</code>).'
-    : 'Paste your 60-card mainboard below or import a <code>.txt</code> file. Separate your <strong>15-card Sideboard</strong> with a blank line or a <code>Sideboard</code> header.';
+    ? 'Paste an <strong>Archidekt</strong>, <strong>Moxfield</strong>, <strong>Scryfall</strong>, or <strong>MTGGoldfish</strong> deck URL above, load a <code>.txt</code> file, or paste your 100-card decklist below (separate <strong>Commander(s)</strong> at the top with a blank line or <code>COMMANDER:</code>).'
+    : 'Paste an <strong>Archidekt</strong>, <strong>Moxfield</strong>, <strong>Scryfall</strong>, or <strong>MTGGoldfish</strong> deck URL above, load a <code>.txt</code> file, or paste your 60-card decklist below (separate <strong>Sideboard</strong> with a blank line or <code>Sideboard</code> header).';
+  setDeckUrlStatus('', '');
 
   const sel = document.getElementById('importSeatSelect');
   Array.from(sel.options).forEach((opt, i) => {
@@ -4169,6 +4545,19 @@ function wireControls() {
     });
   }
 
+  bind('btnFetchDeckUrl', () => {
+    const uInput = document.getElementById('deckUrlInput');
+    loadDeckFromUrl(uInput ? uInput.value : '');
+  });
+  const deckUrlInput = document.getElementById('deckUrlInput');
+  if (deckUrlInput) {
+    deckUrlInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        loadDeckFromUrl(deckUrlInput.value);
+      }
+    });
+  }
   bind('btnImportTxtFile', () => {
     const fInput = document.getElementById('deckFileInput');
     if (fInput) fInput.click();
@@ -4177,6 +4566,8 @@ function wireControls() {
   if (deckFileInput) deckFileInput.addEventListener('change', handleDeckTxtFileUpload);
   bind('btnClearDeckInput', () => {
     document.getElementById('decklistInput').value = '';
+    if (deckUrlInput) deckUrlInput.value = '';
+    setDeckUrlStatus('', '');
   });
 
   bind('importSubmitBtn', () => importDeckFromModal());

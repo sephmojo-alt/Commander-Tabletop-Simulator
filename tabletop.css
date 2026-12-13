@@ -697,6 +697,50 @@ button.danger { background: var(--danger); border-color: #ef4444; }
   z-index: 9600;
 }
 .modal-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
+.deck-url-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.deck-url-row input {
+  flex: 1;
+  min-width: 0;
+}
+.deck-url-row button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.deck-url-status {
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 7px 9px;
+  border-radius: 8px;
+  margin-bottom: 8px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.deck-url-status.is-success {
+  background: rgba(6, 78, 59, 0.45);
+  border-color: #10b981;
+  color: #a7f3d0;
+}
+.deck-url-status.is-error {
+  background: rgba(127, 29, 29, 0.45);
+  border-color: #ef4444;
+  color: #fecaca;
+}
+.deck-url-status.is-loading {
+  background: rgba(23, 37, 84, 0.55);
+  border-color: #3b82f6;
+  color: #bfdbfe;
+}
+.deck-url-status a {
+  color: #7dd3fc;
+  font-weight: 700;
+  text-decoration: underline;
+}
 .invite-strip, .diag-strip {
   display: flex;
   flex-wrap: wrap;

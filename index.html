@@ -286,6 +286,11 @@
         <button type="button" class="pill close-modal-btn" data-modal="importModal">&times;</button>
       </div>
       <p id="importModalHelp" style="font-size:12px; color:var(--muted); margin:0 0 8px;"></p>
+      <div class="deck-url-row">
+        <input id="deckUrlInput" type="url" placeholder="Paste Archidekt, Moxfield, Scryfall, or MTGGoldfish deck URL..." autocomplete="off" />
+        <button type="button" id="btnFetchDeckUrl" class="primary">Load URL</button>
+      </div>
+      <div id="deckUrlStatus" class="deck-url-status" style="display:none;"></div>
       <div style="display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
         <select id="importSeatSelect">
           <option value="0">Import to Seat 1</option>
