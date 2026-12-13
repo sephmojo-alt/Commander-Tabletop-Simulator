@@ -2,7 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#070b14" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
@@ -12,7 +16,6 @@
 <body>
   <div id="diagBanner" style="display:none; position:fixed; bottom:0; left:0; right:0; background:#7f1d1d; color:#fecaca; padding:8px 12px; font-size:12px; z-index:99999; text-align:center;"></div>
   <div id="toastBanner" class="toast-banner" style="display:none;"></div>
-  <div id="voiceAudioSink" style="display:none;"></div>
   <div id="cardPreview" class="card-preview" style="display:none;"><img id="cardPreviewImg" src="" alt="Card Preview" /></div>
   <div id="dragGhost" class="drag-ghost" style="display:none;"><img id="dragGhostImg" src="" alt="" /></div>
   <div id="ctxMenu" class="ctx-menu" style="display:none;"></div>
@@ -26,7 +29,10 @@
           <h1 style="margin:0; font-size:20px;">Commander Tabletop Simulator</h1>
           <p style="margin:4px 0 0; color:var(--muted); font-size:12px;">Multiplayer &amp; Solo Tabletop Pod • No Account Required</p>
         </div>
-        <span class="badge live">v28</span>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button type="button" id="btnLobbyFullscreen" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
+          <span class="badge live">v28</span>
+        </div>
       </div>
 
       <div id="netBanner" class="net-banner" style="display:none;"></div>
@@ -105,7 +111,6 @@
           <span id="stagingRoomStatus" class="badge live">LIVE</span>
         </div>
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
-          <button type="button" id="btnStagingVoice" class="pill">🎤 Join Voice</button>
           <button type="button" id="btnCopyInviteCode" class="pill">Copy Code</button>
           <button type="button" id="btnCopyInviteLink" class="primary">Copy Invite Link</button>
         </div>
@@ -149,8 +154,7 @@
         <button type="button" id="btnDrawTop" class="pill">Draw</button>
         <button type="button" id="btnUntapTop" class="pill">Untap All</button>
         <button type="button" id="btnNextTurn" class="success">Next Turn &rarr;</button>
-        <button type="button" id="btnVoiceToggle" class="pill" style="display:none;">🎤 Voice</button>
-        <button type="button" id="btnVoiceMute" class="pill" style="display:none;">🎙️ Mic On</button>
+        <button type="button" id="btnFullscreenToggle" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
         <button type="button" id="btnNewGameReRoll" class="warning" style="display:none;">🎲 New Game / Re-Seat</button>
         <button type="button" id="btnPermissions" class="pill" style="display:none;">🔒 Control &amp; Reveals</button>
         <button type="button" id="btnCreateToken" class="pill">+ Token</button>
@@ -167,7 +171,25 @@
       <button type="button" id="btnControlAlertAction" class="success">Return Control</button>
     </div>
 
-    <main id="podGrid" class="pod-grid"></main>
+    <div id="tableStage" class="table-stage is-landscape">
+      <div id="tablePanOverlays" class="table-pan-overlays" aria-label="Tabletop navigation overlays">
+        <button type="button" id="btnTablePanPrev" class="table-pan-btn pan-primary" aria-label="Move table view left or up" title="Move Left (Portrait) / Up (Landscape)">
+          <span class="pan-arrow" aria-hidden="true">&#9664;</span>
+          <span class="pan-label">Left</span>
+        </button>
+        <button type="button" id="btnTableCenter" class="table-pan-btn pan-center" aria-label="Center table view" title="Center Table View">
+          <span class="pan-arrow" aria-hidden="true">&#8982;</span>
+          <span class="pan-label">Center</span>
+        </button>
+        <button type="button" id="btnTablePanNext" class="table-pan-btn pan-secondary" aria-label="Move table view right or down" title="Move Right (Portrait) / Down (Landscape)">
+          <span class="pan-label">Right</span>
+          <span class="pan-arrow" aria-hidden="true">&#9654;</span>
+        </button>
+      </div>
+      <div id="tableViewport" class="table-viewport">
+        <main id="podGrid" class="pod-grid"></main>
+      </div>
+    </div>
 
     <section id="handDrawer" class="hand-drawer">
       <div class="hand-bar">
@@ -188,9 +210,10 @@
           <button type="button" id="btnShuffleHand" class="pill">Shuffle</button>
           <button type="button" id="btnMillTopHand" class="pill">Mill 1</button>
           <button type="button" id="btnMulliganHand" class="pill">Mulligan 7</button>
+          <button type="button" id="btnToggleHandDrawer" class="pill hand-collapse-btn" aria-expanded="true" aria-controls="handMainRow" title="Collapse or expand hand drawer">&#9662;</button>
         </div>
       </div>
-      <div class="hand-main-row">
+      <div id="handMainRow" class="hand-main-row">
         <div class="hand-scroll-wrap">
           <button type="button" id="btnHandScrollLeft" class="scroll-nav-btn left" aria-label="Scroll Hand Left">&lsaquo;</button>
           <div id="handCards" class="hand-cards"></div>

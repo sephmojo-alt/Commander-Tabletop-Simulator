@@ -130,18 +130,8 @@ let stagingState = {
   players: [] // [{ id, peerId, name, isHost, ready, roll, tieBreak, assignedSeat }]
 };
 
-/* WebRTC PeerJS Voice Channel State */
-const voiceState = {
-  joined: false,
-  muted: false,
-  localStream: null,
-  calls: {},        // remotePeerId -> MediaConnection
-  audioEls: {},     // remotePeerId -> HTMLAudioElement
-  speakingMap: {},  // clientId -> boolean
-  audioCtx: null,
-  localAnalyser: null,
-  meterTimer: null
-};
+let lastOrientationIsPortrait = null;
+let tableCenterTimer = null;
 
 let touchDrag = {
   active: false,
@@ -247,247 +237,294 @@ function showToast(msg) {
   toastTimer = setTimeout(() => { t.style.display = 'none'; }, 3000);
 }
 
-/* Voice Channel (WebRTC Audio via PeerJS) */
-function updateVoiceUI() {
-  const isMulti = isMultiplayerLockedMode();
-  const vBtn = document.getElementById('btnVoiceToggle');
-  const mBtn = document.getElementById('btnVoiceMute');
-  const stgVBtn = document.getElementById('btnStagingVoice');
-
-  if (vBtn) {
-    vBtn.style.display = isMulti ? 'inline-block' : 'none';
-    vBtn.classList.toggle('connected', voiceState.joined);
-    vBtn.textContent = voiceState.joined ? '🟢 In Voice' : '🎤 Voice';
-  }
-  if (mBtn) {
-    mBtn.style.display = (isMulti && voiceState.joined) ? 'inline-block' : 'none';
-    mBtn.classList.toggle('muted', voiceState.muted);
-    mBtn.textContent = voiceState.muted ? '🔇 Muted' : '🎙️ Mic On';
-  }
-  if (stgVBtn) {
-    stgVBtn.style.display = isMulti ? 'inline-block' : 'none';
-    stgVBtn.classList.toggle('connected', voiceState.joined);
-    stgVBtn.textContent = voiceState.joined
-      ? (voiceState.muted ? '🔇 Voice (Muted)' : '🟢 Voice Connected')
-      : '🎤 Join Voice';
-  }
+/* Fullscreen, Orientation Centering, Edge Overlays & Tabletop Drag Panning */
+function isAppFullscreen() {
+  return Boolean(
+    document.fullscreenElement ||
+    document.webkitFullscreenElement ||
+    document.msFullscreenElement
+  );
 }
 
-function attachRemoteAudioStream(remotePeerId, stream) {
-  let audio = voiceState.audioEls[remotePeerId];
-  if (!audio) {
-    audio = document.createElement('audio');
-    audio.autoplay = true;
-    audio.playsInline = true;
-    audio.muted = false;
-    audio.volume = 1.0;
-    const sink = document.getElementById('voiceAudioSink') || document.body;
-    sink.appendChild(audio);
-    voiceState.audioEls[remotePeerId] = audio;
-  }
-  audio.srcObject = stream;
-  audio.muted = false;
-  audio.volume = 1.0;
-  audio.play().catch(() => {
-    const resumeAudio = () => {
-      audio.play().catch(() => {});
-      document.removeEventListener('touchstart', resumeAudio);
-      document.removeEventListener('click', resumeAudio);
-    };
-    document.addEventListener('touchstart', resumeAudio, { once: true });
-    document.addEventListener('click', resumeAudio, { once: true });
+function updateFullscreenUI() {
+  const active = isAppFullscreen();
+  document.body.classList.toggle('is-fullscreen', active);
+  ['btnFullscreenToggle', 'btnLobbyFullscreen'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.classList.toggle('active-pill', active);
+    btn.textContent = active ? '\u2715 Exit Full' : '\u26F6 Fullscreen';
+    btn.title = active ? 'Exit Fullscreen Mode' : 'Enter Fullscreen Mode';
   });
 }
 
-function wireMediaCall(call) {
-  if (!call || !call.peer) return;
-  voiceState.calls[call.peer] = call;
-  call.on('stream', (remoteStream) => {
-    attachRemoteAudioStream(call.peer, remoteStream);
-  });
-  call.on('close', () => {
-    delete voiceState.calls[call.peer];
-    if (voiceState.audioEls[call.peer]) {
-      voiceState.audioEls[call.peer].remove();
-      delete voiceState.audioEls[call.peer];
+async function requestAppFullscreen(silent = false) {
+  if (isAppFullscreen()) {
+    updateFullscreenUI();
+    return true;
+  }
+  const target = document.documentElement;
+  const req = target && (target.requestFullscreen || target.webkitRequestFullscreen || target.msRequestFullscreen);
+  if (typeof req !== 'function') {
+    if (!silent) {
+      showToast('Fullscreen is restricted by this browser. On iOS, use Share -> Add to Home Screen.');
     }
-  });
-}
-
-async function joinVoiceChannel() {
-  if (voiceState.joined) return;
-  if (roomMode !== 'ONLINE') {
-    showToast('Voice channel requires an active Online Multiplayer room.');
-    return;
+    return false;
   }
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    showToast('Microphone access is not supported in this browser.');
-    return;
-  }
-
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      video: false
-    });
-    voiceState.localStream = stream;
-    voiceState.joined = true;
-    voiceState.muted = false;
-
-    // Call all peers currently in the room
-    const knownPeerIds = new Set();
-    connections.forEach(c => { if (c.peer) knownPeerIds.add(c.peer); });
-    stagingState.players.forEach(p => { if (p.peerId && p.peerId !== myPeerId) knownPeerIds.add(p.peerId); });
-
-    const tryPlaceCalls = () => {
-      if (!peer || peer.destroyed || !voiceState.joined || !voiceState.localStream) return;
-      const targets = new Set(knownPeerIds);
-      connections.forEach(c => { if (c.peer) targets.add(c.peer); });
-      stagingState.players.forEach(p => { if (p.peerId && p.peerId !== myPeerId) targets.add(p.peerId); });
-      Object.values(remoteVoiceState).forEach(rv => { if (rv && rv.peerId && rv.peerId !== myPeerId) targets.add(rv.peerId); });
-      targets.forEach(rPeerId => {
-        if (!voiceState.calls[rPeerId]) {
-          const call = peer.call(rPeerId, voiceState.localStream, { metadata: { clientId: localClientId } });
-          wireMediaCall(call);
-        }
-      });
-    };
-
-    if (!peer && typeof Peer !== 'undefined') {
-      try {
-        peer = new Peer(undefined, {
-          host: '0.peerjs.com',
-          port: 443,
-          path: '/',
-          secure: true,
-          config: {
-            iceServers: [
-              { urls: 'stun:stun.l.google.com:19302' },
-              { urls: 'stun:stun1.l.google.com:19302' }
-            ]
-          }
-        });
-        peer.on('open', (id) => {
-          myPeerId = id || '';
-          broadcastVoiceStatus();
-          tryPlaceCalls();
-        });
-        peer.on('call', (incomingCall) => {
-          incomingCall.answer(voiceState.localStream || undefined);
-          wireMediaCall(incomingCall);
-        });
-      } catch (e) {}
-    }
-    tryPlaceCalls();
-
-    startLocalVoiceActivityMonitor(stream);
-    updateVoiceUI();
-    broadcastVoiceStatus();
-    renderStagingLobby();
-    renderPod();
-    showToast('Joined room voice channel.');
+    const result = req.call(target, { navigationUI: 'hide' });
+    if (result && typeof result.then === 'function') await result;
+    updateFullscreenUI();
+    scheduleCenterTableViewport(false);
+    return true;
   } catch (err) {
-    showToast('Could not access microphone: ' + (err.message || 'Permission denied'));
-  }
-}
-
-function leaveVoiceChannel() {
-  if (voiceState.meterTimer) {
-    clearInterval(voiceState.meterTimer);
-    voiceState.meterTimer = null;
-  }
-  if (voiceState.audioCtx) {
-    voiceState.audioCtx.close().catch(() => {});
-    voiceState.audioCtx = null;
-  }
-  Object.values(voiceState.calls).forEach(c => { try { c.close(); } catch (e) {} });
-  voiceState.calls = {};
-  Object.values(voiceState.audioEls).forEach(a => a.remove());
-  voiceState.audioEls = {};
-
-  if (voiceState.localStream) {
-    voiceState.localStream.getTracks().forEach(t => t.stop());
-    voiceState.localStream = null;
-  }
-  voiceState.joined = false;
-  voiceState.muted = false;
-  voiceState.speakingMap[localClientId] = false;
-  updateVoiceUI();
-  broadcastVoiceStatus();
-  renderStagingLobby();
-  renderPod();
-  showToast('Left voice channel.');
-}
-
-function toggleVoiceChannel() {
-  if (voiceState.joined) leaveVoiceChannel();
-  else joinVoiceChannel();
-}
-
-function toggleVoiceMute() {
-  if (!voiceState.joined || !voiceState.localStream) return;
-  voiceState.muted = !voiceState.muted;
-  voiceState.localStream.getAudioTracks().forEach(t => { t.enabled = !voiceState.muted; });
-  if (voiceState.muted) voiceState.speakingMap[localClientId] = false;
-  updateVoiceUI();
-  broadcastVoiceStatus();
-  renderStagingLobby();
-  renderPod();
-}
-
-function startLocalVoiceActivityMonitor(stream) {
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const src = ctx.createMediaStreamSource(stream);
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 256;
-    src.connect(analyser);
-    voiceState.audioCtx = ctx;
-    voiceState.localAnalyser = analyser;
-
-    const buf = new Uint8Array(analyser.frequencyBinCount);
-    voiceState.meterTimer = setInterval(() => {
-      if (!voiceState.joined || voiceState.muted) return;
-      analyser.getByteFrequencyData(buf);
-      let sum = 0;
-      for (let i = 0; i < buf.length; i++) sum += buf[i];
-      const avg = sum / buf.length;
-      const speaking = avg > 16;
-      if (Boolean(voiceState.speakingMap[localClientId]) !== speaking) {
-        voiceState.speakingMap[localClientId] = speaking;
-        broadcastVoiceStatus();
-        updateSpeakingIndicatorsOnly();
+    try {
+      const fallback = req.call(target);
+      if (fallback && typeof fallback.then === 'function') await fallback;
+      updateFullscreenUI();
+      scheduleCenterTableViewport(false);
+      return true;
+    } catch (e) {
+      if (!silent) {
+        showToast('Could not enter fullscreen. Tap Fullscreen again or use Add to Home Screen.');
       }
-    }, 180);
+      return false;
+    }
+  }
+}
+
+async function exitAppFullscreen() {
+  if (!isAppFullscreen()) {
+    updateFullscreenUI();
+    return;
+  }
+  const exitFn = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+  if (typeof exitFn !== 'function') return;
+  try {
+    const res = exitFn.call(document);
+    if (res && typeof res.then === 'function') await res;
   } catch (e) {}
+  updateFullscreenUI();
+  scheduleCenterTableViewport(false);
 }
 
-function broadcastVoiceStatus() {
-  if (roomMode !== 'ONLINE' || !connections.length) return;
-  const payload = {
-    type: 'VOICE_STATUS',
-    clientId: localClientId,
-    peerId: myPeerId,
-    joined: voiceState.joined,
-    muted: voiceState.muted,
-    speaking: Boolean(voiceState.speakingMap[localClientId])
-  };
-  connections.forEach(c => { if (c.open) c.send(payload); });
+function toggleFullscreen() {
+  if (isAppFullscreen()) exitAppFullscreen();
+  else requestAppFullscreen(false);
 }
 
-const remoteVoiceState = {}; // clientId -> { peerId, joined, muted, speaking }
+function isPortraitOrientation() {
+  if (window.matchMedia) {
+    const mq = window.matchMedia('(orientation: portrait)');
+    if (typeof mq.matches === 'boolean') return mq.matches;
+  }
+  return window.innerHeight >= window.innerWidth;
+}
 
-function updateSpeakingIndicatorsOnly() {
-  document.querySelectorAll('[data-voice-client]').forEach(el => {
-    const cid = el.getAttribute('data-voice-client');
-    const st = cid === localClientId
-      ? { joined: voiceState.joined, muted: voiceState.muted, speaking: voiceState.speakingMap[localClientId] }
-      : remoteVoiceState[cid];
-    el.className = 'voice-dot'
-      + (st && st.joined ? (st.muted ? ' muted' : (st.speaking ? ' speaking' : ' live')) : '');
+function updateTablePanOverlayState() {
+  const stage = document.getElementById('tableStage');
+  const vp = document.getElementById('tableViewport');
+  const prevBtn = document.getElementById('btnTablePanPrev');
+  const nextBtn = document.getElementById('btnTablePanNext');
+  const portrait = isPortraitOrientation();
+
+  if (stage) {
+    stage.classList.toggle('is-portrait', portrait);
+    stage.classList.toggle('is-landscape', !portrait);
+  }
+  document.body.classList.toggle('is-portrait', portrait);
+  document.body.classList.toggle('is-landscape', !portrait);
+
+  if (prevBtn) {
+    const arrow = prevBtn.querySelector('.pan-arrow');
+    const label = prevBtn.querySelector('.pan-label');
+    if (arrow) arrow.innerHTML = portrait ? '&#9664;' : '&#9650;';
+    if (label) label.textContent = portrait ? 'Left' : 'Up';
+    prevBtn.setAttribute('aria-label', portrait ? 'Move tabletop left' : 'Move tabletop up');
+    prevBtn.title = portrait ? 'Move Left (Hold to pan)' : 'Move Up (Hold to pan)';
+  }
+  if (nextBtn) {
+    const arrow = nextBtn.querySelector('.pan-arrow');
+    const label = nextBtn.querySelector('.pan-label');
+    if (arrow) arrow.innerHTML = portrait ? '&#9654;' : '&#9660;';
+    if (label) label.textContent = portrait ? 'Right' : 'Down';
+    nextBtn.setAttribute('aria-label', portrait ? 'Move tabletop right' : 'Move tabletop down');
+    nextBtn.title = portrait ? 'Move Right (Hold to pan)' : 'Move Down (Hold to pan)';
+  }
+
+  if (vp && prevBtn && nextBtn) {
+    const maxX = Math.max(0, vp.scrollWidth - vp.clientWidth);
+    const maxY = Math.max(0, vp.scrollHeight - vp.clientHeight);
+    if (portrait) {
+      prevBtn.classList.toggle('is-edge-dim', maxX <= 2 || vp.scrollLeft <= 2);
+      nextBtn.classList.toggle('is-edge-dim', maxX <= 2 || vp.scrollLeft >= maxX - 2);
+    } else {
+      prevBtn.classList.toggle('is-edge-dim', maxY <= 2 || vp.scrollTop <= 2);
+      nextBtn.classList.toggle('is-edge-dim', maxY <= 2 || vp.scrollTop >= maxY - 2);
+    }
+  }
+}
+
+function centerTableViewport(smooth = false) {
+  const vp = document.getElementById('tableViewport');
+  if (!vp) return;
+  const targetLeft = Math.max(0, Math.round((vp.scrollWidth - vp.clientWidth) / 2));
+  const targetTop = Math.max(0, Math.round((vp.scrollHeight - vp.clientHeight) / 2));
+  if (typeof vp.scrollTo === 'function') {
+    vp.scrollTo({ left: targetLeft, top: targetTop, behavior: smooth ? 'smooth' : 'auto' });
+  } else {
+    vp.scrollLeft = targetLeft;
+    vp.scrollTop = targetTop;
+  }
+  updateTablePanOverlayState();
+}
+
+function scheduleCenterTableViewport(smooth = false) {
+  updateTablePanOverlayState();
+  requestAnimationFrame(() => {
+    centerTableViewport(smooth);
+    clearTimeout(tableCenterTimer);
+    tableCenterTimer = setTimeout(() => {
+      centerTableViewport(false);
+    }, 150);
   });
+}
+
+function handleViewportOrientationChange(forceCenter = false) {
+  const nowPortrait = isPortraitOrientation();
+  const changed = lastOrientationIsPortrait !== null && lastOrientationIsPortrait !== nowPortrait;
+  lastOrientationIsPortrait = nowPortrait;
+  updateTablePanOverlayState();
+  if (forceCenter || changed) {
+    scheduleCenterTableViewport(false);
+  }
+}
+
+function bindTablePanButton(btn, direction) {
+  if (!btn) return;
+  let holdTimer = null;
+  let holdInterval = null;
+  let didHold = false;
+
+  const panBy = (deltaPx, smooth) => {
+    const vp = document.getElementById('tableViewport');
+    if (!vp) return;
+    const portrait = isPortraitOrientation();
+    if (smooth && typeof vp.scrollBy === 'function') {
+      vp.scrollBy({
+        left: portrait ? deltaPx : 0,
+        top: portrait ? 0 : deltaPx,
+        behavior: 'smooth'
+      });
+    } else {
+      if (portrait) vp.scrollLeft += deltaPx;
+      else vp.scrollTop += deltaPx;
+    }
+    updateTablePanOverlayState();
+  };
+
+  const stopHold = () => {
+    clearTimeout(holdTimer);
+    clearInterval(holdInterval);
+    holdTimer = null;
+    holdInterval = null;
+  };
+
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    e.stopPropagation();
+    didHold = false;
+    stopHold();
+    holdTimer = setTimeout(() => {
+      didHold = true;
+      holdInterval = setInterval(() => {
+        panBy(direction * 18, false);
+      }, 16);
+    }, 220);
+  });
+
+  btn.addEventListener('pointerup', stopHold);
+  btn.addEventListener('pointerleave', stopHold);
+  btn.addEventListener('pointercancel', stopHold);
+
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (didHold) {
+      didHold = false;
+      return;
+    }
+    const vp = document.getElementById('tableViewport');
+    const step = vp
+      ? Math.max(160, Math.round((isPortraitOrientation() ? vp.clientWidth : vp.clientHeight) * 0.48))
+      : 240;
+    panBy(direction * step, true);
+  });
+}
+
+function initTableViewportDragPan() {
+  const vp = document.getElementById('tableViewport');
+  if (!vp) return;
+
+  const INTERACTIVE_SEL = '.card, button, input, select, textarea, label, a, .zone-pile, .zone-open, .pill, .table-pan-btn, .life-btn, .scroll-nav-btn';
+  let panState = {
+    active: false,
+    dragging: false,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    startLeft: 0,
+    startTop: 0
+  };
+
+  const endPan = () => {
+    if (!panState.active) return;
+    if (panState.pointerId !== null && vp.hasPointerCapture && vp.hasPointerCapture(panState.pointerId)) {
+      try { vp.releasePointerCapture(panState.pointerId); } catch (e) {}
+    }
+    panState.active = false;
+    panState.dragging = false;
+    panState.pointerId = null;
+    vp.classList.remove('is-panning');
+    updateTablePanOverlayState();
+  };
+
+  vp.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch') return;
+    if (e.button !== 0) return;
+    if (e.target && e.target.closest && e.target.closest(INTERACTIVE_SEL)) return;
+    panState = {
+      active: true,
+      dragging: false,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startLeft: vp.scrollLeft,
+      startTop: vp.scrollTop
+    };
+  });
+
+  vp.addEventListener('pointermove', (e) => {
+    if (!panState.active || e.pointerId !== panState.pointerId) return;
+    const dx = e.clientX - panState.startX;
+    const dy = e.clientY - panState.startY;
+    if (!panState.dragging && Math.hypot(dx, dy) > 4) {
+      panState.dragging = true;
+      vp.classList.add('is-panning');
+      if (vp.setPointerCapture) {
+        try { vp.setPointerCapture(e.pointerId); } catch (err) {}
+      }
+    }
+    if (panState.dragging) {
+      e.preventDefault();
+      vp.scrollLeft = panState.startLeft - dx;
+      vp.scrollTop = panState.startTop - dy;
+      updateTablePanOverlayState();
+    }
+  });
+
+  vp.addEventListener('pointerup', endPan);
+  vp.addEventListener('pointercancel', endPan);
+  vp.addEventListener('scroll', updateTablePanOverlayState, { passive: true });
 }
 
 /* Invite Code & URL Deep-Link Helpers */
@@ -671,7 +708,6 @@ function openStagingLobby() {
   document.getElementById('lobby').style.display = 'none';
   document.getElementById('app').style.display = 'none';
   document.getElementById('stagingModal').style.display = 'flex';
-  updateVoiceUI();
   renderStagingLobby();
 }
 
@@ -762,17 +798,12 @@ function renderStagingLobby() {
     }
 
     const isMe = p.id === localClientId;
-    const vSt = isMe
-      ? { joined: voiceState.joined, muted: voiceState.muted, speaking: voiceState.speakingMap[localClientId] }
-      : remoteVoiceState[p.id];
-    const voiceDotClass = vSt && vSt.joined ? (vSt.muted ? 'muted' : (vSt.speaking ? 'speaking' : 'live')) : '';
 
     const row = document.createElement('div');
     row.className = 'staging-player-row' + (p.ready ? ' is-ready' : '');
 
     const leftHtml = `
       <div style="display:flex; align-items:center; gap:8px;">
-        <span class="voice-dot ${voiceDotClass}" data-voice-client="${p.id}" title="Voice status"></span>
         <strong>${p.name}</strong>
         ${isMe ? '<span class="badge">YOU</span>' : ''}
         ${p.isHost ? '<span class="badge live">HOST</span>' : ''}
@@ -977,6 +1008,7 @@ function showTableScreen() {
   document.getElementById('lobby').style.display = 'none';
   document.getElementById('stagingModal').style.display = 'none';
   document.getElementById('app').style.display = 'flex';
+  scheduleCenterTableViewport(false);
 }
 
 function applyModeChrome() {
@@ -996,7 +1028,7 @@ function applyModeChrome() {
   document.getElementById('btnRevealMyHandAll').style.display = isMulti ? 'inline-block' : 'none';
   document.getElementById('btnNewGameReRoll').style.display = canHostNewGame ? 'inline-block' : 'none';
 
-  updateVoiceUI();
+  updateFullscreenUI();
 
   document.querySelectorAll('.focus-seat-btn, .view-seat-btn').forEach(btn => {
     const s = parseInt(btn.getAttribute('data-seat'), 10);
@@ -1053,6 +1085,7 @@ function updateControlAlertBar() {
 }
 
 function launchFishbowl() {
+  if (!isFinePointer()) requestAppFullscreen(true);
   const nameEl = document.getElementById('playerNameInput');
   const customName = nameEl ? nameEl.value.trim() : '';
   mySeat = 0;
@@ -1073,6 +1106,7 @@ function launchFishbowl() {
 }
 
 function launchLocalPod() {
+  if (!isFinePointer()) requestAppFullscreen(true);
   const fmt = getFmt();
   const nameEl = document.getElementById('playerNameInput');
   const seatEl = document.getElementById('seatSelect');
@@ -1347,21 +1381,6 @@ function applyIncomingGameState(msg) {
 function processRoomMessage(msg, sourceConn) {
   if (!msg) return;
 
-  if (msg.type === 'VOICE_STATUS' && msg.clientId) {
-    remoteVoiceState[msg.clientId] = {
-      peerId: msg.peerId,
-      joined: Boolean(msg.joined),
-      muted: Boolean(msg.muted),
-      speaking: Boolean(msg.speaking)
-    };
-    if (msg.joined && msg.peerId && voiceState.joined && voiceState.localStream && peer && !voiceState.calls[msg.peerId]) {
-      const call = peer.call(msg.peerId, voiceState.localStream, { metadata: { clientId: localClientId } });
-      wireMediaCall(call);
-    }
-    updateSpeakingIndicatorsOnly();
-    return;
-  }
-
   if (msg.type === 'JOIN_STAGING' && msg.player && msg.player.id) {
     const maxP = getFmt().maxSeats;
     if (!Array.isArray(stagingState.players)) stagingState.players = [];
@@ -1617,15 +1636,6 @@ async function joinOrHostRoom(isHost, brokerIdx = 0) {
       }
     });
 
-    peer.on('call', (incomingCall) => {
-      if (voiceState.joined && voiceState.localStream) {
-        incomingCall.answer(voiceState.localStream);
-      } else {
-        incomingCall.answer();
-      }
-      wireMediaCall(incomingCall);
-    });
-
     peer.on('connection', (conn) => setupPeerConn(conn, customName));
 
     peer.on('error', (err) => {
@@ -1662,7 +1672,6 @@ function setupPeerConn(conn, localName) {
         conn.send({ type: 'STATE', payload: stripImagesForSync(gameState), turnSeat, turnCount });
       }
     }
-    if (voiceState.joined) broadcastVoiceStatus();
   };
 
   if (conn.open) sendHello();
@@ -2019,6 +2028,7 @@ function setBoardFocus(seatIdx) {
   focusedSeat = seatIdx;
   if (seatIdx !== null) activeSeat = seatIdx;
   renderAll();
+  scheduleCenterTableViewport(false);
 }
 
 function toggleSeatFocus(seatIdx) {
@@ -2740,18 +2750,11 @@ function renderPod() {
     const isTempControlledByMe = isMultiplayerLockedMode() && idx !== mySeat && hasCtrl;
     const isMySeatDelegatedOut = isMine && seat.controlledBy !== null && seat.controlledBy !== mySeat;
 
-    const vSt = isMine
-      ? { joined: voiceState.joined, muted: voiceState.muted, speaking: voiceState.speakingMap[localClientId] }
-      : (seat.ownerId ? remoteVoiceState[seat.ownerId] : null);
-    const voiceDotClass = vSt && vSt.joined ? (vSt.muted ? 'muted' : (vSt.speaking ? 'speaking' : 'live')) : '';
-    const isSpeakingNow = Boolean(vSt && vSt.joined && !vSt.muted && vSt.speaking);
-
     const el = document.createElement('div');
     el.className = 'seat'
       + (turnSeat === idx ? ' active-turn' : '')
       + (isFocused ? ' focused-seat' : '')
       + (isTempControlledByMe ? ' controlled-temp' : '')
-      + (isSpeakingNow ? ' is-speaking' : '')
       + (!hasCtrl ? ' seat-locked' : '');
 
     const focusBtnHtml = roomMode === 'FISHBOWL'
@@ -2762,10 +2765,6 @@ function renderPod() {
 
     const rollTagHtml = (isMultiplayerLockedMode() && seat.seatingRoll)
       ? `<span style="font-size:10px; color:#fde047;" title="Seating High Roll">&#127922;${seat.seatingRoll}</span>`
-      : '';
-
-    const voiceDotHtml = (isMultiplayerLockedMode() && seat.ownerId)
-      ? `<span class="voice-dot ${voiceDotClass}" data-voice-client="${seat.ownerId}" title="Voice channel status"></span>`
       : '';
 
     let statusBadgeHtml = '';
@@ -2819,7 +2818,6 @@ function renderPod() {
     el.innerHTML = `
       <div class="seat-header">
         <div class="seat-name">
-          ${voiceDotHtml}
           <span>S${idx + 1}: ${seat.name}</span>
           ${rollTagHtml}
           ${statusBadgeHtml}
@@ -3041,6 +3039,7 @@ function renderPod() {
       else miscLane.appendChild(cardEl);
     });
   });
+  updateTablePanOverlayState();
 }
 
 function renderFloatingMana(seat, controllable) {
@@ -3828,10 +3827,30 @@ document.addEventListener('click', (e) => {
 });
 
 window.addEventListener('resize', () => {
+  handleViewportOrientationChange(false);
   if (!librarySearchCtxState.open) return;
   const libMenu = document.getElementById('librarySearchCtxMenu');
   if (!libMenu || libMenu.style.display === 'none') return;
   clampContextMenuToViewport(libMenu, librarySearchCtxState.lastX, librarySearchCtxState.lastY, 8);
+});
+
+window.addEventListener('orientationchange', () => {
+  handleViewportOrientationChange(true);
+});
+
+if (screen && screen.orientation && typeof screen.orientation.addEventListener === 'function') {
+  screen.orientation.addEventListener('change', () => {
+    handleViewportOrientationChange(true);
+  });
+}
+
+document.addEventListener('fullscreenchange', () => {
+  updateFullscreenUI();
+  scheduleCenterTableViewport(false);
+});
+document.addEventListener('webkitfullscreenchange', () => {
+  updateFullscreenUI();
+  scheduleCenterTableViewport(false);
 });
 
 function showPreview(src) {
@@ -4156,23 +4175,30 @@ function wireControls() {
   bind('btnLaunchLocal', () => launchLocalPod());
   const rcInput = document.getElementById('roomCodeInput');
   if (rcInput) rcInput.addEventListener('input', syncLobbyInviteUiState);
-  bind('btnJoinRoom', () => joinOrHostRoom(false));
-  bind('btnHostRoom', () => joinOrHostRoom(true));
+  bind('btnJoinRoom', () => {
+    if (!isFinePointer()) requestAppFullscreen(true);
+    joinOrHostRoom(false);
+  });
+  bind('btnHostRoom', () => {
+    if (!isFinePointer()) requestAppFullscreen(true);
+    joinOrHostRoom(true);
+  });
   bind('btnCopyInviteCode', () => copyInviteCodeOnly());
   bind('btnCopyInviteLink', () => copyInviteLink());
-  bind('btnStagingVoice', () => toggleVoiceChannel());
-  bind('btnVoiceToggle', () => toggleVoiceChannel());
-  bind('btnVoiceMute', () => toggleVoiceMute());
+  bind('btnFullscreenToggle', () => toggleFullscreen());
+  bind('btnLobbyFullscreen', () => toggleFullscreen());
   bind('roomBadge', () => {
     if (isMultiplayerLockedMode() && roomCode) copyInviteCodeOnly();
   });
-  bind('btnRollAndSeatNow', () => executeMultiplayerSeatingRoll());
+  bind('btnRollAndSeatNow', () => {
+    if (!isFinePointer()) requestAppFullscreen(true);
+    executeMultiplayerSeatingRoll();
+  });
   bind('btnNewGameReRoll', () => hostStartNewGameReset());
   bind('btnRetryPeerConn', () => {
     joinOrHostRoom(isRoomHost);
   });
   bind('btnLeaveStaging', () => {
-    leaveVoiceChannel();
     teardownNetworkConnections();
     document.getElementById('stagingModal').style.display = 'none';
     document.getElementById('lobby').style.display = 'flex';
@@ -4306,6 +4332,27 @@ function wireControls() {
 
   bindScrollButton(document.getElementById('btnHandScrollLeft'), () => document.getElementById('handCards'), -1);
   bindScrollButton(document.getElementById('btnHandScrollRight'), () => document.getElementById('handCards'), 1);
+
+  bindTablePanButton(document.getElementById('btnTablePanPrev'), -1);
+  bindTablePanButton(document.getElementById('btnTablePanNext'), 1);
+  bind('btnTableCenter', () => centerTableViewport(true));
+  initTableViewportDragPan();
+
+  const toggleHandBtn = document.getElementById('btnToggleHandDrawer');
+  if (toggleHandBtn) {
+    toggleHandBtn.addEventListener('click', () => {
+      const drawer = document.getElementById('handDrawer');
+      if (!drawer) return;
+      const collapsed = drawer.classList.toggle('is-collapsed');
+      toggleHandBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      toggleHandBtn.innerHTML = collapsed ? '&#9652;' : '&#9662;';
+      updateTablePanOverlayState();
+    });
+  }
+
+  lastOrientationIsPortrait = isPortraitOrientation();
+  updateFullscreenUI();
+  updateTablePanOverlayState();
 
   const handDrawer = document.getElementById('handDrawer');
   if (handDrawer) {
