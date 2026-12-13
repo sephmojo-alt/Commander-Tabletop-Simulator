@@ -11,7 +11,7 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>Commander Tabletop Simulator</title>
-  <link rel="stylesheet" href="./tabletop.css?v=29" />
+  <link rel="stylesheet" href="./tabletop.css?v=30" />
 </head>
 <body>
   <div id="diagBanner" style="display:none; position:fixed; bottom:0; left:0; right:0; background:#7f1d1d; color:#fecaca; padding:8px 12px; font-size:12px; z-index:99999; text-align:center;"></div>
@@ -32,7 +32,7 @@
         <div class="lobby-header-actions">
           <span id="deviceProfileBadge" class="badge" style="display:none;">Desktop</span>
           <button type="button" id="btnLobbyFullscreen" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
-          <span class="badge live">v29</span>
+          <span class="badge live">v30</span>
         </div>
       </div>
 
@@ -344,6 +344,34 @@
     </div>
   </div>
 
+  <!-- Look at Top X Library Modal -->
+  <div id="lookTopXModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-card-sm">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+        <h3 id="lookTopXTitle" style="margin:0; font-size:15px;">Look at Top X Cards</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="lookTopXModal">&times;</button>
+      </div>
+      <p id="lookTopXSub" class="look-top-sub">Choose how many cards from the top of your library to view.</p>
+      <div id="lookTopPresets" class="look-top-presets">
+        <button type="button" class="pill look-top-preset-btn" data-top-count="1">Top 1</button>
+        <button type="button" class="pill look-top-preset-btn" data-top-count="3">Top 3</button>
+        <button type="button" class="pill look-top-preset-btn" data-top-count="4">Top 4</button>
+        <button type="button" class="pill look-top-preset-btn" data-top-count="5">Top 5</button>
+        <button type="button" class="pill look-top-preset-btn" data-top-count="7">Top 7</button>
+        <button type="button" class="pill look-top-preset-btn" data-top-count="10">Top 10</button>
+      </div>
+      <div class="look-top-stepper">
+        <button type="button" id="btnLookTopDec" class="look-top-step-btn" aria-label="Decrease card count">&minus;</button>
+        <input id="lookTopXInput" type="number" min="1" max="99" value="5" inputmode="numeric" aria-label="Number of top cards" />
+        <button type="button" id="btnLookTopInc" class="look-top-step-btn" aria-label="Increase card count">+</button>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+        <button type="button" class="pill close-modal-btn" data-modal="lookTopXModal">Cancel</button>
+        <button type="button" id="btnLookTopConfirm" class="primary">Look at Top 5</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Permissions / Delegation Modal -->
   <div id="permModal" class="modal-backdrop" style="display:none;">
     <div class="modal-card modal-card-md">
@@ -401,6 +429,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=29"></script>
+  <script type="module" src="./app.js?v=30"></script>
 </body>
 </html>

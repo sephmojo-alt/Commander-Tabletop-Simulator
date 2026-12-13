@@ -734,9 +734,63 @@ button.danger { background: var(--danger); border-color: #ef4444; }
   z-index: 9600;
 }
 .modal-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
+.modal-card-sm { max-width: 390px; width: 92%; }
 .modal-card-md { max-width: 540px; width: 94%; }
 .modal-card-import { max-width: 560px; width: 94%; }
 .zone-modal-card { max-width: 840px; width: 97%; max-height: 90vh; display: flex; flex-direction: column; }
+
+/* Look at Top X In-App Modal */
+.look-top-sub {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0 0 12px;
+  line-height: 1.4;
+}
+.look-top-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.look-top-preset-btn {
+  flex: 1 1 auto;
+  justify-content: center;
+  min-width: 58px;
+}
+.look-top-preset-btn:hover:not(:disabled) {
+  background: rgba(37, 99, 235, 0.28);
+  border-color: #60a5fa;
+  color: #fff;
+}
+.look-top-stepper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.look-top-step-btn {
+  width: 38px;
+  height: 36px;
+  padding: 0;
+  font-size: 18px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.look-top-step-btn:hover:not(:disabled) {
+  background: var(--primary);
+  border-color: #60a5fa;
+  color: #fff;
+}
+#lookTopXInput {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 800;
+}
 .deck-url-row {
   display: flex;
   align-items: center;
@@ -1368,6 +1422,7 @@ body.device-desktop .mana-adj-btn {
   height: calc(24px * var(--ui-scale));
   font-size: calc(12.5px * var(--ui-scale));
 }
+body.device-desktop .modal-card-sm { max-width: min(92vw, calc(410px * var(--ui-scale))); padding: calc(16px * var(--ui-scale)) calc(18px * var(--ui-scale)); }
 body.device-desktop .modal-card-md { max-width: min(92vw, calc(600px * var(--ui-scale))); padding: calc(16px * var(--ui-scale)) calc(18px * var(--ui-scale)); }
 body.device-desktop .modal-card-import { max-width: min(92vw, calc(660px * var(--ui-scale))); padding: calc(16px * var(--ui-scale)) calc(18px * var(--ui-scale)); }
 body.device-desktop .zone-modal-card { max-width: min(94vw, calc(900px * var(--ui-scale))); width: 92%; max-height: 90vh; }

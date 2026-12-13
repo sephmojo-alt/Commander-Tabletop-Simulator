@@ -1,4 +1,4 @@
-import { createFirebaseRoomBridge } from './firebase-bridge.js?v=29';
+import { createFirebaseRoomBridge } from './firebase-bridge.js?v=30';
 
 let __fbRoomBridge = null;
 let __fbBoundCode = '';
@@ -107,6 +107,7 @@ let myPeerId = '';
 let connections = [];
 let draggedCardInfo = null;
 let currentZoneModal = { seatIdx: 0, zone: 'library', limit: null };
+let lookTopXModalState = { seatIdx: 0, maxCount: 1 };
 let librarySearchCtxState = {
   open: false,
   mode: 'card',
@@ -2767,7 +2768,24 @@ function createToken(seatIdx) {
   broadcastState();
 }
 
+function syncLookTopXButtonLabel() {
+  const input = document.getElementById('lookTopXInput');
+  const confirmBtn = document.getElementById('btnLookTopConfirm');
+  const decBtn = document.getElementById('btnLookTopDec');
+  const incBtn = document.getElementById('btnLookTopInc');
+  if (!input) return;
+  const max = Math.max(1, lookTopXModalState.maxCount || 1);
+  let val = parseInt(input.value, 10);
+  if (!Number.isFinite(val)) val = 1;
+  const clamped = Math.max(1, Math.min(max, val));
+  if (confirmBtn) confirmBtn.textContent = clamped === 1 ? 'Look at Top Card' : `Look at Top ${clamped}`;
+  if (decBtn) decBtn.disabled = clamped <= 1;
+  if (incBtn) incBtn.disabled = clamped >= max;
+}
+
 function lookAtTopXCards(seatIdx, defaultCount = 5) {
+  hidePreview();
+  closeLibrarySearchContextMenu(false);
   if (!canViewDeck(seatIdx)) {
     const s = gameState.seats[seatIdx];
     showToast(`🔒 ${s ? s.name : 'This seat'}'s library is private unless they grant visibility or temporary control.`);
@@ -2778,14 +2796,58 @@ function lookAtTopXCards(seatIdx, defaultCount = 5) {
     showToast(`${seat ? seat.name : 'Seat'}'s library is empty.`);
     return;
   }
-  const raw = prompt(`Look at how many top cards of ${seat.name}'s library? (1–${seat.library.length})`, String(Math.min(defaultCount, seat.library.length)));
-  if (raw === null) return;
-  const n = parseInt(raw.trim(), 10);
-  if (!Number.isFinite(n) || n < 1) {
+
+  const maxCount = seat.library.length;
+  const initial = Math.max(1, Math.min(defaultCount, maxCount));
+  lookTopXModalState = { seatIdx, maxCount };
+
+  const titleEl = document.getElementById('lookTopXTitle');
+  const subEl = document.getElementById('lookTopXSub');
+  const input = document.getElementById('lookTopXInput');
+  if (titleEl) titleEl.textContent = `${seat.name} — Look at Top X Cards`;
+  if (subEl) subEl.textContent = `Library has ${maxCount} card${maxCount === 1 ? '' : 's'}. Pick a quick preset or enter any number (1–${maxCount}).`;
+  if (input) {
+    input.min = '1';
+    input.max = String(maxCount);
+    input.value = String(initial);
+  }
+  document.querySelectorAll('.look-top-preset-btn').forEach(btn => {
+    const c = parseInt(btn.getAttribute('data-top-count'), 10) || 1;
+    btn.disabled = c > maxCount;
+    btn.classList.toggle('active-pill', c === initial);
+  });
+  syncLookTopXButtonLabel();
+
+  const modal = document.getElementById('lookTopXModal');
+  if (modal) {
+    modal.style.display = 'flex';
+    if (input) {
+      requestAnimationFrame(() => {
+        input.focus();
+        input.select();
+      });
+    }
+  }
+}
+
+function confirmLookTopX(explicitCount = null) {
+  const { seatIdx, maxCount } = lookTopXModalState;
+  const input = document.getElementById('lookTopXInput');
+  const rawVal = explicitCount !== null ? explicitCount : (input ? parseInt(input.value, 10) : 1);
+  if (!Number.isFinite(rawVal) || rawVal < 1) {
     showToast('Enter a valid number of cards (1 or more).');
     return;
   }
-  openZoneModal(seatIdx, 'library', Math.min(n, seat.library.length));
+  const seat = gameState.seats[seatIdx];
+  const liveMax = (seat && Array.isArray(seat.library)) ? seat.library.length : maxCount;
+  if (!liveMax) {
+    closeModal('lookTopXModal');
+    showToast(`${seat ? seat.name : 'Seat'}'s library is empty.`);
+    return;
+  }
+  const count = Math.max(1, Math.min(rawVal, liveMax));
+  closeModal('lookTopXModal');
+  openZoneModal(seatIdx, 'library', count);
 }
 
 function scryTopCards() {
@@ -4720,6 +4782,48 @@ function wireControls() {
       }
     });
   }
+  const lookTopXModalEl = document.getElementById('lookTopXModal');
+  if (lookTopXModalEl) {
+    lookTopXModalEl.addEventListener('click', (e) => {
+      if (e.target === lookTopXModalEl) closeModal('lookTopXModal');
+    });
+  }
+  const lookTopInput = document.getElementById('lookTopXInput');
+  if (lookTopInput) {
+    lookTopInput.addEventListener('input', () => {
+      const val = parseInt(lookTopInput.value, 10);
+      document.querySelectorAll('.look-top-preset-btn').forEach(btn => {
+        btn.classList.toggle('active-pill', parseInt(btn.getAttribute('data-top-count'), 10) === val);
+      });
+      syncLookTopXButtonLabel();
+    });
+    lookTopInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        confirmLookTopX();
+      }
+    });
+  }
+  bind('btnLookTopDec', () => {
+    if (!lookTopInput) return;
+    const cur = parseInt(lookTopInput.value, 10) || 1;
+    lookTopInput.value = String(Math.max(1, cur - 1));
+    lookTopInput.dispatchEvent(new Event('input'));
+  });
+  bind('btnLookTopInc', () => {
+    if (!lookTopInput) return;
+    const max = Math.max(1, lookTopXModalState.maxCount || 1);
+    const cur = parseInt(lookTopInput.value, 10) || 1;
+    lookTopInput.value = String(Math.min(max, cur + 1));
+    lookTopInput.dispatchEvent(new Event('input'));
+  });
+  bind('btnLookTopConfirm', () => confirmLookTopX());
+  document.querySelectorAll('.look-top-preset-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const count = parseInt(btn.getAttribute('data-top-count'), 10) || 1;
+      confirmLookTopX(count);
+    });
+  });
 
   bind('btnReclaimOwnSeat', () => {
     returnControlOfSeat(mySeat);
@@ -4879,6 +4983,12 @@ document.addEventListener('keydown', (e) => {
   }
 
   if (e.key === 'Escape') {
+    const lookTopModal = document.getElementById('lookTopXModal');
+    if (lookTopModal && lookTopModal.style.display === 'flex') {
+      e.preventDefault();
+      closeModal('lookTopXModal');
+      return;
+    }
     const zoomModal = document.getElementById('cardZoomModal');
     if (zoomModal && zoomModal.style.display === 'flex') {
       e.preventDefault();
