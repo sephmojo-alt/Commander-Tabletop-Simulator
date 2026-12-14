@@ -11,12 +11,15 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>Commander Tabletop Simulator</title>
-  <link rel="stylesheet" href="./tabletop.css?v=44" />
+  <link rel="stylesheet" href="./tabletop.css?v=45" />
 </head>
 <body>
   <div id="diagBanner" style="display:none; position:fixed; bottom:0; left:0; right:0; background:#7f1d1d; color:#fecaca; padding:8px 12px; font-size:12px; z-index:99999; text-align:center;"></div>
   <div id="toastBanner" class="toast-banner" style="display:none;"></div>
-  <div id="cardPreview" class="card-preview" style="display:none;"><img id="cardPreviewImg" src="" alt="Card Preview" /></div>
+  <div id="cardPreview" class="card-preview" style="display:none;">
+    <img id="cardPreviewImg" src="" alt="Card Preview" />
+    <div id="cardPreviewMeta" class="card-preview-meta" style="display:none;"></div>
+  </div>
   <div id="dragGhost" class="drag-ghost" style="display:none;"><img id="dragGhostImg" src="" alt="" /></div>
   <div id="ctxMenu" class="ctx-menu" style="display:none;"></div>
   <div id="librarySearchCtxMenu" class="ctx-menu library-search-ctx-menu" role="menu" aria-label="Library search actions" aria-hidden="true" style="display:none;"></div>
@@ -36,6 +39,7 @@
     <div class="lib-ctx-group-label">Display</div>
     <button type="button" id="btnFullscreenToggle" class="lib-ctx-item" role="menuitem" title="Toggle Fullscreen Mode"><span>&#x26F6; Enter Fullscreen</span><span class="lib-ctx-meta">View</span></button>
     <button type="button" id="btnToggleSound" class="lib-ctx-item" role="menuitem" title="Toggle MTGO-style audio cues"><span>&#128266; Sound Cues</span><span id="soundToggleMeta" class="lib-ctx-meta">On</span></button>
+    <button type="button" id="btnToggleAutoTriggers" class="lib-ctx-item" role="menuitem" title="Toggle automatic Oracle text trigger detection"><span>&#129302; Auto-Triggers</span><span id="autoTriggersMeta" class="lib-ctx-meta">On</span></button>
     <div class="lib-ctx-sep" role="separator"></div>
     <div class="lib-ctx-group-label">Session</div>
     <button type="button" id="btnNewGameReRoll" class="lib-ctx-item" role="menuitem" style="display:none;"><span>&#127922; New Game / Re-Seat</span></button>
@@ -54,7 +58,7 @@
         <div class="lobby-header-actions">
           <span id="deviceProfileBadge" class="badge" style="display:none;">Desktop</span>
           <button type="button" id="btnLobbyFullscreen" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
-          <span class="badge live">v44</span>
+          <span class="badge live">v45</span>
         </div>
       </div>
 
@@ -190,6 +194,7 @@
         <button type="button" id="btnRollDice" class="pill" title="Click to Roll • Right-click (or hold) to change die type">🎲 d20</button>
         <button type="button" id="btnUndo" class="pill" disabled title="Undo last action (Ctrl+Z)">&#8617; Undo</button>
         <button type="button" id="btnToggleStack" class="pill" title="Show or hide The Stack panel">&#128218; Stack (0)</button>
+        <button type="button" id="btnOpenLayers" class="pill" title="Inspect or add CR 613 Layer continuous effects">&#10024; Layers (0)</button>
         <button type="button" id="btnCmdDmg" class="pill">Cmd Dmg</button>
         <button type="button" id="btnToggleActivityBar" class="pill" style="display:none;" title="Show or hide live session activity log">&#128203; Log</button>
         <button type="button" id="btnSettingsMenu" class="pill gear-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="tableSettingsMenu" title="Table Settings, Import, Fullscreen, Reset &amp; Leave">&#9881;</button>
@@ -252,6 +257,16 @@
           </div>
         </div>
         <div id="stackList" class="stack-list"></div>
+      </aside>
+      <aside id="triggerQueuePanel" class="trigger-queue-panel" style="display:none;" aria-label="Detected Triggers (APNAP)">
+        <div class="trigger-queue-header">
+          <strong id="triggerQueueTitle">&#9889; Triggers Detected (0)</strong>
+          <div class="stack-panel-header-actions">
+            <button type="button" id="btnStackAllTriggers" class="primary" title="Push all queued triggers onto The Stack in APNAP order">Stack All (APNAP)</button>
+            <button type="button" id="btnDismissAllTriggers" class="pill" title="Dismiss all pending trigger suggestions">Dismiss</button>
+          </div>
+        </div>
+        <div id="triggerQueueList" class="trigger-queue-list"></div>
       </aside>
       <div id="cardRevealPopup" class="card-reveal-popup" style="display:none;"></div>
     </div>
@@ -780,6 +795,66 @@
     </div>
   </div>
 
+  <!-- Combat Damage Resolution Modal -->
+  <div id="combatDamageModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-card-md">
+      <div class="modal-header">
+        <h3 class="modal-title">&#128165; Resolve Combat Damage</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="combatDamageModal">&times;</button>
+      </div>
+      <p class="look-top-sub">Calculated with CR rules: First/Double Strike steps, Trample, Deathtouch, Lifelink, Infect/Toxic, Commander Damage, Planeswalker loyalty, and State-Based Actions.</p>
+      <div id="combatDamageWarnings" class="combat-dmg-warnings" style="display:none;"></div>
+      <div id="combatDamagePreview" class="combat-dmg-preview"></div>
+      <div class="modal-footer space-between">
+        <button type="button" class="pill close-modal-btn" data-modal="combatDamageModal">Cancel</button>
+        <button type="button" id="btnApplyCombatDamage" class="danger">Apply Combat Damage</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CR 613 Continuous Effects & Layering Modal -->
+  <div id="continuousEffectsModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-card-md layers-modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title">&#10024; Continuous Effects &amp; CR 613 Layers</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="continuousEffectsModal">&times;</button>
+      </div>
+      <p class="look-top-sub">Auto-detected static effects (Layers 4&ndash;7) and manual overrides. Toggle any effect on/off or add a custom continuous effect.</p>
+      <div id="layersEffectsList" class="layers-effects-list"></div>
+      <div class="layers-add-box">
+        <div class="field-label" style="margin-bottom:4px;">+ Add Manual Continuous Effect</div>
+        <div class="layers-form-grid">
+          <select id="layerEffectKindSelect">
+            <option value="l7c_mod">Layer 7c: P/T Buff/Debuff (+X/+Y)</option>
+            <option value="l7b_set">Layer 7b: Set Base P/T (X/Y)</option>
+            <option value="l6_kw">Layer 6: Grant Keyword(s)</option>
+            <option value="l6_lose">Layer 6: Lose All Abilities</option>
+            <option value="l4_moon">Layer 4: Nonbasic Lands &rarr; Mountains</option>
+            <option value="l7d_switch">Layer 7d: Switch P/T</option>
+          </select>
+          <select id="layerEffectScopeSelect">
+            <option value="your_creatures">Creatures You Control</option>
+            <option value="all_creatures">All Creatures</option>
+            <option value="opponent_creatures">Opponents' Creatures</option>
+            <option value="nonbasic_lands">Nonbasic Lands</option>
+          </select>
+          <input id="layerEffectValueInput" type="text" placeholder="e.g. +2/+2, 1/1, or Flying, Haste" value="+1/+1" maxlength="40" />
+          <input id="layerEffectSubtypeInput" type="text" placeholder="Optional subtype (e.g. Elf, Goblin)" maxlength="24" />
+        </div>
+        <div class="layers-form-footer">
+          <select id="layerEffectDurationSelect" style="width:auto;">
+            <option value="eot">Until End of Turn</option>
+            <option value="permanent">Permanent (until removed)</option>
+          </select>
+          <button type="button" id="btnAddManualLayerEffect" class="primary">+ Add Effect</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="primary close-modal-btn" data-modal="continuousEffectsModal">Done</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Card Zoom Modal -->
   <div id="cardZoomModal" class="modal-backdrop" style="display:none;">
     <div style="position:relative; max-width:92vw; max-height:90vh;">
@@ -788,6 +863,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=44"></script>
+  <script type="module" src="./app.js?v=45"></script>
 </body>
 </html>

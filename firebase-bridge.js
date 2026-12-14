@@ -168,6 +168,10 @@ function sanitizeStackForFirebase(rawStack, rules) {
         controllerSeat,
         sourceZone: typeof item.sourceZone === 'string' ? item.sourceZone : 'hand',
         targetLabel: typeof item.targetLabel === 'string' ? item.targetLabel.slice(0, 80) : '',
+        oracleText: typeof item.oracleText === 'string' ? item.oracleText.slice(0, 500) : '',
+        optional: Boolean(item.optional),
+        sourceCardId: item.sourceCardId ? sanitizeFirebaseKey(item.sourceCardId) : null,
+        quickEffects: toCleanArray(item.quickEffects).slice(0, 6).map(qe => (qe && typeof qe === 'object' ? stripUndefinedDeep(qe) : null)).filter(Boolean),
         card: item.card ? sanitizeCardForFirebase(item.card, rules) : null
       };
     })
@@ -225,6 +229,40 @@ function sanitizeLastRevealForFirebase(rawRev, rules) {
   };
 }
 
+function sanitizeContinuousEffectsForFirebase(rawEffects, rules) {
+  return toCleanArray(rawEffects)
+    .slice(0, 40)
+    .map(e => {
+      if (!e || typeof e !== 'object') return null;
+      const id = sanitizeFirebaseKey(e.id);
+      if (!id) return null;
+      const layer = [4, 5, 6, 7].includes(Number(e.layer)) ? Number(e.layer) : 7;
+      return {
+        id,
+        layer,
+        sublayer: typeof e.sublayer === 'string' ? e.sublayer.slice(0, 8) : (layer === 7 ? '7c' : ''),
+        scope: typeof e.scope === 'string' ? e.scope.slice(0, 32) : 'your_creatures',
+        subtype: e.subtype ? String(e.subtype).slice(0, 28) : null,
+        sourceName: String(e.sourceName || 'Continuous Effect').slice(0, 60),
+        sourceSeat: Number.isInteger(e.sourceSeat) && e.sourceSeat >= 0 && e.sourceSeat < rules.maxSeats ? e.sourceSeat : 0,
+        summary: String(e.summary || '').slice(0, 120),
+        duration: e.duration === 'eot' ? 'eot' : 'permanent',
+        enabled: e.enabled !== false,
+        timestamp: Number(e.timestamp) || 0,
+        removeAllAbilities: Boolean(e.removeAllAbilities),
+        addKeywords: toCleanArray(e.addKeywords).map(k => String(k).slice(0, 24)).slice(0, 8),
+        setPower: Number.isFinite(Number(e.setPower)) ? Math.trunc(Number(e.setPower)) : null,
+        setToughness: Number.isFinite(Number(e.setToughness)) ? Math.trunc(Number(e.setToughness)) : null,
+        modPower: Number.isFinite(Number(e.modPower)) ? Math.trunc(Number(e.modPower)) : 0,
+        modToughness: Number.isFinite(Number(e.modToughness)) ? Math.trunc(Number(e.modToughness)) : 0,
+        setSubtype: e.setSubtype ? String(e.setSubtype).slice(0, 24) : null,
+        addSubtype: e.addSubtype ? String(e.addSubtype).slice(0, 24) : null,
+        addType: e.addType ? String(e.addType).slice(0, 24) : null
+      };
+    })
+    .filter(Boolean);
+}
+
 function sanitizeCardForFirebase(card, rules) {
   if (!card || typeof card !== 'object') return null;
   const img = typeof card.img === 'string' && !card.img.startsWith('data:') ? card.img : '';
@@ -241,6 +279,16 @@ function sanitizeCardForFirebase(card, rules) {
     backImg,
     backName: typeof card.backName === 'string' ? card.backName.slice(0, 80) : '',
     backTypeLine: typeof card.backTypeLine === 'string' ? card.backTypeLine.slice(0, 100) : '',
+    backOracleText: typeof card.backOracleText === 'string' ? card.backOracleText.slice(0, 900) : '',
+    backPower: card.backPower !== undefined && card.backPower !== null ? String(card.backPower).slice(0, 8) : '',
+    backToughness: card.backToughness !== undefined && card.backToughness !== null ? String(card.backToughness).slice(0, 8) : '',
+    oracleText: typeof card.oracleText === 'string' ? card.oracleText.slice(0, 900) : '',
+    manaCost: typeof card.manaCost === 'string' ? card.manaCost.slice(0, 40) : '',
+    basePower: card.basePower !== undefined && card.basePower !== null ? String(card.basePower).slice(0, 8) : '',
+    baseToughness: card.baseToughness !== undefined && card.baseToughness !== null ? String(card.baseToughness).slice(0, 8) : '',
+    baseLoyalty: card.baseLoyalty !== undefined && card.baseLoyalty !== null ? String(card.baseLoyalty).slice(0, 8) : '',
+    keywords: toCleanArray(card.keywords).map(k => String(k).slice(0, 28)).slice(0, 14),
+    colors: toCleanArray(card.colors).map(c => String(c).slice(0, 2)).slice(0, 6),
     transformed: Boolean(card.transformed),
     faceDown: Boolean(card.faceDown),
     faceDownKind: typeof card.faceDownKind === 'string' ? card.faceDownKind.slice(0, 24) : '',
@@ -314,8 +362,10 @@ export function sanitizeGameStateForFirebase(payload, fallbackFormat = 'EDH4') {
   const targets = sanitizeTargetsForFirebase(payload.targets, rules);
   const priority = sanitizePriorityForFirebase(payload.priority, rules);
   const lastReveal = sanitizeLastRevealForFirebase(payload.lastReveal, rules);
+  const continuousEffects = sanitizeContinuousEffectsForFirebase(payload.continuousEffects, rules);
+  const disabledEffectIds = toCleanArray(payload.disabledEffectIds).map(sanitizeFirebaseKey).filter(Boolean).slice(0, 60);
 
-  return { format: rules.id, seats, phaseIdx, combat, stack, targets, priority, lastReveal };
+  return { format: rules.id, seats, phaseIdx, combat, stack, targets, priority, lastReveal, continuousEffects, disabledEffectIds };
 }
 
 function normalizeTurnValues(turnSeat, turnCount, formatId) {
