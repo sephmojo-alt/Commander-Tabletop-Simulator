@@ -3,6 +3,7 @@
 // ============================================================================
 
 import { getRegisteredCardDSL } from './registry.js';
+import { parseProtectionQualities, parseWardCost } from '../rules/nuances.js';
 import type {
   ActivatedAbilitySpec,
   CardDSL,
@@ -1481,9 +1482,15 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
     }
   }
 
+  const protections = parseProtectionQualities(cleanText);
+  const wardCost = parseWardCost(cleanText);
+  if (wardCost) kwSet.add('Ward');
+
   const dsl: CardDSL = {
     schemaVersion: 1,
     keywords: Array.from(kwSet),
+    protections: protections.length ? protections : undefined,
+    wardCost,
     toxicValue,
     cantBeBlocked,
     continuousEffects,

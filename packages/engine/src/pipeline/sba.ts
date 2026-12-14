@@ -4,6 +4,7 @@
 
 import { evaluateLayers } from './layers.js';
 import { runReplacementPipeline } from './replacement.js';
+import { hasProtectionFrom } from '../rules/nuances.js';
 import type { CardObject, GameState } from '../types/index.js';
 
 export interface SbaEventRecord {
@@ -146,13 +147,17 @@ export function runSbaLoop(state: GameState): SbaLoopResult {
           toMoveToGy.push({ seatIdx: player.seatIdx, cardId: cid, reason: '0 loyalty', kind: 'PLANESWALKER_DIED' });
         } else if (d.isAura) {
           const host = card.attachedTo ? state.cards[card.attachedTo] : null;
+          const hostD = host ? state.derived.byCardId[host.id] : undefined;
           if (!host || host.zone !== 'battlefield') {
             toMoveToGy.push({ seatIdx: player.seatIdx, cardId: cid, reason: 'Unattached Aura', kind: 'AURA_UNATTACHED' });
+          } else if (hasProtectionFrom(hostD, d)) {
+            toMoveToGy.push({ seatIdx: player.seatIdx, cardId: cid, reason: `Host has Protection from ${d.name} (CR 702.16c)`, kind: 'AURA_UNATTACHED' });
           }
         } else if (card.attachedTo) {
-          // Equipment attached to missing permanent becomes unattached
+          // Equipment attached to missing permanent or host with Protection becomes unattached (CR 704.5n / 702.16d)
           const host = state.cards[card.attachedTo];
-          if (!host || host.zone !== 'battlefield') {
+          const hostD = host ? state.derived.byCardId[host.id] : undefined;
+          if (!host || host.zone !== 'battlefield' || hasProtectionFrom(hostD, d)) {
             card.attachedTo = null;
           }
         }

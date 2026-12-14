@@ -14,6 +14,7 @@ import {
   combatHasFirstOrDoubleStrike
 } from './combat.js';
 import { compileCardDSL, parseBasePTNumber, parsePtModString } from './dsl/compiler.js';
+import { hasProtectionFrom } from './rules/nuances.js';
 import {
   computeAutoTapPlan,
   getLegalTargetsForCard,
@@ -834,8 +835,18 @@ function applyNonCombatDamageInternal(
   targetSeat: number,
   targetCardId: string | undefined,
   rawAmount: number,
-  events: ReduceResult['events']
+  events: ReduceResult['events'],
+  sourceCard?: CardObject
 ): void {
+  // CR 702.16e: Protection prevents all non-combat damage from matching sources (no Lifelink/Deathtouch/Infect!)
+  if (targetKind === 'card' && targetCardId && sourceCard) {
+    const tgtD = state.derived.byCardId[targetCardId];
+    if (hasProtectionFrom(tgtD, sourceCard)) {
+      appendLog(state, sourceSeat, 'replacement', `${sourceCard.name}'s ${rawAmount} damage to ${tgtD?.name || 'target'} was prevented by Protection (CR 702.16e).`);
+      return;
+    }
+  }
+
   const repRes = runReplacementPipeline(
     state,
     {
@@ -852,24 +863,75 @@ function applyNonCombatDamageInternal(
   const dmg = repRes.event.prevented ? 0 : (repRes.event.amount ?? rawAmount);
   if (dmg <= 0) return;
 
+  const srcKws = sourceCard
+    ? (state.derived.byCardId[sourceCard.id]?.keywords || compileCardDSL(sourceCard).keywords)
+    : [];
+
+  if (srcKws.includes('Lifelink') && state.players[sourceSeat]) {
+    state.players[sourceSeat].life += dmg;
+    enqueueTriggersForEvent(state, 'LIFE_GAINED', sourceSeat, undefined, dmg);
+    appendLog(state, sourceSeat, 'action', `${state.players[sourceSeat].name} gained ${dmg} life (Lifelink).`);
+  }
+
   if (targetKind === 'player') {
     const tgt = state.players[targetSeat];
     if (tgt) {
-      tgt.life -= dmg;
-      enqueueTriggersForEvent(state, 'LIFE_LOST', targetSeat, undefined, dmg);
-      appendLog(state, sourceSeat, 'action', `Dealt ${dmg} spell damage to ${tgt.name}.`);
+      if (srcKws.includes('Infect')) {
+        tgt.counters.poison = (tgt.counters.poison || 0) + dmg;
+        appendLog(state, sourceSeat, 'action', `Dealt ${dmg} Infect damage to ${tgt.name} (${dmg} poison counter(s)).`);
+      } else {
+        tgt.life -= dmg;
+        enqueueTriggersForEvent(state, 'LIFE_LOST', targetSeat, undefined, dmg);
+        appendLog(state, sourceSeat, 'action', `Dealt ${dmg} spell damage to ${tgt.name}.`);
+      }
     }
   } else if (targetCardId && state.cards[targetCardId]) {
     const tgtCard = state.cards[targetCardId];
     const tgtD = state.derived.byCardId[tgtCard.id];
     if (tgtD?.isPlaneswalker) {
       tgtCard.counters.Loyalty = Math.max(0, (tgtCard.counters.Loyalty ?? tgtD.loyalty) - dmg);
+    } else if (srcKws.includes('Infect') || srcKws.includes('Wither')) {
+      tgtCard.counters['-1/-1'] = (tgtCard.counters['-1/-1'] || 0) + dmg;
     } else {
       tgtCard.damage += dmg;
+    }
+    if (srcKws.includes('Deathtouch') && !tgtD?.isPlaneswalker) {
+      tgtCard.deathtouchDamageReceived = true;
     }
     appendLog(state, sourceSeat, 'action', `Dealt ${dmg} spell damage to ${tgtCard.name}.`);
   }
   events.push({ type: 'SPELL_DAMAGE', detail: { sourceSeat, targetKind, targetSeat, targetCardId, amount: dmg } });
+}
+
+function enqueueWardTriggersForTargets(
+  state: GameState,
+  targetingItem: GameState['stack'][number],
+  targets: GameState['stack'][number]['targets']
+): void {
+  for (const tgt of targets) {
+    if (tgt.kind !== 'card' || !tgt.id) continue;
+    const tgtCard = state.cards[tgt.id];
+    const tgtD = state.derived.byCardId[tgt.id];
+    if (!tgtCard || tgtCard.zone !== 'battlefield' || !tgtD?.wardCost) continue;
+    if (tgtD.controllerSeat === targetingItem.controllerSeat) continue;
+    state.stack.push({
+      id: `ward_${state.seq}_${tgtCard.id}_${state.nextTimestamp++}`,
+      kind: 'trigger',
+      name: `Ward ${tgtD.wardCost.label} (${tgtD.name})`,
+      img: tgtCard.img,
+      controllerSeat: tgtD.controllerSeat,
+      ownerSeat: tgtD.controllerSeat,
+      sourceCardId: tgtCard.id,
+      oracleText: `Ward ${tgtD.wardCost.label} — Counter ${targetingItem.name} unless its controller pays ${tgtD.wardCost.label}.`,
+      optional: false,
+      targets: [{ kind: 'stack', id: targetingItem.id, seatIdx: targetingItem.controllerSeat, label: targetingItem.name }],
+      wardCost: tgtD.wardCost,
+      wardTargetStackId: targetingItem.id,
+      wardPayerSeat: targetingItem.controllerSeat,
+      quickEffects: []
+    });
+    appendLog(state, tgtD.controllerSeat, 'trigger', `Ward ${tgtD.wardCost.label} triggered for ${tgtD.name} against ${targetingItem.name}!`);
+  }
 }
 
 function executeEffectListInternal(
@@ -895,7 +957,14 @@ function executeEffectListInternal(
     } else if (primaryTarget.kind === 'card' && primaryTarget.id) {
       const tc = state.cards[primaryTarget.id];
       const td = state.derived.byCardId[primaryTarget.id];
-      if (!tc || tc.zone !== 'battlefield' || td?.keywords.includes('Shroud') || (td?.keywords.includes('Hexproof') && td.controllerSeat !== ctrlSeat)) {
+      const srcCard = item.cardId ? state.cards[item.cardId] : item.sourceCardId ? state.cards[item.sourceCardId] : undefined;
+      if (
+        !tc ||
+        tc.zone !== 'battlefield' ||
+        td?.keywords.includes('Shroud') ||
+        (td?.keywords.includes('Hexproof') && td.controllerSeat !== ctrlSeat) ||
+        hasProtectionFrom(td, srcCard)
+      ) {
         appendLog(state, ctrlSeat, 'system', `${item.name} fizzled (target is no longer legal).`);
         return;
       }
@@ -1023,25 +1092,26 @@ function executeEffectListInternal(
       case 'DEAL_DAMAGE': {
         const amt = eff.amount || 0;
         if (amt <= 0) break;
+        const srcCard = item.cardId ? state.cards[item.cardId] : item.sourceCardId ? state.cards[item.sourceCardId] : undefined;
         if (eff.target === 'all_creatures') {
           for (const p of state.players) {
             for (const cid of [...p.zones.battlefield]) {
               const d = state.derived.byCardId[cid];
-              if (d?.isCreature) applyNonCombatDamageInternal(state, ctrlSeat, 'card', p.seatIdx, cid, amt, events);
+              if (d?.isCreature) applyNonCombatDamageInternal(state, ctrlSeat, 'card', p.seatIdx, cid, amt, events, srcCard);
             }
           }
         } else if (eff.target === 'each_opponent') {
           for (const p of state.players) {
             if (p.seatIdx !== ctrlSeat && !p.lost) {
-              applyNonCombatDamageInternal(state, ctrlSeat, 'player', p.seatIdx, undefined, amt, events);
+              applyNonCombatDamageInternal(state, ctrlSeat, 'player', p.seatIdx, undefined, amt, events, srcCard);
             }
           }
         } else if (primaryTarget) {
           if (primaryTarget.kind === 'player' && primaryTarget.seatIdx !== undefined) {
-            applyNonCombatDamageInternal(state, ctrlSeat, 'player', primaryTarget.seatIdx, undefined, amt, events);
+            applyNonCombatDamageInternal(state, ctrlSeat, 'player', primaryTarget.seatIdx, undefined, amt, events, srcCard);
           } else if (primaryTarget.kind === 'card' && primaryTarget.id) {
             const tc = state.cards[primaryTarget.id];
-            if (tc) applyNonCombatDamageInternal(state, ctrlSeat, 'card', tc.controllerSeat, tc.id, amt, events);
+            if (tc) applyNonCombatDamageInternal(state, ctrlSeat, 'card', tc.controllerSeat, tc.id, amt, events, srcCard);
           }
         }
         break;
@@ -1657,7 +1727,12 @@ function resolveTopOfStackInternal(state: GameState, events: ReduceResult['event
         const tgt = item.targets[0];
         const host = tgt?.kind === 'card' && tgt.id ? state.cards[tgt.id] : null;
         const hostD = host ? state.derived.byCardId[host.id] : undefined;
-        const illegal = !host || host.zone !== 'battlefield' || hostD?.keywords.includes('Shroud') || (hostD?.keywords.includes('Hexproof') && hostD.controllerSeat !== item.controllerSeat);
+        const illegal =
+          !host ||
+          host.zone !== 'battlefield' ||
+          hostD?.keywords.includes('Shroud') ||
+          (hostD?.keywords.includes('Hexproof') && hostD.controllerSeat !== item.controllerSeat) ||
+          hasProtectionFrom(hostD, card);
         if (illegal) {
           appendLog(state, item.controllerSeat, 'system', `${card.name} fizzled (Aura target no longer legal).`);
           executeMoveCardWithReplacement(state, card, 'graveyard', events);
@@ -1684,7 +1759,8 @@ function resolveTopOfStackInternal(state: GameState, events: ReduceResult['event
         host.zone !== 'battlefield' ||
         host.controllerSeat !== item.controllerSeat ||
         !hostD?.isCreature ||
-        hostD.keywords.includes('Shroud')
+        hostD.keywords.includes('Shroud') ||
+        hasProtectionFrom(hostD, equipCard)
       ) {
         appendLog(state, item.controllerSeat, 'system', `${item.name} fizzled (Equip target no longer legal).`);
       } else {
@@ -1716,6 +1792,23 @@ function resolveTopOfStackInternal(state: GameState, events: ReduceResult['event
       executeEffectListInternal(state, item, item.abilityEffects, req, events);
     }
   } else if (item.kind === 'trigger') {
+    if (item.wardCost && item.wardTargetStackId !== undefined && item.wardPayerSeat !== undefined) {
+      const targetStillOnStack = state.stack.find(s => s.id === item.wardTargetStackId);
+      if (targetStillOnStack) {
+        state.prompts.push({
+          id: `ward_${state.seq}_${state.nextTimestamp++}`,
+          kind: 'WARD_PAYMENT',
+          seatIdx: item.wardPayerSeat,
+          sourceName: item.name,
+          targetStackId: targetStillOnStack.id,
+          targetStackName: targetStillOnStack.name,
+          wardCost: item.wardCost
+        });
+        appendLog(state, item.wardPayerSeat, 'trigger', `${state.players[item.wardPayerSeat]?.name || 'Opponent'} must pay Ward (${item.wardCost.label}) or ${targetStillOnStack.name} is countered.`);
+      }
+      resetPriorityToActivePlayer(state);
+      return;
+    }
     const hasEffect = Boolean(item.abilityEffects?.length || item.quickEffects.length);
     if (item.optional && hasEffect) {
       state.prompts.push({
@@ -1825,6 +1918,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         blocking.kind === 'MAY_TRIGGER' ? `${blocking.sourceName} (Yes/No choice)` :
         blocking.kind === 'COMMANDER_ZONE_CHOICE' ? `${blocking.cardName} (Command Zone choice)` :
         blocking.kind === 'SHOCKLAND_CHOICE' ? `${blocking.cardName} (Pay 2 life or enter tapped)` :
+        blocking.kind === 'WARD_PAYMENT' ? `Ward ${blocking.wardCost.label} (${blocking.targetStackName})` :
         blocking.kind === 'LEGEND_RULE' ? `Legend Rule (${blocking.legendName})` :
         blocking.kind === 'REPLACEMENT_CHOICE' ? `CR 616.1 Replacement Choice` : 'pending prompt';
       warnings.push(`Resolve ${label} before continuing!`);
@@ -2255,7 +2349,8 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           host.controllerSeat !== action.seatIdx ||
           host.id === card.id ||
           !hostD?.isCreature ||
-          hostD.keywords.includes('Shroud')
+          hostD.keywords.includes('Shroud') ||
+          hasProtectionFrom(hostD, card)
         ) {
           warnings.push(`Choose a legal creature you control to equip ${card.name} to.`);
           return { state: prevState, events, warnings };
@@ -2637,9 +2732,9 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       card.controllerSeat = action.seatIdx;
       card.timestamp = state.nextTimestamp++;
 
-      state.stack.push({
+      const spellItem = {
         id: `st_${state.seq}_${card.id}`,
-        kind: 'spell',
+        kind: 'spell' as const,
         name: card.name,
         img: card.img,
         controllerSeat: action.seatIdx,
@@ -2650,10 +2745,12 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         optional: false,
         targets: action.targets ? [...action.targets] : [],
         quickEffects: []
-      });
+      };
+      state.stack.push(spellItem);
 
       appendLog(state, action.seatIdx, 'action', `${player.name} cast ${card.name}.`);
       enqueueTriggersForEvent(state, 'SPELL_CAST', action.seatIdx, card);
+      enqueueWardTriggersForTargets(state, spellItem, spellItem.targets);
       events.push({ type: 'SPELL_CAST', detail: { seatIdx: action.seatIdx, cardId: card.id } });
       if (applyPostStackPriority(state, action.seatIdx, action.holdPriority, events)) {
         return { state, events, warnings };
@@ -3271,6 +3368,47 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         } else {
           if (card && card.zone === 'battlefield') card.tapped = true;
           appendLog(state, prompt.seatIdx, 'action', `${prompt.cardName} entered tapped.`);
+        }
+      } else if (prompt.kind === 'WARD_PAYMENT') {
+        const payer = state.players[prompt.seatIdx];
+        const stIdx = state.stack.findIndex(s => s.id === prompt.targetStackId);
+        let paid = false;
+        if (action.choice === 'PAY' && payer) {
+          if (prompt.wardCost.mana) {
+            const parsed = parseManaCost(prompt.wardCost.mana);
+            const tapIds = computeAutoTapPlan(state, prompt.seatIdx, parsed);
+            if (tapIds !== null) {
+              const sources = getUntappedManaSources(state, prompt.seatIdx);
+              for (const srcId of tapIds) {
+                const sc = state.cards[srcId];
+                const sm = sources.find(s => s.cardId === srcId);
+                if (sc && sm) {
+                  sc.tapped = true;
+                  for (const m of sm.produces) payer.manaPool[m] += 1;
+                }
+              }
+              const nextPool = payManaCostFromPool(payer.manaPool, parsed);
+              if (nextPool) {
+                payer.manaPool = nextPool;
+                paid = true;
+              }
+            }
+          } else if (prompt.wardCost.life !== undefined) {
+            if (payer.life >= prompt.wardCost.life) {
+              payer.life -= prompt.wardCost.life;
+              enqueueTriggersForEvent(state, 'LIFE_LOST', prompt.seatIdx, undefined, prompt.wardCost.life);
+              paid = true;
+            }
+          }
+        }
+        if (paid) {
+          appendLog(state, prompt.seatIdx, 'action', `${payer?.name || 'Player'} paid Ward (${prompt.wardCost.label}) — ${prompt.targetStackName} stays on The Stack.`);
+        } else if (stIdx !== -1) {
+          const [countered] = state.stack.splice(stIdx, 1);
+          if (countered.kind === 'spell' && countered.cardId && state.cards[countered.cardId]) {
+            executeMoveCardWithReplacement(state, state.cards[countered.cardId], 'graveyard', events);
+          }
+          appendLog(state, prompt.seatIdx, 'action', `${prompt.targetStackName} was countered by Ward (${prompt.wardCost.label})!`);
         }
       } else if (prompt.kind === 'REPLACEMENT_CHOICE') {
         const ev = prompt.eventPayload;

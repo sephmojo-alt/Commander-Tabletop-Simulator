@@ -214,6 +214,8 @@ export function evaluateLayers(state: GameState): DerivedBoardState {
       toughness: baseT,
       hasPT: baseP !== null && baseT !== null,
       keywords: [],
+      protections: card.faceDown ? [] : [...(dsl.protections || [])],
+      wardCost: card.faceDown ? undefined : dsl.wardCost,
       toxicValue: dsl.toxicValue,
       cantBeBlocked: dsl.cantBeBlocked,
       abilitiesRemoved: false,
@@ -378,6 +380,8 @@ export function evaluateLayers(state: GameState): DerivedBoardState {
       const d = entry.derived;
       if (eff.removeAllAbilities) {
         entry.keywordsSet.clear();
+        d.protections = [];
+        d.wardCost = undefined;
         d.cantBeBlocked = false;
         d.toxicValue = 0;
         d.abilitiesRemoved = true;

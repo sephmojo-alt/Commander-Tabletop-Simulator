@@ -5,9 +5,11 @@
 
 import { checkAttackLegality, checkBlockLegality } from './combat.js';
 import { compileCardDSL } from './dsl/compiler.js';
+import { hasProtectionFrom } from './rules/nuances.js';
 import { canPayManaCost, createEmptyManaPool, parseManaCost } from './state.js';
 import type {
   ActivatedAbilitySpec,
+  CardObject,
   GameState,
   ManaPool,
   ManaType,
@@ -108,7 +110,8 @@ export function computeAutoTapPlan(
 export function getLegalTargetsForRequirement(
   state: GameState,
   casterSeat: number,
-  req: TargetRequirementKind
+  req: TargetRequirementKind,
+  sourceCard?: Pick<CardObject, 'colors' | 'typeLine'>
 ): TargetRef[] {
   const out: TargetRef[] = [];
 
@@ -140,6 +143,7 @@ export function getLegalTargetsForRequirement(
         if (!d) continue;
         if (d.keywords.includes('Shroud')) continue;
         if (d.keywords.includes('Hexproof') && d.controllerSeat !== casterSeat) continue;
+        if (sourceCard && hasProtectionFrom(d, sourceCard)) continue;
 
         const matches =
           req === 'permanent' ||
@@ -176,7 +180,7 @@ export function getLegalTargetsForCard(
   return {
     requiresTarget: true,
     requirement: req,
-    targets: getLegalTargetsForRequirement(state, casterSeat, req)
+    targets: getLegalTargetsForRequirement(state, casterSeat, req, card)
   };
 }
 

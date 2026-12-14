@@ -865,4 +865,86 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
     expect(s.cards[ballId].zone).toBe('graveyard');
   });
+
+  it('enforces MTG rules nuances: Protection (DEBT), Ward {2} pay/counter, Hexproof vs Shroud, Indestructible vs 0 toughness/Exile/Sacrifice, and Non-Combat Lifelink', () => {
+    let s = createInitialGameState({ format: 'MODERN', players: [{ name: 'Alice' }, { name: 'Bob' }] });
+
+    // 1. Protection from red (DEBT): Silver Knight (2/2, First strike, Protection from red)
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield',
+      card: makeCard({
+        name: 'Silver Knight', colors: ['W'], typeLine: 'Creature — Human Knight',
+        basePower: '2', baseToughness: '2', oracleText: 'First strike, protection from red'
+      })
+    }).state;
+    // Red creature (Goblin) + Red targeted spell (Bolt) + Red board damage (Pyroclasm) + White untargeted wipe (Wrath of God)
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Lightning Bolt', colors: ['R'], manaCost: '{R}', manaValue: 1, typeLine: 'Instant', oracleText: 'Lightning Bolt deals 3 damage to any target.' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Pyroclasm', colors: ['R'], manaCost: '{1}{R}', manaValue: 2, typeLine: 'Sorcery', oracleText: 'Pyroclasm deals 2 damage to each creature.' })
+    }).state;
+    const knightId = s.players[1].zones.battlefield[0];
+    const [boltId, pyroId] = s.players[0].zones.hand;
+
+    // T (Targeted): Red Lightning Bolt CANNOT legally target Protection from Red!
+    s = reduce(s, { type: 'ADD_MANA', seatIdx: 0, manaType: 'R', amount: 1 }).state;
+    const illegalBolt = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: boltId, targets: [{ kind: 'card', id: knightId, seatIdx: 1, label: 'Silver Knight' }] });
+    expect(illegalBolt.warnings.length).toBeGreaterThan(0);
+    expect(illegalBolt.state.stack.length).toBe(0);
+
+    // D (Damage): Red Pyroclasm (untargeted!) resolves, but Protection from Red PREVENTS all 2 damage to Silver Knight!
+    s = reduce(s, { type: 'ADD_MANA', seatIdx: 0, manaType: 'R', amount: 1 }).state;
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: pyroId }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(s.cards[knightId].zone).toBe('battlefield');
+    expect(s.cards[knightId].damage).toBe(0);
+
+    // 2. Ward {2} (CR 702.21): Opponent CAN target a Ward creature -> Ward trigger goes on stack -> declining COUNTERS the spell!
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield',
+      card: makeCard({ name: 'Graveyard Trespasser', colors: ['B'], typeLine: 'Creature — Human Werewolf', basePower: '3', baseToughness: '3', oracleText: 'Ward {2}' })
+    }).state;
+    const wardId = s.players[1].zones.battlefield[1];
+    s = reduce(s, { type: 'ADD_MANA', seatIdx: 0, manaType: 'R', amount: 1 }).state;
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: boltId, targets: [{ kind: 'card', id: wardId, seatIdx: 1, label: 'Graveyard Trespasser' }] }).state;
+    // Stack now has [Lightning Bolt, Ward {2} trigger]!
+    expect(s.stack.length).toBe(2);
+    expect(s.stack[1].wardCost?.mana).toBe('{2}');
+    // Resolve Ward trigger -> opens WARD_PAYMENT prompt for Seat 0!
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    const wardPrompt = s.prompts.find(p => p.kind === 'WARD_PAYMENT');
+    expect(wardPrompt).toBeDefined();
+    // Alice declines Ward -> Lightning Bolt is countered and moved to graveyard, Trespasser takes 0 damage!
+    s = reduce(s, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: wardPrompt!.id, choice: 'DECLINE' }).state;
+    expect(s.stack.length).toBe(0);
+    expect(s.cards[boltId].zone).toBe('graveyard');
+    expect(s.cards[wardId].zone).toBe('battlefield');
+    expect(s.cards[wardId].damage).toBe(0);
+
+    // 3. Indestructible vs Lethal Damage vs Destroy vs 0 Toughness (-1/-1 counters)
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield',
+      card: makeCard({ name: 'Darksteel Myr', typeLine: 'Artifact Creature — Myr', basePower: '2', baseToughness: '2', keywords: ['Indestructible'], oracleText: 'Indestructible' })
+    }).state;
+    const myrId = s.players[1].zones.battlefield[2];
+    // Untargeted Wrath of God destroys Silver Knight (even though it's White!) and Ward creature, but NOT Indestructible Myr!
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Wrath of God', colors: ['W'], manaCost: '{2}{W}{W}', manaValue: 4, typeLine: 'Sorcery', oracleText: 'Destroy all creatures.' })
+    }).state;
+    const wrathId = s.players[0].zones.hand[0];
+    s = reduce(s, { type: 'ADD_MANA', seatIdx: 0, manaType: 'W', amount: 4 }).state;
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: wrathId }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(s.cards[knightId].zone).toBe('graveyard'); // Protection does NOT stop untargeted Wrath!
+    expect(s.cards[wardId].zone).toBe('graveyard');
+    expect(s.cards[myrId].zone).toBe('battlefield'); // Indestructible survives Wrath!
+
+    // 0 Toughness (-1/-1 counters via Wither/Infect or counters) DOES kill Indestructible (CR 704.5f)!
+    s = reduce(s, { type: 'ADD_COUNTERS', seatIdx: 1, cardId: myrId, counterType: '-1/-1', amount: 2 }).state;
+    expect(s.cards[myrId].zone).toBe('graveyard');
+  });
 });

@@ -360,9 +360,17 @@ export interface ActivatedAbilitySpec {
   effectText: string;
 }
 
+export interface WardCostSpec {
+  mana?: string;
+  life?: number;
+  label: string;
+}
+
 export interface CardDSL {
   schemaVersion: 1;
   keywords: string[];
+  protections?: string[];
+  wardCost?: WardCostSpec;
   toxicValue: number;
   cantBeBlocked: boolean;
   continuousEffects: ContinuousEffectSpec[];
@@ -432,6 +440,8 @@ export interface DerivedCardState {
   toughness: number | null;
   hasPT: boolean;
   keywords: string[];
+  protections: string[];
+  wardCost?: WardCostSpec;
   toxicValue: number;
   cantBeBlocked: boolean;
   abilitiesRemoved: boolean;
@@ -481,6 +491,9 @@ export interface StackItem {
   targetRequirement?: TargetRequirementKind;
   affectedSeat?: number;
   triggeringCardId?: string;
+  wardCost?: WardCostSpec;
+  wardTargetStackId?: string;
+  wardPayerSeat?: number;
   triggerKey?: string;
   oracleText: string;
   optional: boolean;
@@ -651,6 +664,15 @@ export type EnginePrompt =
       cardId: string;
       cardName: string;
       lifeCost: number;
+    }
+  | {
+      id: string;
+      kind: 'WARD_PAYMENT';
+      seatIdx: number; // The opponent who must pay Ward or have their spell/ability countered
+      sourceName: string;
+      targetStackId: string;
+      targetStackName: string;
+      wardCost: WardCostSpec;
     };
 
 export interface ReplaceableEvent {

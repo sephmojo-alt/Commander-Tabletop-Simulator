@@ -1271,7 +1271,7 @@ export const HandChoiceModal: React.FC<{
 
 export const ChoicePromptModal: React.FC<{
   state: GameState;
-  prompt: Extract<EnginePrompt, { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' }>;
+  prompt: Extract<EnginePrompt, { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'WARD_PAYMENT' }>;
   onDispatch: (a: GameAction) => void;
   onClose: () => void;
 }> = ({ state, prompt, onDispatch, onClose }) => {
@@ -1340,6 +1340,43 @@ export const ChoicePromptModal: React.FC<{
               onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: 'COMMAND' })}
             >
               👑 Return to Command Zone
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (prompt.kind === 'WARD_PAYMENT') {
+    return (
+      <div className="modal-backdrop">
+        <div className="modal-card" style={{ maxWidth: 480 }} onClick={e => e.stopPropagation()}>
+          <div className="modal-head">
+            <h3>🛡️ Ward Trigger (CR 702.21) &mdash; {prompt.sourceName}</h3>
+            <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
+          </div>
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontSize: 13, color: '#93c5fd', fontWeight: 700 }}>
+              Pay Ward ({prompt.wardCost.label}) to keep {prompt.targetStackName} on The Stack?
+            </div>
+            <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.5 }}>
+              If {player?.name || `Seat ${prompt.seatIdx + 1}`} declines or cannot pay {prompt.wardCost.label}, {prompt.targetStackName} will be countered!
+            </div>
+          </div>
+          <div className="modal-foot">
+            <button
+              type="button"
+              className="danger"
+              onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: 'DECLINE' })}
+            >
+              🚫 Decline (Counter Spell)
+            </button>
+            <button
+              type="button"
+              className="success"
+              onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: 'PAY' })}
+            >
+              ✅ Pay Ward ({prompt.wardCost.label})
             </button>
           </div>
         </div>

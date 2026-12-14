@@ -846,8 +846,8 @@ export const App: React.FC = () => {
       p.kind === 'TUTOR_LIBRARY' && p.seatIdx === ctrl.activeControlSeat && !dismissedPromptIds.has(p.id)
   );
   const activeChoicePrompt = state.prompts.find(
-    (p): p is Extract<typeof state.prompts[number], { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' }> =>
-      (p.kind === 'MAY_TRIGGER' || p.kind === 'COMMANDER_ZONE_CHOICE' || p.kind === 'SHOCKLAND_CHOICE') &&
+    (p): p is Extract<typeof state.prompts[number], { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'WARD_PAYMENT' }> =>
+      (p.kind === 'MAY_TRIGGER' || p.kind === 'COMMANDER_ZONE_CHOICE' || p.kind === 'SHOCKLAND_CHOICE' || p.kind === 'WARD_PAYMENT') &&
       p.seatIdx === ctrl.activeControlSeat &&
       !dismissedPromptIds.has(p.id)
   );

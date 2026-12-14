@@ -4,6 +4,7 @@
 // ============================================================================
 
 import { runReplacementPipeline } from './pipeline/replacement.js';
+import { hasProtectionFrom } from './rules/nuances.js';
 import type { DerivedCardState, GameState } from './types/index.js';
 
 export interface CombatLegalityResult {
@@ -41,6 +42,9 @@ export function checkBlockLegality(
   }
   if (attacker.keywords.includes('Horsemanship') && !blocker.keywords.includes('Horsemanship')) {
     warnings.push(`${attacker.name} has Horsemanship.`);
+  }
+  if (hasProtectionFrom(attacker, blocker)) {
+    warnings.push(`${attacker.name} has Protection from ${blocker.name} and cannot be blocked by it (CR 702.16b).`);
   }
   return { legal: warnings.length === 0, warnings };
 }
@@ -89,6 +93,12 @@ export function applyCombatDamageStep(
     const tgtCard = state.cards[tgtId];
     const tgtD = state.derived.byCardId[tgtId];
     if (!tgtCard || !tgtD || rawAmount <= 0) return;
+
+    // CR 702.16e: Protection prevents all combat damage from sources with that quality (no Lifelink/Deathtouch/Infect!)
+    if (hasProtectionFrom(tgtD, srcD)) {
+      logs.push(`${srcD.name}'s ${rawAmount} combat damage to ${tgtD.name} was prevented by Protection (CR 702.16e).`);
+      return;
+    }
 
     const repRes = runReplacementPipeline(
       state,
