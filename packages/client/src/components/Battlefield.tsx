@@ -444,11 +444,17 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
               </div>
 
               <div className="life-controls">
-                <button type="button" onClick={() => onDispatch({ type: 'ADJUST_LIFE', seatIdx: primarySeat, targetSeat: player.seatIdx, delta: -5 })}>-5</button>
-                <button type="button" onClick={() => onDispatch({ type: 'ADJUST_LIFE', seatIdx: primarySeat, targetSeat: player.seatIdx, delta: -1 })}>-</button>
-                <span className="life-val">{player.life}</span>
-                <button type="button" onClick={() => onDispatch({ type: 'ADJUST_LIFE', seatIdx: primarySeat, targetSeat: player.seatIdx, delta: 1 })}>+</button>
-                <button type="button" onClick={() => onDispatch({ type: 'ADJUST_LIFE', seatIdx: primarySeat, targetSeat: player.seatIdx, delta: 5 })}>+5</button>
+                {(!state.rulesMode || state.rulesMode !== 'STRICT' || isPrimary) ? (
+                  <>
+                    <button type="button" onClick={() => onDispatch({ type: 'ADJUST_LIFE', seatIdx: primarySeat, targetSeat: player.seatIdx, delta: -5 })}>-5</button>
+                    <button type="button" onClick={() => onDispatch({ type: 'ADJUST_LIFE', seatIdx: primarySeat, targetSeat: player.seatIdx, delta: -1 })}>-</button>
+                    <span className="life-val">{player.life}</span>
+                    <button type="button" onClick={() => onDispatch({ type: 'ADJUST_LIFE', seatIdx: primarySeat, targetSeat: player.seatIdx, delta: 1 })}>+</button>
+                    <button type="button" onClick={() => onDispatch({ type: 'ADJUST_LIFE', seatIdx: primarySeat, targetSeat: player.seatIdx, delta: 5 })}>+5</button>
+                  </>
+                ) : (
+                  <span className="life-val" title="Opponent life total (enforced by rules)">{player.life}</span>
+                )}
               </div>
 
               <div className="seat-zone-pills">
@@ -488,21 +494,29 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                     zoneId === 'command' && player.commanderTax > 0
                       ? `${player.zones.command.length} (+${player.commanderTax})`
                       : String(player.zones[zoneId].length);
-                  const tooltip =
-                    zoneId === 'library'
-                      ? 'Click to search Library • Drag card here for Top of Library • Right-click for actions'
-                      : zoneId === 'graveyard'
-                      ? `${topGyCard ? `Graveyard (Top: ${topGyCard.name})` : 'Graveyard'} • Drag card here to discard/destroy • Right-click for actions`
-                      : zoneId === 'exile'
-                      ? `${topExileCard ? `Exile (Top: ${topExileCard.name})` : 'Exile'} • Drag card here to exile • Right-click for actions`
-                      : `Command Zone (Tax +${player.commanderTax}) • Drag Commander here • Right-click for actions`;
+                  const isHiddenOppLib = !isPrimary && zoneId === 'library' && state.rulesMode === 'STRICT';
+                  const tooltip = isHiddenOppLib
+                    ? `Opponent's Library (${player.zones.library.length} cards — Hidden)`
+                    : !isPrimary && state.rulesMode === 'STRICT'
+                    ? `Click to inspect ${player.name}'s ${title} (Read-Only)`
+                    : zoneId === 'library'
+                    ? 'Click to view Library • Drag card here for Top of Library • Right-click for actions'
+                    : zoneId === 'graveyard'
+                    ? `${topGyCard ? `Graveyard (Top: ${topGyCard.name})` : 'Graveyard'} • Drag card here to discard/destroy • Right-click for actions`
+                    : zoneId === 'exile'
+                    ? `${topExileCard ? `Exile (Top: ${topExileCard.name})` : 'Exile'} • Drag card here to exile • Right-click for actions`
+                    : `Command Zone (Tax +${player.commanderTax}) • Drag Commander here • Right-click for actions`;
 
                   return (
                     <button
                       key={zoneId}
                       type="button"
                       className={`zone-pile is-${zoneId} ${isOwnDrop ? 'is-drop-ready' : ''} ${dropHoverKey === zoneKey ? 'is-drop-over' : ''}`}
-                      onClick={() => onOpenZones(player.seatIdx, zoneId)}
+                      style={isHiddenOppLib ? { cursor: 'default', opacity: 0.9 } : undefined}
+                      onClick={() => {
+                        if (isHiddenOppLib) return;
+                        onOpenZones(player.seatIdx, zoneId);
+                      }}
                       onContextMenu={e => {
                         e.preventDefault();
                         e.stopPropagation();

@@ -1730,6 +1730,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
 
     case 'START_OPENING_HAND': {
       const seat = action.targetSeat ?? action.seatIdx;
+      if (isStrict && seat !== action.seatIdx) {
+        warnings.push(`You cannot redraw an opponent's opening hand.`);
+        return { state: prevState, events, warnings };
+      }
       const player = state.players[seat];
       if (!player) break;
       // Return current hand cards back into library before drawing a fresh 7
@@ -1878,6 +1882,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
 
     case 'UNTAP_ALL': {
       const seat = action.targetSeat ?? action.seatIdx;
+      if (isStrict && seat !== action.seatIdx) {
+        warnings.push(`You cannot untap an opponent's permanents.`);
+        return { state: prevState, events, warnings };
+      }
       const p = state.players[seat];
       if (!p) break;
       let count = 0;
@@ -1894,6 +1902,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
 
     case 'SHUFFLE_LIBRARY': {
       const seat = action.targetSeat ?? action.seatIdx;
+      if (isStrict && seat !== action.seatIdx) {
+        warnings.push(`You cannot shuffle an opponent's library.`);
+        return { state: prevState, events, warnings };
+      }
       const p = state.players[seat];
       if (!p) break;
       const shuffled = deterministicShuffle(p.zones.library, state.rngSeed);
@@ -1905,6 +1917,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
 
     case 'MILL_CARDS': {
       const seat = action.targetSeat ?? action.seatIdx;
+      if (isStrict && seat !== action.seatIdx) {
+        warnings.push(`You cannot mill an opponent's library.`);
+        return { state: prevState, events, warnings };
+      }
       const p = state.players[seat];
       if (!p) break;
       const n = Math.min(Math.max(1, action.count), p.zones.library.length);
@@ -2789,8 +2805,13 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
     }
 
     case 'RESOLVE_COMBAT_DAMAGE': {
-      if (combatHasFirstOrDoubleStrike(state)) {
+      if (Object.keys(state.combat.attackers).length === 0 || state.combat.regularDamageDealt) {
+        warnings.push('Combat damage has already been dealt this combat (or no attackers declared).');
+        return { state: prevState, events, warnings };
+      }
+      if (!state.combat.firstStrikeDealt && combatHasFirstOrDoubleStrike(state)) {
         const fsRes = applyCombatDamageStep(state, true);
+        state.combat.firstStrikeDealt = true;
         warnings.push(...fsRes.warnings);
         fsRes.logs.forEach(m => appendLog(state, state.activeSeat, 'combat', m));
         fsRes.combatDamageToPlayerEvents.forEach(ev => {
@@ -2802,28 +2823,40 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         runPostActionPipelines(state, events);
       }
 
-      const regRes = applyCombatDamageStep(state, false);
-      warnings.push(...regRes.warnings);
-      regRes.logs.forEach(m => appendLog(state, state.activeSeat, 'combat', m));
-      regRes.combatDamageToPlayerEvents.forEach(ev => {
-        enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, state.cards[ev.sourceCardId], ev.amount, undefined, ev.targetSeat);
-      });
-      regRes.lifeGainSeats.forEach(lg => enqueueTriggersForEvent(state, 'LIFE_GAINED', lg.seatIdx, undefined, lg.amount));
-      regRes.lifeLossSeats.forEach(ll => enqueueTriggersForEvent(state, 'LIFE_LOST', ll.seatIdx, undefined, ll.amount));
+      if (!state.combat.regularDamageDealt) {
+        const regRes = applyCombatDamageStep(state, false);
+        state.combat.regularDamageDealt = true;
+        warnings.push(...regRes.warnings);
+        regRes.logs.forEach(m => appendLog(state, state.activeSeat, 'combat', m));
+        regRes.combatDamageToPlayerEvents.forEach(ev => {
+          enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, state.cards[ev.sourceCardId], ev.amount, undefined, ev.targetSeat);
+        });
+        regRes.lifeGainSeats.forEach(lg => enqueueTriggersForEvent(state, 'LIFE_GAINED', lg.seatIdx, undefined, lg.amount));
+        regRes.lifeLossSeats.forEach(ll => enqueueTriggersForEvent(state, 'LIFE_LOST', ll.seatIdx, undefined, ll.amount));
+      }
 
-      state.combat = { attackers: {}, blockers: {}, firstStrikeDealt: false, regularDamageDealt: false };
+      state.combat = { attackers: {}, blockers: {}, firstStrikeDealt: true, regularDamageDealt: true };
       break;
     }
 
     case 'TAP_CARD': {
       const card = state.cards[action.cardId];
-      if (card) card.tapped = action.tapped !== undefined ? action.tapped : !card.tapped;
+      if (!card) break;
+      if (isStrict && card.controllerSeat !== action.seatIdx) {
+        warnings.push(`You can only tap or untap permanents you control.`);
+        return { state: prevState, events, warnings };
+      }
+      card.tapped = action.tapped !== undefined ? action.tapped : !card.tapped;
       break;
     }
 
     case 'MOVE_CARD': {
       const card = state.cards[action.cardId];
       if (!card) break;
+      if (isStrict && card.controllerSeat !== action.seatIdx && card.ownerSeat !== action.seatIdx) {
+        warnings.push(`You cannot move an opponent's card.`);
+        return { state: prevState, events, warnings };
+      }
       executeMoveCardWithReplacement(state, card, action.toZone, events, action.position || 'top');
       break;
     }
@@ -2896,11 +2929,20 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
     }
 
     case 'ADD_COUNTERS': {
+      const card = state.cards[action.cardId];
+      if (isStrict && card && card.controllerSeat !== action.seatIdx) {
+        warnings.push(`You cannot manually edit counters on an opponent's permanent.`);
+        return { state: prevState, events, warnings };
+      }
       executeAddCounters(state, action.seatIdx, action.cardId, action.counterType, action.amount, events);
       break;
     }
 
     case 'ADD_PLAYER_COUNTERS': {
+      if (isStrict && action.targetSeat !== action.seatIdx) {
+        warnings.push(`You cannot manually edit an opponent's counters.`);
+        return { state: prevState, events, warnings };
+      }
       const p = state.players[action.targetSeat];
       if (!p) break;
       p.counters[action.counterType] = Math.max(0, (p.counters[action.counterType] || 0) + action.amount);
@@ -2929,15 +2971,22 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
 
     case 'ATTACH_CARD': {
       const card = state.cards[action.cardId];
-      if (card) {
-        card.attachedTo = action.hostCardId;
-        appendLog(state, action.seatIdx, 'action', action.hostCardId ? `Attached ${card.name}.` : `Detached ${card.name}.`);
+      if (!card) break;
+      if (isStrict && card.controllerSeat !== action.seatIdx) {
+        warnings.push(`You can only attach permanents you control.`);
+        return { state: prevState, events, warnings };
       }
+      card.attachedTo = action.hostCardId;
+      appendLog(state, action.seatIdx, 'action', action.hostCardId ? `Attached ${card.name}.` : `Detached ${card.name}.`);
       break;
     }
 
     case 'TRANSFORM_CARD': {
       const card = state.cards[action.cardId];
+      if (isStrict && card && card.controllerSeat !== action.seatIdx) {
+        warnings.push(`You can only transform permanents you control.`);
+        return { state: prevState, events, warnings };
+      }
       if (card && card.faces && card.faces.length > 1) {
         card.activeFaceIndex = (card.activeFaceIndex + 1) % card.faces.length;
         const face = card.faces[card.activeFaceIndex];

@@ -718,4 +718,72 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     expect(sBlk.triggerQueue.length).toBe(0);
     expect(sBlk.players[1].zones.library.length).toBe(1);
   });
+
+  it('prevents double combat damage (OK + RESOLVE_COMBAT_DAMAGE or vice versa) and blocks opponent deck/permanent manipulation in STRICT mode', () => {
+    // 1A. Passing priority enters COMBAT_DAMAGE (deals 3 once) -> subsequent RESOLVE_COMBAT_DAMAGE is blocked!
+    let s1 = createInitialGameState({ format: 'MODERN', players: [{ name: 'Alice' }, { name: 'Bob' }] });
+    s1 = reduce(s1, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Goblin Guide', typeLine: 'Creature — Goblin Scout', basePower: '3', baseToughness: '2', keywords: ['Haste'] })
+    }).state;
+    const guide1 = s1.players[0].zones.battlefield[0];
+    s1 = reduce(s1, { type: 'SET_STEP_STOP', seatIdx: 0, step: 'COMBAT_DAMAGE', ownTurn: true, oppTurn: false }).state;
+    s1 = reduce(s1, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // BEGIN_COMBAT
+    s1 = reduce(s1, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_ATTACKERS
+    s1 = reduce(s1, { type: 'DECLARE_ATTACKER', seatIdx: 0, cardId: guide1, targetKind: 'player', targetSeat: 1 }).state;
+    s1 = reduce(s1, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_BLOCKERS
+    s1 = reduce(s1, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s1 = reduce(s1, { type: 'PASS_PRIORITY', seatIdx: 1 }).state; // Enters COMBAT_DAMAGE -> deals 3 once!
+    expect(s1.step).toBe('COMBAT_DAMAGE');
+    expect(s1.players[1].life).toBe(17);
+    expect(s1.combat.regularDamageDealt).toBe(true);
+
+    // Attempting RESOLVE_COMBAT_DAMAGE now must be rejected and NOT deal another 3!
+    const dupRes = reduce(s1, { type: 'RESOLVE_COMBAT_DAMAGE', seatIdx: 0 });
+    expect(dupRes.warnings.length).toBeGreaterThan(0);
+    expect(dupRes.state.players[1].life).toBe(17);
+
+    // 1B. RESOLVE_COMBAT_DAMAGE first -> advancing into COMBAT_DAMAGE afterwards must NOT deal another 3!
+    let s2 = createInitialGameState({ format: 'MODERN', players: [{ name: 'Alice' }, { name: 'Bob' }] });
+    s2 = reduce(s2, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Goblin Guide', typeLine: 'Creature — Goblin Scout', basePower: '3', baseToughness: '2', keywords: ['Haste'] })
+    }).state;
+    const guide2 = s2.players[0].zones.battlefield[0];
+    s2 = reduce(s2, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // BEGIN_COMBAT
+    s2 = reduce(s2, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_ATTACKERS
+    s2 = reduce(s2, { type: 'DECLARE_ATTACKER', seatIdx: 0, cardId: guide2, targetKind: 'player', targetSeat: 1 }).state;
+    s2 = reduce(s2, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_BLOCKERS
+    s2 = reduce(s2, { type: 'RESOLVE_COMBAT_DAMAGE', seatIdx: 0 }).state;
+    expect(s2.players[1].life).toBe(17);
+    s2 = reduce(s2, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // COMBAT_DAMAGE
+    expect(s2.players[1].life).toBe(17);
+
+    // 2. Strict ownership: Seat 0 CANNOT manipulate Seat 1's library, permanents, or counters!
+    let s3 = createInitialGameState({ format: 'MODERN', players: [{ name: 'Alice' }, { name: 'Bob', isAI: true }] });
+    s3 = reduce(s3, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'library',
+      card: makeCard({ name: 'Island', typeLine: 'Basic Land — Island' })
+    }).state;
+    s3 = reduce(s3, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield',
+      card: makeCard({ name: 'Tarmogoyf', typeLine: 'Creature — Lhurgoyf', basePower: '2', baseToughness: '3' })
+    }).state;
+    const oppLibCard = s3.players[1].zones.library[0];
+    const oppGoyf = s3.players[1].zones.battlefield[0];
+
+    expect(reduce(s3, { type: 'MILL_CARDS', seatIdx: 0, targetSeat: 1, count: 1 }).warnings.length).toBeGreaterThan(0);
+    expect(reduce(s3, { type: 'SHUFFLE_LIBRARY', seatIdx: 0, targetSeat: 1 }).warnings.length).toBeGreaterThan(0);
+    expect(reduce(s3, { type: 'START_OPENING_HAND', seatIdx: 0, targetSeat: 1 }).warnings.length).toBeGreaterThan(0);
+    expect(reduce(s3, { type: 'UNTAP_ALL', seatIdx: 0, targetSeat: 1 }).warnings.length).toBeGreaterThan(0);
+    expect(reduce(s3, { type: 'TAP_CARD', seatIdx: 0, cardId: oppGoyf }).warnings.length).toBeGreaterThan(0);
+    expect(reduce(s3, { type: 'MOVE_CARD', seatIdx: 0, cardId: oppLibCard, toZone: 'exile' }).warnings.length).toBeGreaterThan(0);
+    expect(reduce(s3, { type: 'MOVE_CARD', seatIdx: 0, cardId: oppGoyf, toZone: 'graveyard' }).warnings.length).toBeGreaterThan(0);
+    expect(reduce(s3, { type: 'ADD_COUNTERS', seatIdx: 0, cardId: oppGoyf, counterType: '-1/-1', amount: 3 }).warnings.length).toBeGreaterThan(0);
+    expect(reduce(s3, { type: 'ADD_PLAYER_COUNTERS', seatIdx: 0, targetSeat: 1, counterType: 'poison', amount: 10 }).warnings.length).toBeGreaterThan(0);
+    // Opponent's library and permanent remain completely untouched!
+    expect(s3.players[1].zones.library.length).toBe(1);
+    expect(s3.cards[oppGoyf].tapped).toBe(false);
+    expect(s3.cards[oppGoyf].zone).toBe('battlefield');
+  });
 });

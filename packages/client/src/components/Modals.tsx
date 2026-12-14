@@ -156,30 +156,42 @@ export const LayersModal: React.FC<{
 export const ZoneDrawerModal: React.FC<{
   state: GameState;
   seatIdx: number;
+  viewerSeat: number;
   initialZone: ZoneId;
   onDispatch: (a: GameAction) => void;
   onInspect: (c: CardObject) => void;
   onClose: () => void;
-}> = ({ state, seatIdx, initialZone, onDispatch, onInspect, onClose }) => {
-  const [tab, setTab] = useState<ZoneId>(initialZone);
+}> = ({ state, seatIdx, viewerSeat, initialZone, onDispatch, onInspect, onClose }) => {
+  const isStrict = state.rulesMode === 'STRICT';
+  const isOwnSeat = seatIdx === viewerSeat;
+  const allowedTabs: ZoneId[] =
+    !isOwnSeat && isStrict
+      ? ['graveyard', 'exile', 'command']
+      : ['graveyard', 'exile', 'command', 'library', 'hand'];
+  const safeInitial: ZoneId = allowedTabs.includes(initialZone) ? initialZone : 'graveyard';
+  const [tab, setTab] = useState<ZoneId>(safeInitial);
   const [query, setQuery] = useState('');
+  const activeTab: ZoneId = allowedTabs.includes(tab) ? tab : 'graveyard';
   const player = state.players[seatIdx];
-  const ids = player ? player.zones[tab] : [];
+  const ids = player ? player.zones[activeTab] : [];
   const cards = ids
     .map(id => state.cards[id])
     .filter(Boolean)
     .filter(c => !query.trim() || c.name.toLowerCase().includes(query.toLowerCase()) || c.typeLine.toLowerCase().includes(query.toLowerCase()));
+  const allowFreeEdits = !isStrict;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" onClick={e => e.stopPropagation()}>
         <div className="modal-head">
-          <h3>{player?.name || 'Seat'} — Tabbed Zone Drawer</h3>
+          <h3>
+            {player?.name || 'Seat'} — {isOwnSeat ? 'Zone Drawer' : 'Public Zones (Read-Only)'}
+          </h3>
           <button type="button" onClick={onClose}>&times;</button>
         </div>
         <div className="lobby-row">
-          {(['graveyard', 'exile', 'command', 'library', 'hand'] as ZoneId[]).map(z => (
-            <button key={z} type="button" className={tab === z ? 'active-pill' : ''} onClick={() => setTab(z)}>
+          {allowedTabs.map(z => (
+            <button key={z} type="button" className={activeTab === z ? 'active-pill' : ''} onClick={() => setTab(z)}>
               {z.toUpperCase()} ({player?.zones[z].length || 0})
             </button>
           ))}
@@ -187,7 +199,7 @@ export const ZoneDrawerModal: React.FC<{
         <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search cards by name or type..." />
         <div className="modal-body">
           {cards.length === 0 ? (
-            <p style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'center' }}>No matching cards in {tab}.</p>
+            <p style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'center' }}>No matching cards in {activeTab}.</p>
           ) : (
             cards.map(c => (
               <div
@@ -199,12 +211,14 @@ export const ZoneDrawerModal: React.FC<{
                 <div>
                   <strong>{c.name}</strong> <span style={{ fontSize: 11, color: 'var(--muted)' }}>{c.manaCost} &bull; {c.typeLine}</span>
                 </div>
-                <div className="lobby-row">
-                  <button type="button" className="primary" onClick={() => onDispatch({ type: 'CAST_SPELL', seatIdx, cardId: c.id, payMana: false })}>Cast</button>
-                  <button type="button" className="success" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'battlefield' })}>To BF</button>
-                  <button type="button" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'hand' })}>To Hand</button>
-                  <button type="button" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'exile' })}>Exile</button>
-                </div>
+                {allowFreeEdits && (
+                  <div className="lobby-row">
+                    <button type="button" className="primary" onClick={() => onDispatch({ type: 'CAST_SPELL', seatIdx, cardId: c.id, payMana: false })}>Cast</button>
+                    <button type="button" className="success" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'battlefield' })}>To BF</button>
+                    <button type="button" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'hand' })}>To Hand</button>
+                    <button type="button" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'exile' })}>Exile</button>
+                  </div>
+                )}
               </div>
             ))
           )}

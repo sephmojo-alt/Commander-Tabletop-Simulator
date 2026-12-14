@@ -886,7 +886,11 @@ export const App: React.FC = () => {
       return;
     }
 
-    // 3. Default: Tap for mana (lands/rocks) or toggle tap
+    // 3. Default: Tap for mana (lands/rocks) or toggle tap (own permanents only in STRICT mode!)
+    if (state.rulesMode === 'STRICT' && sIdx !== ctrl.activeControlSeat) {
+      setInspectedCard(card);
+      return;
+    }
     if (/\bland\b/i.test(card.typeLine) && !card.tapped) {
       ctrl.dispatch({ type: 'ACTIVATE_MANA_ABILITY', seatIdx: sIdx, cardId: card.id });
     } else {
@@ -1273,7 +1277,7 @@ export const App: React.FC = () => {
                   ⚔️ Attack All ({readyUnattacked.length})
                 </button>
               )}
-              {hasCombat && (
+              {hasCombat && !state.combat.regularDamageDealt && state.rulesMode !== 'STRICT' && (
                 <button type="button" className="danger" onClick={() => ctrl.dispatch({ type: 'RESOLVE_COMBAT_DAMAGE', seatIdx: ctrl.activeControlSeat })}>
                   💥 Damage
                 </button>
@@ -1310,7 +1314,7 @@ export const App: React.FC = () => {
             <div className="hand-bar">
               <div className="topbar-group">
                 <strong style={{ fontSize: 12 }}>{activeSeatObj.name} Hand ({handCards.length})</strong>
-                {ctrl.mode === 'LOCAL' && state.players.map(p => (
+                {ctrl.mode === 'LOCAL' && state.rulesMode === 'SANDBOX' && state.players.length > 1 && state.players.map(p => (
                   <button
                     key={p.seatIdx}
                     type="button"
@@ -1598,6 +1602,21 @@ export const App: React.FC = () => {
             const liveCard = state.cards[ctxMenu.card.id] || ctxMenu.card;
             const liveDerived = state.derived.byCardId[liveCard.id];
             const isPw = Boolean(liveDerived?.isPlaneswalker || /\bplaneswalker\b/i.test(liveCard.typeLine));
+            const isOppStrict = state.rulesMode === 'STRICT' && liveCard.controllerSeat !== ctrl.activeControlSeat;
+            if (isOppStrict) {
+              return (
+                <>
+                  <div className="ctx-menu-title">{liveDerived?.name || liveCard.name} (Opponent)</div>
+                  <button type="button" onClick={() => { setInspectedCard(liveCard); setCtxMenu(null); }}>
+                    🔍 Inspect Card
+                  </button>
+                  <div className="ctx-sep" />
+                  <button type="button" onClick={() => { setModal({ kind: 'bug', card: liveCard }); setCtxMenu(null); }}>
+                    🐛 Flag Card Interaction
+                  </button>
+                </>
+              );
+            }
             return (
               <>
                 <div className="ctx-menu-title">{liveDerived?.name || liveCard.name}</div>
@@ -1766,6 +1785,23 @@ export const App: React.FC = () => {
             const p = state.players[ctxMenu.seatIdx];
             if (!p) return null;
             const zoneLabel = ctxMenu.zone.toUpperCase();
+            const isOppStrict = state.rulesMode === 'STRICT' && ctxMenu.seatIdx !== ctrl.activeControlSeat;
+            if (isOppStrict) {
+              return (
+                <>
+                  <div className="ctx-menu-title">{p.name} &mdash; {zoneLabel} ({p.zones[ctxMenu.zone].length})</div>
+                  {ctxMenu.zone === 'library' ? (
+                    <button type="button" disabled>
+                      🔒 Opponent&apos;s Library is Hidden
+                    </button>
+                  ) : (
+                    <button type="button" onClick={() => { setModal({ kind: 'zones', seatIdx: ctxMenu.seatIdx, tab: ctxMenu.zone }); setCtxMenu(null); }}>
+                      📂 Inspect {zoneLabel} (Read-Only)
+                    </button>
+                  )}
+                </>
+              );
+            }
             const topCardId = p.zones[ctxMenu.zone][p.zones[ctxMenu.zone].length - 1];
             const topCard = topCardId ? state.cards[topCardId] : null;
             return (
@@ -1871,6 +1907,22 @@ export const App: React.FC = () => {
           {ctxMenu.kind === 'player' && (() => {
             const p = state.players[ctxMenu.seatIdx];
             if (!p) return null;
+            const isOppStrict = state.rulesMode === 'STRICT' && p.seatIdx !== ctrl.activeControlSeat;
+            if (isOppStrict) {
+              return (
+                <>
+                  <div className="ctx-menu-title">S{p.seatIdx + 1}: {p.name} ({p.life} life)</div>
+                  <button type="button" onClick={() => { setModal({ kind: 'zones', seatIdx: p.seatIdx, tab: 'graveyard' }); setCtxMenu(null); }}>
+                    📂 Inspect Public Zones (GY / Exile)
+                  </button>
+                  {ctrl.mode === 'WS' && (
+                    <button type="button" onClick={() => { ctrl.sendServerMsg({ type: 'TAKEOVER_WITH_AI', roomId: ctrl.roomId, seatIdx: p.seatIdx }); setCtxMenu(null); }}>
+                      🤖 Hand Seat to AI Bot
+                    </button>
+                  )}
+                </>
+              );
+            }
             return (
               <>
                 <div className="ctx-menu-title">S{p.seatIdx + 1}: {p.name} ({p.life} life)</div>
@@ -1900,7 +1952,7 @@ export const App: React.FC = () => {
                 <button type="button" onClick={() => { ctrl.dispatch({ type: 'UNTAP_ALL', seatIdx: ctrl.activeControlSeat, targetSeat: p.seatIdx }); setCtxMenu(null); }}>
                   🔄 Untap All Permanents
                 </button>
-                {ctrl.mode === 'LOCAL' && (
+                {ctrl.mode === 'LOCAL' && state.rulesMode === 'SANDBOX' && (
                   <button type="button" onClick={() => { ctrl.setActiveControlSeat(p.seatIdx); setCtxMenu(null); }}>
                     🎮 Control Seat {p.seatIdx + 1}
                   </button>
@@ -1988,41 +2040,45 @@ export const App: React.FC = () => {
             );
           })()}
 
-          {ctxMenu.kind === 'table' && (
+          {ctxMenu.kind === 'table' && (() => {
+            const targetSeat = state.rulesMode === 'STRICT' ? ctrl.activeControlSeat : ctxMenu.seatIdx;
+            return (
             <>
-              <div className="ctx-menu-title">Table Actions (S{ctxMenu.seatIdx + 1})</div>
-              <button type="button" onClick={() => { ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: ctxMenu.seatIdx, count: 1 }); setCtxMenu(null); }}>
+              <div className="ctx-menu-title">Table Actions (S{targetSeat + 1})</div>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: targetSeat, count: 1 }); setCtxMenu(null); }}>
                 🃏 Draw a Card (D)
               </button>
-              <button type="button" onClick={() => { ctrl.dispatch({ type: 'UNTAP_ALL', seatIdx: ctrl.activeControlSeat, targetSeat: ctxMenu.seatIdx }); setCtxMenu(null); }}>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'UNTAP_ALL', seatIdx: ctrl.activeControlSeat, targetSeat }); setCtxMenu(null); }}>
                 🔄 Untap All Permanents
               </button>
-              <button type="button" onClick={() => { ctrl.dispatch({ type: 'MANUAL_SCRY_SURVEIL', seatIdx: ctxMenu.seatIdx, mode: 'scry', count: 1 }); setCtxMenu(null); }}>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'MANUAL_SCRY_SURVEIL', seatIdx: targetSeat, mode: 'scry', count: 1 }); setCtxMenu(null); }}>
                 🔮 Scry 1
               </button>
-              <button type="button" onClick={() => { ctrl.dispatch({ type: 'MANUAL_SCRY_SURVEIL', seatIdx: ctxMenu.seatIdx, mode: 'surveil', count: 1 }); setCtxMenu(null); }}>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'MANUAL_SCRY_SURVEIL', seatIdx: targetSeat, mode: 'surveil', count: 1 }); setCtxMenu(null); }}>
                 👁️ Surveil 1
               </button>
               <div className="ctx-sep" />
               <button type="button" onClick={() => { setModal({ kind: 'token' }); setCtxMenu(null); }}>
                 🪙 Token Search / Custom Token...
               </button>
-              <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: ctxMenu.seatIdx, name: 'Soldier', typeLine: 'Token Creature — Soldier', power: '1', toughness: '1', count: 1 }); setCtxMenu(null); }}>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: targetSeat, name: 'Soldier', typeLine: 'Token Creature — Soldier', power: '1', toughness: '1', count: 1 }); setCtxMenu(null); }}>
                 🛡️ Quick 1/1 Soldier Token
               </button>
-              <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: ctxMenu.seatIdx, name: 'Treasure', typeLine: 'Token Artifact — Treasure', count: 1 }); setCtxMenu(null); }}>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: targetSeat, name: 'Treasure', typeLine: 'Token Artifact — Treasure', count: 1 }); setCtxMenu(null); }}>
                 💰 Create Treasure Token
               </button>
-              <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: ctxMenu.seatIdx, name: 'Clue', typeLine: 'Token Artifact — Clue', count: 1 }); setCtxMenu(null); }}>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: targetSeat, name: 'Clue', typeLine: 'Token Artifact — Clue', count: 1 }); setCtxMenu(null); }}>
                 🔍 Create Clue Token
               </button>
-              <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: ctxMenu.seatIdx, name: 'Food', typeLine: 'Token Artifact — Food', count: 1 }); setCtxMenu(null); }}>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: targetSeat, name: 'Food', typeLine: 'Token Artifact — Food', count: 1 }); setCtxMenu(null); }}>
                 🍎 Create Food Token
               </button>
               <div className="ctx-sep" />
-              <button type="button" onClick={() => { setModal({ kind: 'sandbox' }); setCtxMenu(null); }}>
-                🧪 Spawn Any Card (Sandbox)
-              </button>
+              {state.rulesMode !== 'STRICT' && (
+                <button type="button" onClick={() => { setModal({ kind: 'sandbox' }); setCtxMenu(null); }}>
+                  🧪 Spawn Any Card (Sandbox)
+                </button>
+              )}
               <button type="button" onClick={() => { setModal({ kind: 'layers' }); setCtxMenu(null); }}>
                 ✨ Layers &amp; Continuous Effects (L)
               </button>
@@ -2030,7 +2086,8 @@ export const App: React.FC = () => {
                 ➡️ Pass Turn
               </button>
             </>
-          )}
+            );
+          })()}
         </div>
       )}
 
@@ -2039,7 +2096,7 @@ export const App: React.FC = () => {
         <LayersModal state={state} seatIdx={ctrl.activeControlSeat} onDispatch={ctrl.dispatch} onClose={() => setModal(null)} />
       )}
       {modal?.kind === 'zones' && (
-        <ZoneDrawerModal state={state} seatIdx={modal.seatIdx} initialZone={modal.tab} onDispatch={ctrl.dispatch} onInspect={setInspectedCard} onClose={() => setModal(null)} />
+        <ZoneDrawerModal state={state} seatIdx={modal.seatIdx} viewerSeat={ctrl.activeControlSeat} initialZone={modal.tab} onDispatch={ctrl.dispatch} onInspect={setInspectedCard} onClose={() => setModal(null)} />
       )}
       {modal?.kind === 'deck' && (
         <DeckbuilderModal state={state} defaultSeat={ctrl.activeControlSeat} onDispatch={ctrl.dispatch} onToast={ctrl.showToast} onClose={() => setModal(null)} />
