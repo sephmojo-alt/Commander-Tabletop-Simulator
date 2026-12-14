@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/client — Dual-Mode Game Controller (Local Deterministic Engine + WS)
+// @mind-sculptor/client — Dual-Mode Game Controller (Local Deterministic Engine + WS)
 // ============================================================================
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -11,7 +11,7 @@ import {
   type GameAction,
   type GameFormat,
   type GameState
-} from '@xmage/engine';
+} from '@mind-sculptor/engine';
 
 export type TransportMode = 'LOCAL' | 'WS';
 
@@ -176,7 +176,7 @@ export function useGameController() {
           setMySeat(msg.seatIdx ?? 0);
           setActiveControlSeat(msg.seatIdx ?? 0);
           if (msg.reconnectToken) {
-            try { sessionStorage.setItem(`xmage_reconnect_${msg.roomId}`, msg.reconnectToken); } catch {}
+            try { sessionStorage.setItem(`mindsculptor_reconnect_${msg.roomId}`, msg.reconnectToken); } catch {}
           }
           if (msg.state) {
             setGameState(msg.state);

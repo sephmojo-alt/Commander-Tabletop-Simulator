@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Plug-In Heuristic AI Opponent (Forge-Style Decision Engine)
+// @mind-sculptor/engine — Plug-In Heuristic AI Opponent (Forge-Style Decision Engine)
 // Runs cleanly offline (Solo vs AI) or server-side (fill empty seats / drop-in).
 // ============================================================================
 

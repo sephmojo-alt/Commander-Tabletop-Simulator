@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Declarative Card DSL Compiler (Scryfall Oracle -> CardDSL)
+// @mind-sculptor/engine — Declarative Card DSL Compiler (Scryfall Oracle -> CardDSL)
 // ============================================================================
 
 import { getRegisteredCardDSL } from './registry.js';

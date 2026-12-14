@@ -1,5 +1,5 @@
 {
-  "name": "better-xmage",
+  "name": "mind-sculptor",
   "version": "1.0.0-alpha.1",
   "private": true,
   "type": "module",
@@ -7,12 +7,12 @@
     "packages/*"
   ],
   "scripts": {
-    "dev:client": "npm --workspace=@xmage/client run dev",
-    "dev:server": "npm --workspace=@xmage/server run dev",
-    "test": "npm --workspace=@xmage/engine run test && npm --workspace=@xmage/server run test",
-    "test:engine": "npm --workspace=@xmage/engine run test",
-    "test:server": "npm --workspace=@xmage/server run test",
-    "typecheck": "npm --workspace=@xmage/engine run typecheck && npm --workspace=@xmage/server run typecheck && npm --workspace=@xmage/client run typecheck",
+    "dev:client": "npm --workspace=@mind-sculptor/client run dev",
+    "dev:server": "npm --workspace=@mind-sculptor/server run dev",
+    "test": "npm --workspace=@mind-sculptor/engine run test && npm --workspace=@mind-sculptor/server run test",
+    "test:engine": "npm --workspace=@mind-sculptor/engine run test",
+    "test:server": "npm --workspace=@mind-sculptor/server run test",
+    "typecheck": "npm --workspace=@mind-sculptor/engine run typecheck && npm --workspace=@mind-sculptor/server run typecheck && npm --workspace=@mind-sculptor/client run typecheck",
     "build": "npm run build --workspaces --if-present"
   },
   "devDependencies": {

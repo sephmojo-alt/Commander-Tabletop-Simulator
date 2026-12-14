@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Core Deterministic MTG Types & Declarative Card DSL Schema
+// @mind-sculptor/engine — Core Deterministic MTG Types & Declarative Card DSL Schema
 // ============================================================================
 
 export type Color = 'W' | 'U' | 'B' | 'R' | 'G';

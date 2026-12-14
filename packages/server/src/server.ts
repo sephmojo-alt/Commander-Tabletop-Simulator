@@ -1,6 +1,6 @@
 // ============================================================================
-// @xmage/server — Authoritative WebSocket Game Server
-//   - Canonical GameState via @xmage/engine DeterministicTimeline
+// @mind-sculptor/server — Authoritative WebSocket Game Server
+//   - Canonical GameState via @mind-sculptor/engine DeterministicTimeline
 //   - Per-seat sanitized hidden-information views (anti-cheat!)
 //   - Custom lobbies (format, bracket, timers, spectator controls)
 //   - Reconnection tokens & drop-in AI / spectator seat takeover
@@ -18,7 +18,7 @@ import {
   sanitizeStateForViewer,
   type GameAction,
   type GameFormat
-} from '@xmage/engine';
+} from '@mind-sculptor/engine';
 import { createDraftPod, projectDraftForSeat, submitDraftPick, type DraftPod } from './draft.js';
 
 interface ClientSession {

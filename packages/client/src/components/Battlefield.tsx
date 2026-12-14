@@ -1,5 +1,5 @@
 import React from 'react';
-import type { CardObject, DerivedCardState, GameAction, GameState, PlayerState, ZoneId } from '@xmage/engine';
+import type { CardObject, DerivedCardState, GameAction, GameState, PlayerState, ZoneId } from '@mind-sculptor/engine';
 
 const KW_ICON: Record<string, string> = {
   Flying: '✈️',

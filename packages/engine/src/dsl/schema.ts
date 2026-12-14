@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Strict Declarative Card DSL Schema Validator
+// @mind-sculptor/engine — Strict Declarative Card DSL Schema Validator
 // Ensures hand-authored, compiled, or LLM-generated CardDSL JSON is valid.
 // ============================================================================
 

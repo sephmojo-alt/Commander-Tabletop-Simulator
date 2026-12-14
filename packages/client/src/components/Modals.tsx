@@ -9,7 +9,7 @@ import {
   type GameState,
   type LegalityReport,
   type ZoneId
-} from '@xmage/engine';
+} from '@mind-sculptor/engine';
 import {
   fetchScryfallCardByName,
   fetchScryfallDeck,

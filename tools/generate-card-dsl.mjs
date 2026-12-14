@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================================
-// Better XMage — Automated Scryfall Card-DSL & Unit-Test Generator Pipeline
+// Mind Sculptor — Automated Scryfall Card-DSL & Unit-Test Generator Pipeline
 // Usage:
 //   node tools/generate-card-dsl.mjs "Rhystic Study" "Doubling Season" "Blood Moon"
 // Fetches Scryfall card data + rulings, compiles & validates declarative CardDSL JSON,
@@ -16,7 +16,7 @@ const OUT_DIR = path.resolve(__dirname, '../packages/engine/src/dsl/generated');
 
 async function fetchScryfallCard(name) {
   const url = `https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(name)}`;
-  const res = await fetch(url, { headers: { 'User-Agent': 'BetterXMage-CardPipeline/1.0' } });
+  const res = await fetch(url, { headers: { 'User-Agent': 'MindSculptor-CardPipeline/1.0' } });
   if (!res.ok) throw new Error(`Scryfall lookup failed for "${name}" (${res.status})`);
   const card = await res.json();
   let rulings = [];

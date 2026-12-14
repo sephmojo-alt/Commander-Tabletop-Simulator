@@ -1,5 +1,5 @@
 {
-  "name": "@xmage/client",
+  "name": "@mind-sculptor/client",
   "version": "1.0.0-alpha.1",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@xmage/engine": "*",
+    "@mind-sculptor/engine": "*",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

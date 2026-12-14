@@ -1,9 +1,9 @@
 // ============================================================================
-// @xmage/client — Scryfall Card Ingestion, Rulings & Decklist Parser
+// @mind-sculptor/client — Scryfall Card Ingestion, Rulings & Decklist Parser
 // ============================================================================
 
-import type { CardFaceData, CardObject, Color } from '@xmage/engine';
-import type { DeckCardEntry } from '@xmage/engine';
+import type { CardFaceData, CardObject, Color } from '@mind-sculptor/engine';
+import type { DeckCardEntry } from '@mind-sculptor/engine';
 
 export type ImportedCardTemplate = Omit<
   CardObject,

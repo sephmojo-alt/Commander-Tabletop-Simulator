@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Pipeline 2: CR 613 Continuous Effects & Layering Evaluator
+// @mind-sculptor/engine — Pipeline 2: CR 613 Continuous Effects & Layering Evaluator
 // Includes full Layers 1-7, Timestamps, CR 613.6 & CR 613.8 Dependency Sorting!
 // ============================================================================
 

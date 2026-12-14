@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Format Legality & Decklist Validator
+// @mind-sculptor/engine — Format Legality & Decklist Validator
 // ============================================================================
 
 import { FORMAT_RULES } from './state.js';

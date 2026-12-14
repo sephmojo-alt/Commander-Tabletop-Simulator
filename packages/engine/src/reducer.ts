@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Pure Deterministic State Machine: (State, Action) => NewState
+// @mind-sculptor/engine — Pure Deterministic State Machine: (State, Action) => NewState
 // Strict 4-Pipeline Evaluation Loop:
 //   1. CR 614 Replacement Effects
 //   2. CR 613 Continuous Effects & Layers (+ CR 613.8 Dependency Graph)

@@ -1,8 +1,8 @@
 // ============================================================================
-// @xmage/server — Native Pod Draft (Cube / Set) & Sealed Pool Simulator
+// @mind-sculptor/server — Native Pod Draft (Cube / Set) & Sealed Pool Simulator
 // ============================================================================
 
-import { deterministicShuffle } from '@xmage/engine';
+import { deterministicShuffle } from '@mind-sculptor/engine';
 
 export interface DraftCard {
   id: string;

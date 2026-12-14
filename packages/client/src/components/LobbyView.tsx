@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FORMAT_RULES, type GameFormat } from '@xmage/engine';
+import { FORMAT_RULES, type GameFormat } from '@mind-sculptor/engine';
 import type { LobbyRoomSummary } from '../store/useGameController.js';
 
 interface LobbyViewProps {
@@ -33,7 +33,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
       <div className="lobby-card">
         <div className="lobby-header">
           <div>
-            <h1 className="lobby-title">Better XMage</h1>
+            <h1 className="lobby-title">Mind Sculptor</h1>
             <p className="lobby-sub">
               Deterministic 4-Pipeline MTG Rules Engine (CR 614 / 613 / 704 / APNAP) &bull; Zero-Install Browser Client &bull; Authoritative Server
             </p>

@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Curated & Generated Declarative CardDSL Registry
+// @mind-sculptor/engine — Curated & Generated Declarative CardDSL Registry
 // Allows exact JSON overrides for complex cards without touching engine code.
 // ============================================================================
 

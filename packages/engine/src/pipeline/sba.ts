@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Pipeline 3: CR 704 Iterative State-Based Actions (SBA) Loop
+// @mind-sculptor/engine — Pipeline 3: CR 704 Iterative State-Based Actions (SBA) Loop
 // ============================================================================
 
 import { evaluateLayers } from './layers.js';

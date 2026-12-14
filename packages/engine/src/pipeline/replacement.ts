@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Pipeline 1: CR 614 Replacement & Prevention Effects
+// @mind-sculptor/engine — Pipeline 1: CR 614 Replacement & Prevention Effects
 // ============================================================================
 
 import type {

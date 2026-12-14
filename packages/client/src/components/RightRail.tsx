@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { CardObject, GameAction, GameState, QuickEffectSpec } from '@xmage/engine';
+import type { CardObject, GameAction, GameState, QuickEffectSpec } from '@mind-sculptor/engine';
 
 interface RightRailProps {
   state: GameState;

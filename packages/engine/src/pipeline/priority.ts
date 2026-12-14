@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Pipeline 4: APNAP Trigger Detection, Stack & Smart Auto-Pass
+// @mind-sculptor/engine — Pipeline 4: APNAP Trigger Detection, Stack & Smart Auto-Pass
 // ============================================================================
 
 import { compileCardDSL } from '../dsl/compiler.js';

@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Deterministic Action History, Replay & Granular Undo/Rollback
+// @mind-sculptor/engine — Deterministic Action History, Replay & Granular Undo/Rollback
 // ============================================================================
 
 import { cloneGameState } from './state.js';

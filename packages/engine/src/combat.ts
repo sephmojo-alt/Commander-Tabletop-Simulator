@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Combat Legality & Two-Step Combat Damage Engine
+// @mind-sculptor/engine — Combat Legality & Two-Step Combat Damage Engine
 // Integrates with CR 614 Damage Replacement Effects & CR 704 SBA Loop!
 // ============================================================================
 

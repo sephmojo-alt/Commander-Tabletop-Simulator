@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Hidden-Information State Sanitizer (Anti-Cheat Projection)
+// @mind-sculptor/engine — Hidden-Information State Sanitizer (Anti-Cheat Projection)
 // ============================================================================
 // Used by the Authoritative WebSocket Server (and spectator mode) to strip
 // private card data (opponents' hands, libraries, sideboards, face-down cards)

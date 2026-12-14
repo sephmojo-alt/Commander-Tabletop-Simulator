@@ -7,7 +7,7 @@ import {
   type ManaType,
   type StepId,
   type ZoneId
-} from '@xmage/engine';
+} from '@mind-sculptor/engine';
 import { Battlefield } from './components/Battlefield.js';
 import { LobbyView } from './components/LobbyView.js';
 import {

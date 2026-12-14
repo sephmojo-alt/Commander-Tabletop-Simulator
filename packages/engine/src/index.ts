@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Public Package Exports
+// @mind-sculptor/engine — Public Package Exports
 // ============================================================================
 
 export * from './types/index.js';

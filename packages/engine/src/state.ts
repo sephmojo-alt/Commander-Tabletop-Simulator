@@ -1,5 +1,5 @@
 // ============================================================================
-// @xmage/engine — Deterministic PRNG, Format Configs & Initial GameState Factory
+// @mind-sculptor/engine — Deterministic PRNG, Format Configs & Initial GameState Factory
 // ============================================================================
 
 import type {
