@@ -1,5 +1,5 @@
 import React from 'react';
-import type { CardObject, DerivedCardState, GameAction, GameState, PlayerState, ZoneId } from '@mind-sculptor/engine';
+import type { CardObject, DerivedCardState, GameAction, GameState, PlayerState, TargetRef, ZoneId } from '@mind-sculptor/engine';
 
 const KW_ICON: Record<string, string> = {
   Flying: '✈️',
@@ -24,6 +24,11 @@ interface BattlefieldProps {
   state: GameState;
   primarySeat: number;
   fourPodMode: 'focus' | 'grid';
+  legalAttackerIds: Set<string>;
+  legalBlockerIds: Set<string>;
+  validTargetCardIds: Set<string>;
+  validTargetPlayerSeats: Set<number>;
+  onSelectTarget?: (target: TargetRef) => void;
   onInspect: (card: CardObject) => void;
   onCardClick: (card: CardObject, seatIdx: number) => void;
   onCardContext: (e: React.MouseEvent, card: CardObject, seatIdx: number) => void;
@@ -69,6 +74,11 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
   state,
   primarySeat,
   fourPodMode,
+  legalAttackerIds,
+  legalBlockerIds,
+  validTargetCardIds,
+  validTargetPlayerSeats,
+  onSelectTarget,
   onInspect,
   onCardClick,
   onCardContext,
@@ -136,7 +146,15 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
               (player.lost ? ' is-lost' : '')
             }
           >
-            <div className="seat-header" data-seat-header={player.seatIdx}>
+            <div
+              className={`seat-header ${validTargetPlayerSeats.has(player.seatIdx) ? 'is-valid-target-header' : ''}`}
+              data-seat-header={player.seatIdx}
+              onClick={() => {
+                if (validTargetPlayerSeats.has(player.seatIdx) && onSelectTarget) {
+                  onSelectTarget({ kind: 'player', seatIdx: player.seatIdx, label: player.name });
+                }
+              }}
+            >
               <div className="seat-title">
                 <span>S{player.seatIdx + 1}: {player.name}</span>
                 {player.isAI && <span className="badge accent">AI</span>}
@@ -179,6 +197,9 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                       const d = state.derived.byCardId[top.id];
                       const isAtk = Boolean(state.combat.attackers[top.id]);
                       const isBlk = Boolean(state.combat.blockers[top.id]);
+                      const canAtk = legalAttackerIds.has(top.id) && !isAtk;
+                      const canBlk = legalBlockerIds.has(top.id) && !isBlk;
+                      const isValidTgt = validTargetCardIds.has(top.id);
                       const isBuffed = Boolean(d?.hasPT && ((d.basePower !== null && (d.power || 0) > d.basePower) || (d.baseToughness !== null && (d.toughness || 0) > d.baseToughness)));
                       const isDebuffed = Boolean(d?.hasPT && ((d.basePower !== null && (d.power || 0) < d.basePower) || (d.baseToughness !== null && (d.toughness || 0) < d.baseToughness) || (d.damage || 0) > 0));
                       const counterPairs = Object.entries(top.counters).filter(([, n]) => n > 0);
@@ -192,10 +213,19 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                               (top.tapped ? ' is-tapped' : '') +
                               (isAtk ? ' is-attacking' : '') +
                               (isBlk ? ' is-blocking' : '') +
+                              (canAtk ? ' is-can-attack' : '') +
+                              (canBlk ? ' is-can-block' : '') +
+                              (isValidTgt ? ' is-valid-target' : '') +
                               (top.isCommander ? ' is-commander' : '')
                             }
                             onMouseEnter={() => onInspect(top)}
-                            onClick={() => onCardClick(top, player.seatIdx)}
+                            onClick={() => {
+                              if (isValidTgt && onSelectTarget) {
+                                onSelectTarget({ kind: 'card', id: top.id, seatIdx: player.seatIdx, label: d?.name || top.name });
+                                return;
+                              }
+                              onCardClick(top, player.seatIdx);
+                            }}
                             onContextMenu={e => onCardContext(e, top, player.seatIdx)}
                             title={`${d?.name || top.name} — Click to tap/act, Right-click for menu`}
                           >

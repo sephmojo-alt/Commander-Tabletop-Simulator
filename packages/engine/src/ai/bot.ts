@@ -6,7 +6,8 @@
 import { compileCardDSL } from '../dsl/compiler.js';
 import { checkAttackLegality, checkBlockLegality } from '../combat.js';
 import { canPayManaCost, createEmptyManaPool, parseManaCost } from '../state.js';
-import type { GameAction, GameState, ManaPool } from '../types/index.js';
+import { getLegalTargetsForCard, getPlayableHandCardIds } from '../targeting.js';
+import type { GameAction, GameState, ManaPool, TargetRef } from '../types/index.js';
 
 function getPotentialManaPool(state: GameState, seatIdx: number): { pool: ManaPool; untappedSources: Array<{ cardId: string; produces: Array<'W' | 'U' | 'B' | 'R' | 'G' | 'C'> }> } {
   const player = state.players[seatIdx];
@@ -136,7 +137,26 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
   // Must hold priority for everything else
   if (state.priority.holderSeat !== seatIdx) return null;
 
-  // 4. Sorcery-speed Main Phase plays (Empty stack, own turn)
+  // 3b. Instant-speed interaction (Counterspells on opponent's stack spell, or targeted burn/removal!)
+  const playableNow = getPlayableHandCardIds(state, seatIdx);
+  if (state.stack.length > 0) {
+    const topSpell = state.stack[state.stack.length - 1];
+    if (topSpell.kind === 'spell' && topSpell.controllerSeat !== seatIdx) {
+      for (const cid of playableNow) {
+        const c = state.cards[cid];
+        const dsl = c ? compileCardDSL(c) : null;
+        if (dsl?.spellEffects?.some(e => e.kind === 'COUNTER_SPELL')) {
+          const { targets } = getLegalTargetsForCard(state, seatIdx, cid);
+          const hit = targets.find(t => t.kind === 'stack' && t.id === topSpell.id);
+          if (hit) {
+            return { type: 'CAST_SPELL', seatIdx, cardId: cid, targets: [hit], autoTap: true };
+          }
+        }
+      }
+    }
+  }
+
+  // 4. Sorcery-speed Main Phase plays & targeted removal/burn (Empty stack, own turn)
   if (isMyTurn && (state.step === 'MAIN_1' || state.step === 'MAIN_2') && state.stack.length === 0) {
     // 4a. Play a land if available
     if (player.landsPlayedThisTurn < player.maxLandsPerTurn) {
@@ -146,14 +166,41 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
       }
     }
 
-    // 4b. Cast highest mana-value playable permanent / spell on curve!
+    // 4b. Cast targeted removal or burn on opponent's strongest threat (or opponent's face!)
+    for (const cid of playableNow) {
+      const c = state.cards[cid];
+      if (!c || /\bland\b/i.test(c.typeLine)) continue;
+      const dsl = compileCardDSL(c);
+      if (!dsl.spellEffects?.length) continue;
+
+      const isRemovalOrBurn = dsl.spellEffects.some(e => e.kind === 'DEAL_DAMAGE' || e.kind === 'DESTROY' || e.kind === 'EXILE' || e.kind === 'BOUNCE');
+      if (isRemovalOrBurn && dsl.targetRequirement) {
+        const { targets } = getLegalTargetsForCard(state, seatIdx, cid);
+        // Prefer opponent's highest-power creature first, then lowest-life opponent
+        const oppCreatures = targets
+          .filter(t => t.kind === 'card' && t.seatIdx !== seatIdx)
+          .sort((a, b) => (state.derived.byCardId[b.id || '']?.power || 0) - (state.derived.byCardId[a.id || '']?.power || 0));
+        const oppPlayers = targets
+          .filter(t => t.kind === 'player' && t.seatIdx !== seatIdx)
+          .sort((a, b) => (state.players[a.seatIdx ?? 0]?.life || 99) - (state.players[b.seatIdx ?? 0]?.life || 99));
+        const chosenTarget: TargetRef | undefined = oppCreatures[0] || oppPlayers[0];
+        if (chosenTarget) {
+          return { type: 'CAST_SPELL', seatIdx, cardId: cid, targets: [chosenTarget], autoTap: true };
+        }
+      } else if (!dsl.targetRequirement && dsl.spellEffects.some(e => e.kind === 'DRAW' || e.kind === 'RAMP_BASIC_LAND' || e.kind === 'CREATE_TOKEN')) {
+        return { type: 'CAST_SPELL', seatIdx, cardId: cid, autoTap: true };
+      }
+    }
+
+    // 4c. Cast highest mana-value playable permanent on curve!
     const { pool: maxPool, untappedSources } = getPotentialManaPool(state, seatIdx);
     const castableIds = [...player.zones.hand, ...player.zones.command]
       .filter(cid => {
         const c = state.cards[cid];
         if (!c || /\bland\b/i.test(c.typeLine)) return false;
-        // Skip instants/counterspells in Main 1 unless creature/permanent
         if (/\binstant\b/i.test(c.typeLine) && !/\bcreature\b/i.test(c.typeLine)) return false;
+        const dsl = compileCardDSL(c);
+        if (dsl.targetRequirement) return false;
         const cost = parseManaCost(c.manaCost);
         if (c.zone === 'command' && c.isCommander) cost.generic += player.commanderTax;
         return canPayManaCost(maxPool, cost);
@@ -166,11 +213,9 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
       const cost = parseManaCost(spell.manaCost);
       if (spell.zone === 'command' && spell.isCommander) cost.generic += player.commanderTax;
 
-      // If current floating mana can already pay for it, cast it!
       if (canPayManaCost(player.manaPool, cost)) {
         return { type: 'CAST_SPELL', seatIdx, cardId: targetSpellId, payMana: true };
       }
-      // Otherwise tap the next untapped mana source that helps pay the cost
       if (untappedSources.length > 0) {
         const neededColor = (['W', 'U', 'B', 'R', 'G', 'C'] as const).find(col => player.manaPool[col] < cost[col]);
         const bestSrc =

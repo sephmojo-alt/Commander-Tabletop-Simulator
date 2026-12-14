@@ -1,11 +1,16 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   FORMAT_RULES,
+  getLegalAttackerIds,
+  getLegalBlockerIds,
+  getLegalTargetsForCard,
+  getPlayableHandCardIds,
   TURN_STEPS,
   type CardObject,
   type GameFormat,
   type ManaType,
   type StepId,
+  type TargetRef,
   type ZoneId
 } from '@mind-sculptor/engine';
 import { Battlefield } from './components/Battlefield.js';
@@ -52,6 +57,8 @@ export const App: React.FC = () => {
   const [hoveredStackId, setHoveredStackId] = useState<string | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; card: CardObject; seatIdx: number } | null>(null);
   const [modal, setModal] = useState<null | { kind: 'layers' | 'deck' | 'sandbox' | 'bug'; card?: CardObject } | { kind: 'zones'; seatIdx: number; tab: ZoneId }>(null);
+  const [pendingCast, setPendingCast] = useState<{ card: CardObject; targets: TargetRef[] } | null>(null);
+  const [pendingBlockerId, setPendingBlockerId] = useState<string | null>(null);
   const [arrows, setArrows] = useState<ArrowLine[]>([]);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
 
@@ -160,6 +167,8 @@ export const App: React.FC = () => {
       if (e.key === 'Escape') {
         setCtxMenu(null);
         setModal(null);
+        setPendingCast(null);
+        setPendingBlockerId(null);
         return;
       }
       if (modal) return;
@@ -267,6 +276,103 @@ export const App: React.FC = () => {
   const isYielded = state.priority.yieldedUntilEotSeats.includes(ctrl.activeControlSeat);
   const hasCombat = Object.keys(state.combat.attackers).length > 0;
 
+  const playableCardIds = new Set(getPlayableHandCardIds(state, ctrl.activeControlSeat));
+  const legalAttackerIds = new Set(getLegalAttackerIds(state, ctrl.activeControlSeat));
+  const legalBlockerIds = new Set(getLegalBlockerIds(state, ctrl.activeControlSeat));
+  const readyUnattacked = Array.from(legalAttackerIds).filter(id => !state.combat.attackers[id]);
+
+  // Valid target sets for glowing amber target rings during cast targeting OR blocker assignment
+  const validTargetCardIds = new Set<string>();
+  const validTargetPlayerSeats = new Set<number>();
+  const validTargetStackIds = new Set<string>();
+
+  if (pendingCast) {
+    for (const t of pendingCast.targets) {
+      if (t.kind === 'card' && t.id) validTargetCardIds.add(t.id);
+      else if (t.kind === 'player' && t.seatIdx !== undefined) validTargetPlayerSeats.add(t.seatIdx);
+      else if (t.kind === 'stack' && t.id) validTargetStackIds.add(t.id);
+    }
+  } else if (pendingBlockerId) {
+    Object.values(state.combat.attackers)
+      .filter(a => a.targetSeat === ctrl.activeControlSeat)
+      .forEach(a => validTargetCardIds.add(a.attackerId));
+  }
+
+  const handleSelectTarget = (target: TargetRef) => {
+    if (pendingCast) {
+      ctrl.dispatch({
+        type: 'CAST_SPELL',
+        seatIdx: ctrl.activeControlSeat,
+        cardId: pendingCast.card.id,
+        targets: [target],
+        autoTap: true
+      });
+      setPendingCast(null);
+    } else if (pendingBlockerId && target.kind === 'card' && target.id) {
+      ctrl.dispatch({
+        type: 'DECLARE_BLOCKER',
+        seatIdx: ctrl.activeControlSeat,
+        blockerId: pendingBlockerId,
+        attackerId: target.id
+      });
+      setPendingBlockerId(null);
+    }
+  };
+
+  const handleHandCardClick = (c: CardObject) => {
+    setPendingCast(null);
+    setPendingBlockerId(null);
+    if (/\bland\b/i.test(c.typeLine)) {
+      ctrl.dispatch({ type: 'PLAY_LAND', seatIdx: ctrl.activeControlSeat, cardId: c.id });
+      return;
+    }
+    const { requiresTarget, targets } = getLegalTargetsForCard(state, ctrl.activeControlSeat, c.id);
+    if (requiresTarget) {
+      if (targets.length === 0) {
+        ctrl.showToast(`No legal targets available for ${c.name}.`);
+        return;
+      }
+      setPendingCast({ card: c, targets });
+      return;
+    }
+    ctrl.dispatch({ type: 'CAST_SPELL', seatIdx: ctrl.activeControlSeat, cardId: c.id, autoTap: true });
+  };
+
+  const handleBattlefieldCardClick = (card: CardObject, sIdx: number) => {
+    // 1. Direct left-click attacking during DECLARE_ATTACKERS!
+    if (state.step === 'DECLARE_ATTACKERS' && sIdx === ctrl.activeControlSeat && legalAttackerIds.has(card.id)) {
+      if (state.combat.attackers[card.id]) {
+        ctrl.dispatch({ type: 'REMOVE_ATTACKER', seatIdx: sIdx, cardId: card.id });
+      } else {
+        const targetSeat = state.players.find(p => p.seatIdx !== sIdx && !p.lost)?.seatIdx ?? 0;
+        ctrl.dispatch({ type: 'DECLARE_ATTACKER', seatIdx: sIdx, cardId: card.id, targetKind: 'player', targetSeat });
+      }
+      return;
+    }
+
+    // 2. Direct left-click blocking during DECLARE_BLOCKERS!
+    if (state.step === 'DECLARE_BLOCKERS' && sIdx === ctrl.activeControlSeat && legalBlockerIds.has(card.id)) {
+      if (state.combat.blockers[card.id]) {
+        ctrl.dispatch({ type: 'REMOVE_BLOCKER', seatIdx: sIdx, blockerId: card.id });
+        return;
+      }
+      const incoming = Object.values(state.combat.attackers).filter(a => a.targetSeat === sIdx);
+      if (incoming.length === 1) {
+        ctrl.dispatch({ type: 'DECLARE_BLOCKER', seatIdx: sIdx, blockerId: card.id, attackerId: incoming[0].attackerId });
+      } else if (incoming.length > 1) {
+        setPendingBlockerId(card.id);
+      }
+      return;
+    }
+
+    // 3. Default: Tap for mana (lands/rocks) or toggle tap
+    if (/\bland\b/i.test(card.typeLine) && !card.tapped) {
+      ctrl.dispatch({ type: 'ACTIVATE_MANA_ABILITY', seatIdx: sIdx, cardId: card.id });
+    } else {
+      ctrl.dispatch({ type: 'TAP_CARD', seatIdx: sIdx, cardId: card.id });
+    }
+  };
+
   return (
     <div className="app-shell">
       {ctrl.toast && <div className="toast">{ctrl.toast}</div>}
@@ -313,18 +419,30 @@ export const App: React.FC = () => {
       {/* Main 2-Column Zero-Overlap Workspace */}
       <div ref={workspaceRef} className={`workspace ${railOpen ? '' : 'rail-collapsed'}`}>
         <div className="main-col">
+          {(pendingCast || pendingBlockerId) && (
+            <div className="action-mode-banner">
+              <span>
+                {pendingCast
+                  ? `🎯 Choose a glowing target for ${pendingCast.card.name} (Esc to cancel)`
+                  : `🛡️ Choose which glowing attacker ${state.cards[pendingBlockerId!]?.name || 'blocker'} blocks (Esc to cancel)`}
+              </span>
+              <button type="button" onClick={() => { setPendingCast(null); setPendingBlockerId(null); }}>
+                Cancel
+              </button>
+            </div>
+          )}
+
           <Battlefield
             state={state}
             primarySeat={ctrl.activeControlSeat}
             fourPodMode={fourPodMode}
+            legalAttackerIds={legalAttackerIds}
+            legalBlockerIds={legalBlockerIds}
+            validTargetCardIds={validTargetCardIds}
+            validTargetPlayerSeats={validTargetPlayerSeats}
+            onSelectTarget={handleSelectTarget}
             onInspect={setInspectedCard}
-            onCardClick={(card, sIdx) => {
-              if (/\bland\b/i.test(card.typeLine) && !card.tapped) {
-                ctrl.dispatch({ type: 'ACTIVATE_MANA_ABILITY', seatIdx: sIdx, cardId: card.id });
-              } else {
-                ctrl.dispatch({ type: 'TAP_CARD', seatIdx: sIdx, cardId: card.id });
-              }
-            }}
+            onCardClick={handleBattlefieldCardClick}
             onCardContext={(e, card, seatIdx) => {
               e.preventDefault();
               setCtxMenu({ x: Math.min(e.clientX, window.innerWidth - 210), y: Math.min(e.clientY, window.innerHeight - 280), card, seatIdx });
@@ -365,6 +483,20 @@ export const App: React.FC = () => {
             </div>
 
             <div className="topbar-group">
+              {readyUnattacked.length > 0 && (
+                <button
+                  type="button"
+                  className="warn"
+                  onClick={() => {
+                    const targetSeat = state.players.find(p => p.seatIdx !== ctrl.activeControlSeat && !p.lost)?.seatIdx ?? 0;
+                    readyUnattacked.forEach(cid => {
+                      ctrl.dispatch({ type: 'DECLARE_ATTACKER', seatIdx: ctrl.activeControlSeat, cardId: cid, targetKind: 'player', targetSeat });
+                    });
+                  }}
+                >
+                  ⚔️ Attack All ({readyUnattacked.length})
+                </button>
+              )}
               {hasCombat && (
                 <button type="button" className="danger" onClick={() => ctrl.dispatch({ type: 'RESOLVE_COMBAT_DAMAGE', seatIdx: ctrl.activeControlSeat })}>
                   💥 Damage
@@ -424,34 +556,31 @@ export const App: React.FC = () => {
 
             <div className="hand-main">
               <div className="hand-cards">
-                {handCards.map(c => (
-                  <div
-                    key={c.id}
-                    className="card-tile"
-                    style={{ height: 102 }}
-                    onMouseEnter={() => setInspectedCard(c)}
-                    onClick={() => {
-                      if (/\bland\b/i.test(c.typeLine)) {
-                        ctrl.dispatch({ type: 'PLAY_LAND', seatIdx: ctrl.activeControlSeat, cardId: c.id });
-                      } else {
-                        ctrl.dispatch({ type: 'CAST_SPELL', seatIdx: ctrl.activeControlSeat, cardId: c.id, payMana: false });
-                      }
-                    }}
-                    onContextMenu={e => {
-                      e.preventDefault();
-                      setCtxMenu({ x: Math.min(e.clientX, window.innerWidth - 210), y: Math.min(e.clientY, window.innerHeight - 240), card: c, seatIdx: ctrl.activeControlSeat });
-                    }}
-                  >
-                    {c.img ? (
-                      <img src={c.img} alt={c.name} />
-                    ) : (
-                      <div className="card-fallback">
-                        <strong>{c.name}</strong>
-                        <span style={{ color: 'var(--muted)' }}>{c.manaCost}</span>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                {handCards.map(c => {
+                  const isPlayable = playableCardIds.has(c.id);
+                  return (
+                    <div
+                      key={c.id}
+                      className={`card-tile ${isPlayable ? 'is-playable' : ''}`}
+                      style={{ height: 102 }}
+                      onMouseEnter={() => setInspectedCard(c)}
+                      onClick={() => handleHandCardClick(c)}
+                      onContextMenu={e => {
+                        e.preventDefault();
+                        setCtxMenu({ x: Math.min(e.clientX, window.innerWidth - 210), y: Math.min(e.clientY, window.innerHeight - 240), card: c, seatIdx: ctrl.activeControlSeat });
+                      }}
+                    >
+                      {c.img ? (
+                        <img src={c.img} alt={c.name} />
+                      ) : (
+                        <div className="card-fallback">
+                          <strong>{c.name}</strong>
+                          <span style={{ color: 'var(--muted)' }}>{c.manaCost}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
               <aside className="mana-panel">
@@ -490,6 +619,8 @@ export const App: React.FC = () => {
             activeControlSeat={ctrl.activeControlSeat}
             inspectedCard={inspectedCard}
             hoveredStackId={hoveredStackId}
+            validTargetStackIds={validTargetStackIds}
+            onSelectTarget={handleSelectTarget}
             onHoverStack={setHoveredStackId}
             onDispatch={ctrl.dispatch}
             onReportBug={card => setModal({ kind: 'bug', card })}

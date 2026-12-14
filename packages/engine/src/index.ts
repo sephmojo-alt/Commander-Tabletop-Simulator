@@ -16,4 +16,5 @@ export * from './pipeline/layers.js';
 export * from './pipeline/sba.js';
 export * from './pipeline/priority.js';
 export * from './combat.js';
+export * from './targeting.js';
 export * from './reducer.js';

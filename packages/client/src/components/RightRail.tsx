@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import type { CardObject, GameAction, GameState, QuickEffectSpec } from '@mind-sculptor/engine';
+import type { CardObject, GameAction, GameState, QuickEffectSpec, TargetRef } from '@mind-sculptor/engine';
 
 interface RightRailProps {
   state: GameState;
   activeControlSeat: number;
   inspectedCard: CardObject | null;
   hoveredStackId: string | null;
+  validTargetStackIds: Set<string>;
+  onSelectTarget?: (target: TargetRef) => void;
   onHoverStack: (id: string | null) => void;
   onDispatch: (action: GameAction) => void;
   onReportBug: (card?: CardObject) => void;
@@ -16,6 +18,8 @@ export const RightRail: React.FC<RightRailProps> = ({
   activeControlSeat,
   inspectedCard,
   hoveredStackId,
+  validTargetStackIds,
+  onSelectTarget,
   onHoverStack,
   onDispatch,
   onReportBug
@@ -237,19 +241,30 @@ export const RightRail: React.FC<RightRailProps> = ({
           ) : (
             [...state.stack].reverse().map((item, idx) => {
               const isYielded = Boolean(item.triggerKey && yieldedKeys.includes(item.triggerKey));
+              const isValidStackTarget = validTargetStackIds.has(item.id);
               return (
                 <div
                   key={item.id}
                   data-stack-id={item.id}
-                  className={`stack-row ${idx === 0 ? 'is-top' : ''}`}
+                  className={`stack-row ${idx === 0 ? 'is-top' : ''} ${isValidStackTarget ? 'is-valid-target' : ''}`}
                   style={hoveredStackId === item.id ? { borderColor: '#f59e0b' } : undefined}
                   onMouseEnter={() => onHoverStack(item.id)}
                   onMouseLeave={() => onHoverStack(null)}
+                  onClick={() => {
+                    if (isValidStackTarget && onSelectTarget) {
+                      onSelectTarget({ kind: 'stack', id: item.id, seatIdx: item.controllerSeat, label: item.name });
+                    }
+                  }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
                     <span>{idx === 0 ? '#1 TOP • ' : `#${idx + 1} • `}{item.name}</span>
                     <span className="badge">S{item.controllerSeat + 1}</span>
                   </div>
+                  {item.targets.length > 0 && (
+                    <div style={{ fontSize: 10, color: '#fde68a' }}>
+                      🎯 Target: {item.targets.map(t => t.label).join(', ')}
+                    </div>
+                  )}
                   {item.oracleText && <div className="stack-oracle">{item.oracleText}</div>}
                   <div className="row-actions">
                     {idx === 0 && (

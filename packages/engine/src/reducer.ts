@@ -13,7 +13,8 @@ import {
   checkBlockLegality,
   combatHasFirstOrDoubleStrike
 } from './combat.js';
-import { compileCardDSL, parseBasePTNumber } from './dsl/compiler.js';
+import { compileCardDSL, parseBasePTNumber, parsePtModString } from './dsl/compiler.js';
+import { computeAutoTapPlan, getUntappedManaSources } from './targeting.js';
 import { evaluateLayers } from './pipeline/layers.js';
 import {
   detectApnapTriggers,
@@ -469,6 +470,350 @@ function advanceToNextStep(state: GameState, events: ReduceResult['events']): vo
   enterStep(state, nextStep, events);
 }
 
+function applyNonCombatDamageInternal(
+  state: GameState,
+  sourceSeat: number,
+  targetKind: 'player' | 'card',
+  targetSeat: number,
+  targetCardId: string | undefined,
+  rawAmount: number,
+  events: ReduceResult['events']
+): void {
+  const repRes = runReplacementPipeline(
+    state,
+    {
+      kind: 'DAMAGE',
+      seatIdx: targetSeat,
+      cardId: targetCardId,
+      sourceSeat,
+      amount: rawAmount,
+      appliedReplacementIds: []
+    },
+    { autoOrder: true }
+  );
+  repRes.logs.forEach(m => appendLog(state, sourceSeat, 'replacement', m));
+  const dmg = repRes.event.prevented ? 0 : (repRes.event.amount ?? rawAmount);
+  if (dmg <= 0) return;
+
+  if (targetKind === 'player') {
+    const tgt = state.players[targetSeat];
+    if (tgt) {
+      tgt.life -= dmg;
+      enqueueTriggersForEvent(state, 'LIFE_LOST', targetSeat, undefined, dmg);
+      appendLog(state, sourceSeat, 'action', `Dealt ${dmg} spell damage to ${tgt.name}.`);
+    }
+  } else if (targetCardId && state.cards[targetCardId]) {
+    const tgtCard = state.cards[targetCardId];
+    const tgtD = state.derived.byCardId[tgtCard.id];
+    if (tgtD?.isPlaneswalker) {
+      tgtCard.counters.Loyalty = Math.max(0, (tgtCard.counters.Loyalty ?? tgtD.loyalty) - dmg);
+    } else {
+      tgtCard.damage += dmg;
+    }
+    appendLog(state, sourceSeat, 'action', `Dealt ${dmg} spell damage to ${tgtCard.name}.`);
+  }
+  events.push({ type: 'SPELL_DAMAGE', detail: { sourceSeat, targetKind, targetSeat, targetCardId, amount: dmg } });
+}
+
+function executeSpellEffectsInternal(
+  state: GameState,
+  item: GameState['stack'][number],
+  card: CardObject,
+  events: ReduceResult['events']
+): void {
+  const dsl = compileCardDSL(card);
+  const effects = dsl.spellEffects || [];
+  if (!effects.length) return;
+
+  const primaryTarget = item.targets[0];
+  const ctrlSeat = item.controllerSeat;
+
+  // Validate primary target still exists if spell required one (CR 608.2b fizzle check!)
+  if (dsl.targetRequirement && primaryTarget) {
+    if (primaryTarget.kind === 'stack') {
+      if (!state.stack.some(s => s.id === primaryTarget.id)) {
+        appendLog(state, ctrlSeat, 'system', `${item.name} fizzled (target spell no longer on stack).`);
+        return;
+      }
+    } else if (primaryTarget.kind === 'card' && primaryTarget.id) {
+      const tc = state.cards[primaryTarget.id];
+      const td = state.derived.byCardId[primaryTarget.id];
+      if (!tc || tc.zone !== 'battlefield' || td?.keywords.includes('Shroud') || (td?.keywords.includes('Hexproof') && td.controllerSeat !== ctrlSeat)) {
+        appendLog(state, ctrlSeat, 'system', `${item.name} fizzled (target is no longer legal).`);
+        return;
+      }
+    }
+  }
+
+  for (const eff of effects) {
+    switch (eff.kind) {
+      case 'COUNTER_SPELL': {
+        if (primaryTarget && primaryTarget.kind === 'stack' && primaryTarget.id) {
+          const stIdx = state.stack.findIndex(s => s.id === primaryTarget.id);
+          if (stIdx !== -1) {
+            const [countered] = state.stack.splice(stIdx, 1);
+            if (countered.kind === 'spell' && countered.cardId && state.cards[countered.cardId]) {
+              executeMoveCardWithReplacement(state, state.cards[countered.cardId], 'graveyard', events);
+            }
+            appendLog(state, ctrlSeat, 'action', `${item.name} countered ${countered.name}!`);
+          }
+        }
+        break;
+      }
+
+      case 'DEAL_DAMAGE': {
+        const amt = eff.amount || 0;
+        if (amt <= 0) break;
+        if (eff.target === 'all_creatures') {
+          for (const p of state.players) {
+            for (const cid of [...p.zones.battlefield]) {
+              const d = state.derived.byCardId[cid];
+              if (d?.isCreature) applyNonCombatDamageInternal(state, ctrlSeat, 'card', p.seatIdx, cid, amt, events);
+            }
+          }
+        } else if (eff.target === 'each_opponent') {
+          for (const p of state.players) {
+            if (p.seatIdx !== ctrlSeat && !p.lost) {
+              applyNonCombatDamageInternal(state, ctrlSeat, 'player', p.seatIdx, undefined, amt, events);
+            }
+          }
+        } else if (primaryTarget) {
+          if (primaryTarget.kind === 'player' && primaryTarget.seatIdx !== undefined) {
+            applyNonCombatDamageInternal(state, ctrlSeat, 'player', primaryTarget.seatIdx, undefined, amt, events);
+          } else if (primaryTarget.kind === 'card' && primaryTarget.id) {
+            const tc = state.cards[primaryTarget.id];
+            if (tc) applyNonCombatDamageInternal(state, ctrlSeat, 'card', tc.controllerSeat, tc.id, amt, events);
+          }
+        }
+        break;
+      }
+
+      case 'DESTROY': {
+        if (eff.target === 'all_creatures') {
+          for (const p of state.players) {
+            for (const cid of [...p.zones.battlefield]) {
+              const d = state.derived.byCardId[cid];
+              const c = state.cards[cid];
+              if (c && d?.isCreature && !d.keywords.includes('Indestructible')) {
+                executeMoveCardWithReplacement(state, c, 'graveyard', events);
+              }
+            }
+          }
+          appendLog(state, ctrlSeat, 'action', `${item.name} destroyed all non-indestructible creatures.`);
+        } else if (primaryTarget && primaryTarget.kind === 'card' && primaryTarget.id) {
+          const tc = state.cards[primaryTarget.id];
+          const td = state.derived.byCardId[primaryTarget.id];
+          if (tc && tc.zone === 'battlefield') {
+            if (td?.keywords.includes('Indestructible')) {
+              appendLog(state, ctrlSeat, 'system', `${tc.name} is Indestructible and survived ${item.name}.`);
+            } else {
+              executeMoveCardWithReplacement(state, tc, 'graveyard', events);
+              appendLog(state, ctrlSeat, 'action', `${item.name} destroyed ${tc.name}.`);
+            }
+          }
+        }
+        break;
+      }
+
+      case 'EXILE': {
+        if (eff.target === 'all_creatures') {
+          for (const p of state.players) {
+            for (const cid of [...p.zones.battlefield]) {
+              const d = state.derived.byCardId[cid];
+              const c = state.cards[cid];
+              if (c && d?.isCreature) executeMoveCardWithReplacement(state, c, 'exile', events);
+            }
+          }
+          appendLog(state, ctrlSeat, 'action', `${item.name} exiled all creatures.`);
+        } else if (primaryTarget && primaryTarget.kind === 'card' && primaryTarget.id) {
+          const tc = state.cards[primaryTarget.id];
+          const td = state.derived.byCardId[primaryTarget.id];
+          if (tc && tc.zone === 'battlefield') {
+            const targetCtrl = tc.controllerSeat;
+            const targetPow = Math.max(0, td?.power || 0);
+            executeMoveCardWithReplacement(state, tc, 'exile', events);
+            appendLog(state, ctrlSeat, 'action', `${item.name} exiled ${tc.name}.`);
+            if (eff.grantControllerLifePower && targetPow > 0 && state.players[targetCtrl]) {
+              state.players[targetCtrl].life += targetPow;
+              enqueueTriggersForEvent(state, 'LIFE_GAINED', targetCtrl, undefined, targetPow);
+              appendLog(state, targetCtrl, 'action', `${state.players[targetCtrl].name} gained ${targetPow} life (Swords to Plowshares).`);
+            }
+            if (eff.grantControllerBasicLand && state.players[targetCtrl]) {
+              const p = state.players[targetCtrl];
+              const basicId = p.zones.library.find(id => /\bbasic\b.*\bland\b/i.test(state.cards[id]?.typeLine || ''));
+              if (basicId && state.cards[basicId]) {
+                const land = state.cards[basicId];
+                executeMoveCardWithReplacement(state, land, 'battlefield', events);
+                land.tapped = true;
+                appendLog(state, targetCtrl, 'action', `${p.name} searched a basic land (${land.name}) tapped (Path to Exile).`);
+              }
+            }
+          }
+        }
+        break;
+      }
+
+      case 'BOUNCE': {
+        if (eff.target === 'all_creatures') {
+          for (const p of state.players) {
+            for (const cid of [...p.zones.battlefield]) {
+              const d = state.derived.byCardId[cid];
+              const c = state.cards[cid];
+              if (c && d?.isCreature) executeMoveCardWithReplacement(state, c, 'hand', events);
+            }
+          }
+        } else if (primaryTarget && primaryTarget.kind === 'card' && primaryTarget.id) {
+          const tc = state.cards[primaryTarget.id];
+          if (tc && tc.zone === 'battlefield') {
+            executeMoveCardWithReplacement(state, tc, 'hand', events);
+            appendLog(state, ctrlSeat, 'action', `${item.name} returned ${tc.name} to hand.`);
+          }
+        }
+        break;
+      }
+
+      case 'PUMP_EOT': {
+        const parsed = parsePtModString(eff.ptMod || '+1/+1');
+        if (eff.target === 'your_creatures') {
+          state.manualContinuousEffects.push({
+            id: `spell_${state.seq}_${state.nextTimestamp}`,
+            subId: 'spell_pump_team',
+            auto: false,
+            enabled: true,
+            sourceName: item.name,
+            sourceSeat: ctrlSeat,
+            layer: 7,
+            sublayer: '7c',
+            scope: 'your_creatures',
+            modPower: parsed.modP,
+            modToughness: parsed.modT,
+            duration: 'eot',
+            summary: `${item.name}: Your creatures get ${eff.ptMod} EOT`,
+            timestamp: state.nextTimestamp++
+          });
+          if (eff.keywords?.length) {
+            state.manualContinuousEffects.push({
+              id: `spellkw_${state.seq}_${state.nextTimestamp}`,
+              subId: 'spell_kw_team',
+              auto: false,
+              enabled: true,
+              sourceName: item.name,
+              sourceSeat: ctrlSeat,
+              layer: 6,
+              scope: 'your_creatures',
+              addKeywords: eff.keywords,
+              duration: 'eot',
+              summary: `${item.name}: Your creatures gain ${eff.keywords.join(', ')} EOT`,
+              timestamp: state.nextTimestamp++
+            });
+          }
+        } else if (primaryTarget && primaryTarget.kind === 'card' && primaryTarget.id) {
+          const tc = state.cards[primaryTarget.id];
+          if (tc && tc.zone === 'battlefield') {
+            state.manualContinuousEffects.push({
+              id: `spell_${state.seq}_${state.nextTimestamp}`,
+              subId: 'spell_pump',
+              auto: false,
+              enabled: true,
+              sourceName: item.name,
+              sourceSeat: ctrlSeat,
+              targetCardId: tc.id,
+              layer: 7,
+              sublayer: '7c',
+              scope: 'specific_card',
+              modPower: parsed.modP,
+              modToughness: parsed.modT,
+              duration: 'eot',
+              summary: `${item.name}: ${tc.name} gets ${eff.ptMod} EOT`,
+              timestamp: state.nextTimestamp++
+            });
+            if (eff.keywords?.length) {
+              state.manualContinuousEffects.push({
+                id: `spellkw_${state.seq}_${state.nextTimestamp}`,
+                subId: 'spell_kw',
+                auto: false,
+                enabled: true,
+                sourceName: item.name,
+                sourceSeat: ctrlSeat,
+                targetCardId: tc.id,
+                layer: 6,
+                scope: 'specific_card',
+                addKeywords: eff.keywords,
+                duration: 'eot',
+                summary: `${item.name}: ${tc.name} gains ${eff.keywords.join(', ')} EOT`,
+                timestamp: state.nextTimestamp++
+              });
+            }
+            appendLog(state, ctrlSeat, 'action', `${tc.name} got ${eff.ptMod} until end of turn.`);
+          }
+        }
+        break;
+      }
+
+      case 'RAMP_BASIC_LAND': {
+        const p = state.players[ctrlSeat];
+        if (!p) break;
+        const basicId = p.zones.library.find(id => /\bbasic\b.*\bland\b/i.test(state.cards[id]?.typeLine || ''));
+        if (basicId && state.cards[basicId]) {
+          const land = state.cards[basicId];
+          executeMoveCardWithReplacement(state, land, 'battlefield', events);
+          if (eff.tapped) land.tapped = true;
+          appendLog(state, ctrlSeat, 'action', `${p.name} ramped ${land.name} onto the battlefield${eff.tapped ? ' tapped' : ''}.`);
+        }
+        if (eff.extraToHand) {
+          const secondBasic = p.zones.library.find(id => /\bbasic\b.*\bland\b/i.test(state.cards[id]?.typeLine || ''));
+          if (secondBasic && state.cards[secondBasic]) {
+            executeMoveCardWithReplacement(state, state.cards[secondBasic], 'hand', events);
+          }
+        }
+        break;
+      }
+
+      case 'DRAW':
+        executeDrawCard(state, ctrlSeat, eff.count || 1, events);
+        break;
+
+      case 'GAIN_LIFE':
+        if (state.players[ctrlSeat]) {
+          state.players[ctrlSeat].life += eff.amount || 1;
+          enqueueTriggersForEvent(state, 'LIFE_GAINED', ctrlSeat, undefined, eff.amount || 1);
+        }
+        break;
+
+      case 'SELF_LOSE_LIFE':
+        if (state.players[ctrlSeat]) {
+          state.players[ctrlSeat].life -= eff.amount || 1;
+          enqueueTriggersForEvent(state, 'LIFE_LOST', ctrlSeat, undefined, eff.amount || 1);
+        }
+        break;
+
+      case 'OPPONENTS_LOSE_LIFE':
+        for (const p of state.players) {
+          if (p.seatIdx !== ctrlSeat && !p.lost) {
+            p.life -= eff.amount || 1;
+            enqueueTriggersForEvent(state, 'LIFE_LOST', p.seatIdx, undefined, eff.amount || 1);
+          }
+        }
+        break;
+
+      case 'CREATE_TOKEN':
+        executeCreateToken(
+          state,
+          ctrlSeat,
+          {
+            name: eff.tokenName || 'Token',
+            typeLine: eff.tokenTypeLine || 'Token Creature',
+            power: eff.tokenPower,
+            toughness: eff.tokenToughness,
+            count: eff.count || 1
+          },
+          events
+        );
+        break;
+    }
+  }
+}
+
 function resolveTopOfStackInternal(state: GameState, events: ReduceResult['events']): void {
   const item = state.stack.pop();
   if (!item) return;
@@ -477,7 +822,54 @@ function resolveTopOfStackInternal(state: GameState, events: ReduceResult['event
     const card = state.cards[item.cardId];
     if (card) {
       const isInstSorc = /\b(instant|sorcery)\b/i.test(card.typeLine);
-      executeMoveCardWithReplacement(state, card, isInstSorc ? 'graveyard' : 'battlefield', events);
+      if (isInstSorc) {
+        executeSpellEffectsInternal(state, item, card, events);
+        executeMoveCardWithReplacement(state, card, 'graveyard', events);
+      } else {
+        executeMoveCardWithReplacement(state, card, 'battlefield', events);
+      }
+    }
+  } else if (item.kind === 'trigger' && !item.optional && item.quickEffects.length > 0) {
+    // Auto-execute deterministic mandatory trigger effects (e.g., Phyrexian Arena, Skullclamp Draw 2, Prowess!)
+    const ctrlSeat = item.controllerSeat;
+    for (const qe of item.quickEffects) {
+      const amt = qe.count ?? qe.amount ?? 1;
+      if (qe.type === 'draw') executeDrawCard(state, ctrlSeat, amt, events);
+      else if (qe.type === 'selfLoseLife' && state.players[ctrlSeat]) {
+        state.players[ctrlSeat].life -= amt;
+        enqueueTriggersForEvent(state, 'LIFE_LOST', ctrlSeat, undefined, amt);
+      } else if (qe.type === 'gainLife' && state.players[ctrlSeat]) {
+        state.players[ctrlSeat].life += amt;
+        enqueueTriggersForEvent(state, 'LIFE_GAINED', ctrlSeat, undefined, amt);
+      } else if (qe.type === 'opponentsLoseLife') {
+        for (const p of state.players) {
+          if (p.seatIdx !== ctrlSeat && !p.lost) {
+            p.life -= amt;
+            enqueueTriggersForEvent(state, 'LIFE_LOST', p.seatIdx, undefined, amt);
+          }
+        }
+      } else if (qe.type === 'token') {
+        executeCreateToken(state, ctrlSeat, { name: qe.tokenName || 'Token', typeLine: 'Token', count: amt }, events);
+      } else if (qe.type === 'tempBuff' && item.sourceCardId && state.cards[item.sourceCardId]?.zone === 'battlefield') {
+        const parsed = parsePtModString(qe.ptMod || '+1/+1');
+        state.manualContinuousEffects.push({
+          id: `trbuff_${state.seq}_${state.nextTimestamp}`,
+          subId: 'trigger_buff',
+          auto: false,
+          enabled: true,
+          sourceName: item.name,
+          sourceSeat: ctrlSeat,
+          targetCardId: item.sourceCardId,
+          layer: 7,
+          sublayer: '7c',
+          scope: 'specific_card',
+          modPower: parsed.modP,
+          modToughness: parsed.modT,
+          duration: 'eot',
+          summary: `${item.name} (${qe.ptMod || '+1/+1'} EOT)`,
+          timestamp: state.nextTimestamp++
+        });
+      }
     }
   }
   appendLog(state, item.controllerSeat, 'action', `Resolved ${item.name}.`);
@@ -633,10 +1025,26 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       const card = state.cards[action.cardId];
       if (!player || !card) break;
 
-      if (action.payMana) {
+      if (action.payMana || action.autoTap) {
         const parsedCost = parseManaCost(card.manaCost);
         if (card.zone === 'command' && card.isCommander) {
           parsedCost.generic += player.commanderTax;
+        }
+        if (action.autoTap) {
+          const tapIds = computeAutoTapPlan(state, action.seatIdx, parsedCost);
+          if (tapIds === null) {
+            warnings.push(`Not enough mana available to cast ${card.name} (${card.manaCost}).`);
+            break;
+          }
+          const sources = getUntappedManaSources(state, action.seatIdx);
+          for (const srcId of tapIds) {
+            const srcCard = state.cards[srcId];
+            const srcMeta = sources.find(s => s.cardId === srcId);
+            if (srcCard && srcMeta) {
+              srcCard.tapped = true;
+              for (const m of srcMeta.produces) player.manaPool[m] += 1;
+            }
+          }
         }
         const paidPool = payManaCostFromPool(player.manaPool, parsedCost);
         if (!paidPool) {

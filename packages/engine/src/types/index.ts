@@ -251,6 +251,48 @@ export interface ActivatedAbilitySpec {
   effectText: string;
 }
 
+export type TargetRequirementKind =
+  | 'any_target'
+  | 'creature'
+  | 'player'
+  | 'creature_or_pw'
+  | 'artifact_or_enchantment'
+  | 'nonland_permanent'
+  | 'permanent'
+  | 'spell'
+  | 'noncreature_spell';
+
+export interface SpellEffectSpec {
+  kind:
+    | 'DEAL_DAMAGE'
+    | 'DESTROY'
+    | 'EXILE'
+    | 'BOUNCE'
+    | 'COUNTER_SPELL'
+    | 'DRAW'
+    | 'PUMP_EOT'
+    | 'RAMP_BASIC_LAND'
+    | 'CREATE_TOKEN'
+    | 'GAIN_LIFE'
+    | 'SELF_LOSE_LIFE'
+    | 'OPPONENTS_LOSE_LIFE'
+    | 'ADD_COUNTERS';
+  target?: TargetRequirementKind | 'all_creatures' | 'your_creatures' | 'each_opponent' | 'self';
+  amount?: number;
+  count?: number;
+  ptMod?: string;
+  keywords?: string[];
+  counterType?: string;
+  tokenName?: string;
+  tokenTypeLine?: string;
+  tokenPower?: string;
+  tokenToughness?: string;
+  tapped?: boolean;
+  extraToHand?: boolean;
+  grantControllerLifePower?: boolean; // Swords to Plowshares
+  grantControllerBasicLand?: boolean; // Path to Exile
+}
+
 export interface CardDSL {
   schemaVersion: 1;
   keywords: string[];
@@ -260,6 +302,8 @@ export interface CardDSL {
   replacementEffects: ReplacementEffectSpec[];
   triggers: TriggeredAbilitySpec[];
   activatedAbilities: ActivatedAbilitySpec[];
+  spellEffects?: SpellEffectSpec[];
+  targetRequirement?: TargetRequirementKind;
 }
 
 // ============================================================================
@@ -516,7 +560,7 @@ export type GameAction =
   | { type: 'LOAD_DECK'; seatIdx: number; cards: Omit<CardObject, 'id' | 'ownerSeat' | 'controllerSeat' | 'zone' | 'timestamp'>[]; shuffle?: boolean }
   | { type: 'DRAW_CARD'; seatIdx: number; count?: number }
   | { type: 'PLAY_LAND'; seatIdx: number; cardId: string }
-  | { type: 'CAST_SPELL'; seatIdx: number; cardId: string; targets?: TargetRef[]; payMana?: boolean }
+  | { type: 'CAST_SPELL'; seatIdx: number; cardId: string; targets?: TargetRef[]; payMana?: boolean; autoTap?: boolean }
   | { type: 'ACTIVATE_MANA_ABILITY'; seatIdx: number; cardId: string; manaType?: ManaType }
   | { type: 'ADD_MANA'; seatIdx: number; manaType: ManaType; amount: number }
   | { type: 'EMPTY_MANA_POOL'; seatIdx: number }

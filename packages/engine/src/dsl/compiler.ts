@@ -11,6 +11,8 @@ import type {
   ManaType,
   QuickEffectSpec,
   ReplacementEffectSpec,
+  SpellEffectSpec,
+  TargetRequirementKind,
   TriggeredAbilitySpec,
   TriggerEventType
 } from '../types/index.js';
@@ -693,6 +695,158 @@ function parseActivatedAbilities(cleanText: string, typeLine: string): Activated
   return abilities;
 }
 
+function parseSpellEffects(cleanText: string, typeLine: string): {
+  spellEffects: SpellEffectSpec[];
+  targetRequirement?: TargetRequirementKind;
+} {
+  if (!/\b(instant|sorcery)\b/i.test(typeLine || '')) {
+    return { spellEffects: [] };
+  }
+
+  const effects: SpellEffectSpec[] = [];
+  let targetRequirement: TargetRequirementKind | undefined;
+  const setTarget = (t: TargetRequirementKind) => {
+    if (!targetRequirement) targetRequirement = t;
+  };
+
+  const txt = String(cleanText || '').trim();
+  const low = txt.toLowerCase();
+
+  // 1. Counter target spell / noncreature spell
+  if (/\bcounter target noncreature spell\b/i.test(low)) {
+    setTarget('noncreature_spell');
+    effects.push({ kind: 'COUNTER_SPELL', target: 'noncreature_spell' });
+  } else if (/\bcounter target spell\b/i.test(low)) {
+    setTarget('spell');
+    effects.push({ kind: 'COUNTER_SPELL', target: 'spell' });
+  }
+
+  // 2. Swords to Plowshares / Path to Exile / Targeted Exile
+  if (/\bexile target creature\b/i.test(low)) {
+    setTarget('creature');
+    const isSwords = /controller gains life equal to its power/i.test(low);
+    const isPath = /search their library for a basic land/i.test(low);
+    effects.push({
+      kind: 'EXILE',
+      target: 'creature',
+      grantControllerLifePower: isSwords,
+      grantControllerBasicLand: isPath
+    });
+  } else if (/\bexile target nonland permanent\b/i.test(low)) {
+    setTarget('nonland_permanent');
+    effects.push({ kind: 'EXILE', target: 'nonland_permanent' });
+  } else if (/\bexile all creatures\b/i.test(low)) {
+    effects.push({ kind: 'EXILE', target: 'all_creatures' });
+  }
+
+  // 3. Destroy (Board Wipes & Targeted Removal)
+  if (/\bdestroy all creatures\b/i.test(low)) {
+    effects.push({ kind: 'DESTROY', target: 'all_creatures' });
+  } else if (/\bdestroy target (?:non\w+\s+)?creature\b/i.test(low)) {
+    setTarget('creature');
+    effects.push({ kind: 'DESTROY', target: 'creature' });
+  } else if (/\bdestroy target artifact or enchantment\b/i.test(low)) {
+    setTarget('artifact_or_enchantment');
+    effects.push({ kind: 'DESTROY', target: 'artifact_or_enchantment' });
+  } else if (/\bdestroy target nonland permanent\b/i.test(low)) {
+    setTarget('nonland_permanent');
+    effects.push({ kind: 'DESTROY', target: 'nonland_permanent' });
+  } else if (/\bdestroy target permanent\b/i.test(low)) {
+    setTarget('permanent');
+    effects.push({ kind: 'DESTROY', target: 'permanent' });
+  }
+
+  // 4. Bounce ("Return target creature / nonland permanent to its owner's hand")
+  if (/\breturn target creature to its owner's hand\b/i.test(low)) {
+    setTarget('creature');
+    effects.push({ kind: 'BOUNCE', target: 'creature' });
+  } else if (/\breturn target nonland permanent.*to its owner's hand\b/i.test(low)) {
+    setTarget('nonland_permanent');
+    effects.push({ kind: 'BOUNCE', target: 'nonland_permanent' });
+  } else if (/\breturn all creatures to their owners' hands\b/i.test(low)) {
+    effects.push({ kind: 'BOUNCE', target: 'all_creatures' });
+  }
+
+  // 5. Direct Damage ("~ deals N damage to any target / target creature / each creature / each opponent")
+  const dmgAny = txt.match(/deals\s+(\d+)\s+damage\s+to\s+any\s+target/i);
+  const dmgCpw = txt.match(/deals\s+(\d+)\s+damage\s+to\s+target\s+creature\s+or\s+planeswalker/i);
+  const dmgCre = txt.match(/deals\s+(\d+)\s+damage\s+to\s+target\s+creature\b/i);
+  const dmgPlr = txt.match(/deals\s+(\d+)\s+damage\s+to\s+target\s+(?:player|opponent)/i);
+  const dmgAllCre = txt.match(/deals\s+(\d+)\s+damage\s+to\s+each\s+creature\b/i);
+  const dmgEachOpp = txt.match(/deals\s+(\d+)\s+damage\s+to\s+each\s+opponent\b/i);
+  if (dmgAny) {
+    setTarget('any_target');
+    effects.push({ kind: 'DEAL_DAMAGE', target: 'any_target', amount: parseInt(dmgAny[1], 10) });
+  } else if (dmgCpw) {
+    setTarget('creature_or_pw');
+    effects.push({ kind: 'DEAL_DAMAGE', target: 'creature_or_pw', amount: parseInt(dmgCpw[1], 10) });
+  } else if (dmgCre) {
+    setTarget('creature');
+    effects.push({ kind: 'DEAL_DAMAGE', target: 'creature', amount: parseInt(dmgCre[1], 10) });
+  } else if (dmgPlr) {
+    setTarget('player');
+    effects.push({ kind: 'DEAL_DAMAGE', target: 'player', amount: parseInt(dmgPlr[1], 10) });
+  } else if (dmgAllCre) {
+    effects.push({ kind: 'DEAL_DAMAGE', target: 'all_creatures', amount: parseInt(dmgAllCre[1], 10) });
+  } else if (dmgEachOpp) {
+    effects.push({ kind: 'DEAL_DAMAGE', target: 'each_opponent', amount: parseInt(dmgEachOpp[1], 10) });
+  }
+
+  // 6. Pump Until End of Turn ("Target creature gets +3/+3 until end of turn" / "Creatures you control get +3/+3 and gain trample")
+  const pumpTarget = txt.match(/target\s+creature\s+gets\s+([+-]\d+\/[+-]\d+)(?:[^.]*?\bgains?\s+([^.]+?))?\s+until\s+end\s+of\s+turn/i);
+  const pumpTeam = txt.match(/creatures\s+you\s+control\s+get\s+([+-]\d+\/[+-]\d+)(?:[^.]*?\bgain\s+([^.]+?))?\s+until\s+end\s+of\s+turn/i);
+  if (pumpTarget) {
+    setTarget('creature');
+    effects.push({
+      kind: 'PUMP_EOT',
+      target: 'creature',
+      ptMod: pumpTarget[1],
+      keywords: pumpTarget[2] ? extractKeywordsFromClause(pumpTarget[2]) : []
+    });
+  } else if (pumpTeam) {
+    effects.push({
+      kind: 'PUMP_EOT',
+      target: 'your_creatures',
+      ptMod: pumpTeam[1],
+      keywords: pumpTeam[2] ? extractKeywordsFromClause(pumpTeam[2]) : []
+    });
+  }
+
+  // 7. Ramp Basic Land (Rampant Growth, Cultivate, Kodama's Reach)
+  if (/search your library for (?:up to two|a) basic land/i.test(low) && /onto the battlefield tapped/i.test(low)) {
+    const isCultivate = /up to two basic land/i.test(low) && /other into your hand/i.test(low);
+    effects.push({ kind: 'RAMP_BASIC_LAND', count: 1, tapped: true, extraToHand: isCultivate });
+  }
+
+  // 8. Draw cards / Life / Tokens on spell resolution
+  const drawSpell = txt.match(/\b(?:you\s+|target\s+player\s+)?draws?\s+(a|an|one|two|three|four|five|six|seven|\d+)\s+cards?\b/i);
+  if (drawSpell && !/\bif\b.*\bdraw\b/i.test(low)) {
+    effects.push({ kind: 'DRAW', target: 'self', count: parseWordOrInt(drawSpell[1], 1) });
+  }
+  const selfLose = txt.match(/\byou\s+lose\s+(\d+)\s+life\b/i);
+  if (selfLose) {
+    effects.push({ kind: 'SELF_LOSE_LIFE', target: 'self', amount: parseInt(selfLose[1], 10) });
+  }
+  const selfGain = txt.match(/\byou\s+gain\s+(\d+)\s+life\b/i);
+  if (selfGain) {
+    effects.push({ kind: 'GAIN_LIFE', target: 'self', amount: parseInt(selfGain[1], 10) });
+  }
+  const tokCre = txt.match(/\bcreate\s+(a|an|one|two|three|four|five|\d+)\s+(\d+\/\d+)\s+[^.,;]*?\b(Soldier|Goblin|Zombie|Spirit|Saproling|Elf|Angel|Dragon|Beast|Bird|Knight|Human|Wizard|Thopter|Servo)\b/i);
+  if (tokCre) {
+    const [pw, tg] = tokCre[2].split('/');
+    effects.push({
+      kind: 'CREATE_TOKEN',
+      count: parseWordOrInt(tokCre[1], 1),
+      tokenName: `${tokCre[3]} ${tokCre[2]}`,
+      tokenTypeLine: `Token Creature — ${tokCre[3]}`,
+      tokenPower: pw,
+      tokenToughness: tg
+    });
+  }
+
+  return { spellEffects: effects, targetRequirement };
+}
+
 export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'oracleText' | 'keywords' | 'faces' | 'activeFaceIndex' | 'dsl'>): CardDSL {
   if (card.dsl && card.dsl.schemaVersion === 1) {
     return card.dsl;
@@ -774,6 +928,8 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
     });
   }
 
+  const { spellEffects, targetRequirement } = parseSpellEffects(cleanText, activeType);
+
   const dsl: CardDSL = {
     schemaVersion: 1,
     keywords: Array.from(kwSet),
@@ -782,7 +938,9 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
     continuousEffects: parseStaticContinuousEffects(cleanText),
     replacementEffects: parseReplacementEffects(cleanText),
     triggers,
-    activatedAbilities: parseActivatedAbilities(cleanText, activeType)
+    activatedAbilities: parseActivatedAbilities(cleanText, activeType),
+    spellEffects,
+    targetRequirement
   };
   dslCache.set(cacheKey, dsl);
   return dsl;

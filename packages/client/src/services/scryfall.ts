@@ -245,22 +245,24 @@ export async function fetchScryfallDeck(
 }
 
 export const SAMPLE_DECKS = {
-  MODERN_ANGELS: `4 Serra Angel
+  MODERN_ANGELS: `4 Lightning Bolt
+4 Swords to Plowshares
+4 Giant Growth
+4 Serra Angel
 4 Glorious Anthem
 4 Llanowar Elves
-4 Questing Beast
-4 Blood Artist
-4 Skullclamp
+4 Wrath of God
 4 Sol Ring
-16 Plains
-16 Forest`,
-  MODERN_CONTROL: `4 Rhystic Study
+10 Plains
+10 Mountain
+8 Forest`,
+  MODERN_CONTROL: `4 Counterspell
+4 Swords to Plowshares
+4 Rhystic Study
 4 Smothering Tithe
 4 Centaur Courser
 4 Humility
 4 Rest in Peace
-4 Counterspell
-4 Doubling Season
 16 Island
 16 Plains`,
   EDH_SAMPLE: `COMMANDER:
