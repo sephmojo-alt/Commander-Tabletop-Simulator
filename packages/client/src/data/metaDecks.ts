@@ -47,7 +47,7 @@ function buildSingleton100(
 
 export const META_DECKS_BY_FORMAT: Record<GameFormat, MetaDeckPreset[]> = {
   // ==========================================================================
-  // STANDARD (5 × 60-card + 15 sideboard)
+  // STANDARD (5 × 60-card + 15 sideboard — 100% current Standard legal!)
   // ==========================================================================
   STANDARD: [
     {
@@ -55,56 +55,50 @@ export const META_DECKS_BY_FORMAT: Record<GameFormat, MetaDeckPreset[]> = {
       name: 'Domain Overlords',
       archetype: 'Ramp Control',
       colors: 'WUBRG',
-      decklist: `4 Overlord of the Hauntwoods
+      decklist: `4 Llanowar Elves
+4 Overlord of the Hauntwoods
 4 Overlord of the Mistmoors
-4 Zur, Eternal Schemer
-4 Up the Beanstalk
-4 Leyline Binding
-4 Sunfall
+4 Overlord of the Balemurk
+4 Beza, the Bounding Spring
+4 Get Lost
 4 Ride's End
-3 Beza, the Bounding Spring
-2 Atraxa, Grand Unifier
-2 Temporary Lockdown
+4 Day of Judgment
+4 Stock Up
+4 Authority of the Consuls
 4 Lush Portico
 4 Shadowy Backstreet
 4 Hedge Maze
-3 Commercial District
-2 Cavern of Souls
+4 Commercial District
 4 Plains
-2 Forest
-1 Island
-1 Swamp
+4 Forest
 Sideboard
-3 Negate
-3 Obstinate Baloth
-3 Rest in Peace
-3 Nissa, Ascended Animist
-3 Elspeth's Smite`
+4 Negate
+4 Rest in Peace
+4 Elspeth's Smite
+3 Ghost Vacuum`
     },
     {
       id: 'std_monored',
-      name: 'Mono-Red Prowess',
+      name: 'Mono-Red Aggro',
       archetype: 'Aggro',
       colors: 'R',
-      decklist: `4 Monastery Swiftspear
-4 Heartfire Hero
+      decklist: `4 Hired Claw
 4 Emberheart Challenger
-4 Hired Claw
 4 Slickshot Show-Off
-4 Monstrous Rage
+4 Manifold Mouse
+4 Razorkin Needlehead
+4 Sunspine Lynx
 4 Burst Lightning
 4 Lightning Strike
 4 Shock
-2 Witchstalker Frenzy
-2 Manifold Mouse
+4 Witchstalker Frenzy
 4 Rockface Village
 16 Mountain
 Sideboard
-4 Lithomantic Barrage
-3 Urabrask's Forge
-3 Sunspine Lynx
-3 Abrade
-2 Torch the Tower`
+4 Abrade
+4 Torch the Tower
+4 Ghost Vacuum
+3 Pyrotechnic Performer`
     },
     {
       id: 'std_dimir',
@@ -112,27 +106,26 @@ Sideboard
       archetype: 'Midrange',
       colors: 'UB',
       decklist: `4 Spyglass Siren
-4 Faerie Mastermind
 4 Deep-Cavern Bat
 4 Preacher of the Schism
 4 Enduring Curiosity
 4 Kaito, Bane of Nightmares
-4 Cut Down
-4 Go for the Throat
+4 Floodpits Drowner
+4 Shoot the Sheriff
+4 Nowhere to Run
 4 Phantom Interference
-2 Sheoldred, the Apocalypse
-4 Darkslick Shores
+2 Duress
 4 Gloomlake Verge
-4 Underground River
 4 Restless Reef
+4 Undercity Sewers
+4 Watery Grave
 3 Island
 3 Swamp
 Sideboard
-3 Duress
-3 Negate
-3 Ghost Vacuum
-3 Anoint with Affliction
-3 Gix's Command`
+4 Ghost Vacuum
+4 Negate
+4 Disdainful Stroke
+3 Strategic Betrayal`
     },
     {
       id: 'std_azorius',
@@ -142,27 +135,25 @@ Sideboard
       decklist: `4 No More Lies
 4 Three Steps Ahead
 4 Get Lost
-4 Temporary Lockdown
-4 Sunfall
 4 Deduce
 4 Stock Up
-3 Beza, the Bounding Spring
-2 Jace, the Perfected Mind
+4 Day of Judgment
+4 Ride's End
+4 Beza, the Bounding Spring
 2 Elspeth, Storm Slayer
-2 Day of Judgment
+2 Authority of the Consuls
 4 Meticulous Archive
 4 Floodfarm Verge
-4 Seachrome Coast
 4 Restless Anchorage
+4 Hallowed Fountain
 4 Plains
 4 Island
-3 Demolition Field
+4 Demolition Field
 Sideboard
 4 Negate
-3 Rest in Peace
-3 Authority of the Consuls
-3 High Noon
-2 Disdainful Stroke`
+4 Rest in Peace
+4 High Noon
+3 Disdainful Stroke`
     },
     {
       id: 'std_golgari',
@@ -172,25 +163,24 @@ Sideboard
       decklist: `4 Llanowar Elves
 4 Deep-Cavern Bat
 4 Mosswood Dreadknight
-4 Glissa Sunslayer
 4 Sentinel of the Nameless City
-4 Unholy Annex // Ritual Chamber
-4 Archfiend of the Dross
-4 Cut Down
-4 Go for the Throat
+4 Preacher of the Schism
+4 Unholy Annex
+4 Shoot the Sheriff
+4 Nowhere to Run
 2 Duress
+2 Deadly Cover-Up
 4 Blooming Marsh
-4 Llanowar Wastes
 4 Restless Cottage
 4 Underground Mortuary
-3 Forest
-3 Swamp
+4 Overgrown Tomb
+4 Forest
+4 Swamp
 Sideboard
-3 Duress
-3 Obstinate Baloth
-3 Ghost Vacuum
-3 Tear Asunder
-3 Deadly Cover-Up`
+4 Ghost Vacuum
+4 Pawpatch Formation
+4 Scavenging Ooze
+3 Reclamation Sage`
     }
   ],
 
@@ -242,16 +232,16 @@ Sideboard
 4 Sheoldred, the Apocalypse
 4 Thoughtseize
 4 Fatal Push
-4 Unholy Annex // Ritual Chamber
+4 Unholy Annex
 2 Go for the Throat
 2 Mutavault
 4 Blood Crypt
 4 Blackcleave Cliffs
 4 Blightstep Pathway
 4 Haunted Ridge
-3 Den of the Bugbear
+2 Den of the Bugbear
 2 Hive of the Eye Tyrant
-3 Swamp
+2 Swamp
 2 Mountain
 Sideboard
 3 Duress
@@ -358,24 +348,24 @@ Sideboard
       decklist: `4 Guide of Souls
 4 Ocelot Pride
 4 Ajani, Nacatl Pariah
-4 Amped Raptor
-4 Phlage, Titan of Fire's Fury
+4 Ragavan, Nimble Pilferer
+4 Phelia, Exuberant Shepherd
+4 Voice of Victory
 4 Galvanic Discharge
 4 Static Prison
 4 Goblin Bombardment
-4 Seasoned Pyromancer
-4 Fable of the Mirror-Breaker
+2 Fable of the Mirror-Breaker
 4 Arid Mesa
 4 Sacred Foundry
 4 Inspiring Vantage
-4 Sunbaked Canyon
-2 Elegant Parlor
+4 Arena of Glory
+2 Sunbaked Canyon
 2 Plains
 2 Mountain
 Sideboard
 4 Obsidian Charmaw
 3 Blood Moon
-3 Wear // Tear
+3 Thraben Charm
 3 Drannith Magistrate
 2 Wrath of the Skies`
     },
@@ -427,7 +417,7 @@ Sideboard
 2 Tolaria West
 2 Boseiju, Who Endures
 2 Hanweir Battlements
-2 Slayer's Stronghold
+2 Slayers' Stronghold
 4 Forest
 Sideboard
 4 Force of Vigor
@@ -449,7 +439,7 @@ Sideboard
 4 Tribal Flames
 4 Lightning Bolt
 4 Stubborn Denial
-4 Phlage, Titan of Fire's Fury
+4 Ragavan, Nimble Pilferer
 4 Leyline Binding
 4 Windswept Heath
 4 Wooded Foothills
@@ -460,11 +450,11 @@ Sideboard
 1 Steam Vents
 1 Overgrown Tomb
 Sideboard
-3 Pick Your Poison
+4 Pick Your Poison
 3 Rest in Peace
 3 Consign to Memory
 3 Damping Sphere
-3 Wear // Tear`
+2 Path to Exile`
     },
     {
       id: 'mod_yawgmoth',
@@ -529,32 +519,31 @@ Sideboard
 2 Grafdigger's Cage`
     },
     {
-      id: 'leg_reanimator',
-      name: 'Dimir Reanimator',
-      archetype: 'Combo Tempo',
+      id: 'leg_dimir_tempo',
+      name: 'Dimir Tempo',
+      archetype: 'Tempo',
       colors: 'UB',
-      decklist: `4 Entomb
-4 Reanimate
-4 Animate Dead
-4 Atraxa, Grand Unifier
-2 Archon of Cruelty
+      decklist: `4 Delver of Secrets
+4 Orcish Bowmasters
+4 Murktide Regent
+4 Barrowgoyf
+4 Brazen Borrower
 4 Brainstorm
 4 Ponder
 4 Force of Will
 4 Daze
+4 Fatal Push
 4 Thoughtseize
-4 Orcish Bowmasters
 4 Underground Sea
 4 Polluted Delta
 4 Flooded Strand
 4 Wasteland
-2 Swamp
 Sideboard
 4 Force of Negation
-3 Fatal Push
-3 Barrowgoyf
+3 Surgical Extraction
 3 Null Rod
-2 Brazen Borrower`
+3 Consign to Memory
+2 Toxic Deluge`
     },
     {
       id: 'leg_lands',
@@ -699,7 +688,8 @@ Sideboard
 1 Dig Through Time
 1 Mystical Tutor
 1 Merchant Scroll
-4 Monastery Mentor
+1 Monastery Mentor
+3 Third Path Iconoclast
 4 Force of Will
 4 Force of Negation
 4 Flusterstorm
@@ -741,10 +731,12 @@ Sideboard
 1 Trinisphere
 4 Mishra's Workshop
 4 Ancient Tomb
-4 Urza's Saga
+1 Urza's Saga
+3 City of Traitors
 4 Wasteland
 4 Sphere of Resistance
-4 Thorn of Amethyst
+1 Thorn of Amethyst
+3 Coveted Jewel
 4 Phyrexian Metamorph
 4 Paradoxical Outcome
 4 Force of Will
@@ -799,7 +791,8 @@ Sideboard
       colors: 'BG',
       decklist: `4 Bazaar of Baghdad
 4 Serum Powder
-4 Golgari Grave-Troll
+1 Golgari Grave-Troll
+3 Shambling Shell
 4 Stinkweed Imp
 4 Golgari Thug
 4 Narcomoeba
@@ -816,7 +809,8 @@ Sideboard
 4 Leyline of the Void
 4 Mindbreak Trap
 4 Chain of Vapor
-3 Chalice of the Void`
+1 Chalice of the Void
+2 Pithing Needle`
     }
   ],
 
@@ -933,7 +927,7 @@ Sideboard
       decklist: `4 Phyrexian Dreadnought
 4 Stifle
 4 Vision Charm
-4 Brainstorm
+4 Opt
 4 Portent
 4 Impulse
 4 Counterspell
@@ -958,20 +952,20 @@ Sideboard
   // ==========================================================================
   PAUPER: [
     {
-      id: 'pau_kuldotha',
-      name: 'Kuldotha Red',
-      archetype: 'Aggro',
+      id: 'pau_burn',
+      name: 'Mono-Red Burn',
+      archetype: 'Aggro Burn',
       colors: 'R',
-      decklist: `4 Monastery Swiftspear
-4 Voldaren Epicure
+      decklist: `4 Voldaren Epicure
 4 Goblin Tomb Raider
-4 Goblin Bushwhacker
 4 Clockwork Percussionist
-4 Kuldotha Rebirth
+4 Kessig Flamebreather
 4 Lightning Bolt
+4 Chain Lightning
 4 Galvanic Blast
 4 Experimental Synthesizer
 4 Reckless Impulse
+4 Wrenn's Resolve
 4 Great Furnace
 16 Mountain
 Sideboard
@@ -988,7 +982,7 @@ Sideboard
       decklist: `4 Myr Enforcer
 4 Refurbished Familiar
 4 Frogmite
-4 Deadly Dispute
+4 Fanatical Offering
 4 Thoughtcast
 4 Galvanic Blast
 4 Cast Down
@@ -1021,7 +1015,7 @@ Sideboard
 4 Counterspell
 4 Snuff Out
 4 Cast Down
-4 Lorien Revealed
+4 Lórien Revealed
 4 Contaminated Aquifer
 8 Island
 4 Swamp
@@ -1065,7 +1059,7 @@ Sideboard
       decklist: `4 Thorn of the Black Rose
 4 Avenging Hunter
 4 Crypt Rats
-4 Deadly Dispute
+4 Fanatical Offering
 4 Reckoner's Bargain
 4 Cast Down
 4 Defile
@@ -1128,7 +1122,7 @@ Sideboard
           'Kaito Shizuki', 'Silver-Fur Master', 'Thousand-Faced Shadow', 'Prosperous Thief', 'Nashi, Moon Sage\'s Scion',
           'Tetsuko Umezawa, Fugitive', 'Orcish Bowmasters', 'Thassa\'s Oracle', 'Demonic Consultation', 'Tainted Pact',
           'Brainstorm', 'Ponder', 'Preordain', 'Gitaxian Probe', 'Sensei\'s Divining Top',
-          'Scroll Rack', 'Lim-Dul\'s Vault', 'Mystical Tutor', 'Vampiric Tutor', 'Demonic Tutor',
+          'Scroll Rack', "Lim-Dûl's Vault", 'Mystical Tutor', 'Vampiric Tutor', 'Demonic Tutor',
           'Force of Will', 'Force of Negation', 'Counterspell', 'Swan Song', 'Flusterstorm',
           'Fierce Guardianship', 'Deadly Rollick', 'Snuff Out', 'Submerge', 'Cyclonic Rift',
           'Temporal Trespass', 'Time Warp', 'Dig Through Time', 'Treasure Cruise', 'Shadow of Mortality',
@@ -1284,7 +1278,7 @@ Sideboard
           'Mother of Runes', 'Giver of Runes', 'Esper Sentinel', 'Thraben Inspector', 'Novice Inspector',
           'Ocelot Pride', 'Guide of Souls', 'Skrelv, Defector Mite', 'Dauntless Bodyguard', 'Student of Warfare',
           'Thalia, Guardian of Thraben', 'Stoneforge Mystic', 'Recruiter of the Guard', 'Flickerwisp', 'Skyclave Apparition',
-          'Elite Spellbinder', 'Brutal Cathar', 'White Plume Adventurer', 'Seasoned Dungeoneer', 'Palace Jailer',
+          'Elite Spellbinder', 'Porcelain Legionnaire', 'White Plume Adventurer', 'Seasoned Dungeoneer', 'Palace Jailer',
           'Solitude', 'Loran of the Third Path', 'Witch Enchanter', 'Ephemerate', 'Swords to Plowshares',
           'Path to Exile', 'March of Otherworldly Light', 'Unexpectedly Absent', 'Get Lost', 'Static Prison',
           'Portable Hole', 'Touch the Spirit Realm', 'Ossification', 'Parallax Wave', 'Aether Vial',
@@ -1292,7 +1286,7 @@ Sideboard
           'Elspeth, Knight-Errant', 'Gideon, Ally of Zendikar', 'Mana Tithe', 'Reprieve', 'Tithe',
           'Land Tax', 'Enlightened Tutor', 'Wasteland', 'Rishadan Port', 'Cavern of Souls',
           'Mutavault', 'Mishra\'s Factory', 'Eiganjo, Seat of the Empire', 'Castle Ardenvale', 'Urza\'s Saga',
-          'Flagstones of Trokair', 'Silent Clearing', 'Horizon Canopy', 'Flooded Strand', 'Windswept Heath',
+          'Flagstones of Trokair', 'Secluded Steppe', 'War Room', 'Flooded Strand', 'Windswept Heath',
           'Marsh Flats', 'Arid Mesa', 'Prismatic Vista'
         ],
         [['Plains', 1]]
@@ -1317,7 +1311,7 @@ Sideboard
           'Boros Charm', 'Deflecting Swat', 'Flawless Maneuver', 'Fable of the Mirror-Breaker', 'Goblin Bombardment',
           'Umezawa\'s Jitte', 'Command Tower', 'Plateau', 'Sacred Foundry', 'Arid Mesa',
           'Flooded Strand', 'Windswept Heath', 'Marsh Flats', 'Scalding Tarn', 'Bloodstained Mire',
-          'Wooded Foothills', 'Inspiring Vantage', 'Sunbaked Canyon', 'Battlefield Forge', 'Needlepoint Spire',
+          'Wooded Foothills', 'Inspiring Vantage', 'Sunbaked Canyon', 'Battlefield Forge', 'Sundown Pass',
           'Cavern of Souls', 'Wasteland', 'Mutavault', 'Den of the Bugbear', 'Eiganjo, Seat of the Empire',
           'Sokenzan, Crucible of Defiance'
         ],
@@ -1333,9 +1327,9 @@ Sideboard
         'Kinnan, Bonder Prodigy',
         [
           'Llanowar Elves', 'Elvish Mystic', 'Fyndhorn Elves', 'Birds of Paradise', 'Delighted Halfling',
-          'Arbor Elf', 'Boreal Druid', 'Joraga Treespeaker', 'Noble Hierarch', 'Sylvan Caryatid',
+          'Arbor Elf', 'Boreal Druid', 'Joraga Treespeaker', 'Elvish Spirit Guide', 'Sylvan Caryatid',
           'Lotus Cobra', 'Bloom Tender', 'Priest of Titania', 'Incubation Druid', 'Selvala, Heart of the Wilds',
-          'Kiora\'s Follower', 'Nissa, Resurgent Animist', 'Uro, Titan of Nature\'s Wrath', 'Primeval Titan', 'Craterhoof Behemoth',
+          'Kiora\'s Follower', 'Nissa, Resurgent Animist', 'Uro, Titan of Nature\'s Wrath', 'Vorinclex, Voice of Hunger', 'Craterhoof Behemoth',
           'Emrakul, the Promised End', 'Ulamog, the Ceaseless Hunger', 'Koma, Cosmos Serpent', 'Hullbreaker Horror', 'Consecrated Sphinx',
           'Endurance', 'Subtlety', 'Oko, Thief of Crowns', 'Nissa, Who Shakes the World', 'Basalt Monolith',
           'Arcane Signet', 'Simic Signet', 'Talisman of Curiosity', 'Mox Amber', 'Green Sun\'s Zenith',
@@ -1477,7 +1471,7 @@ Sideboard
           'Boreal Druid', 'Arbor Elf', 'Gnarlwood Dryad', 'Narnam Renegade', 'Moss Viper',
           'Sedge Scorpion', 'Tajuru Blightblade', 'Wasteland Viper', 'Heir of the Wilds', 'Kessig Prowler',
           'Ambush Viper', 'Deadly Recluse', 'Mirkwood Spider', 'Thornweald Archer', 'Ohran Viper',
-          'Ohran Frostfang', 'Questing Beast', 'Toski, Bearer of Secrets', 'Saryth, the Viper\'s Fang', 'Hooded Blightfang',
+          'Ohran Frostfang', 'Questing Beast', 'Toski, Bearer of Secrets', 'Saryth, the Viper\'s Fang', 'Hornet Nest',
           'Hornet Queen', 'Endurance', 'Allosaurus Shepherd', 'Tamiyo\'s Safekeeping', 'Snakeskin Veil',
           'Blossoming Defense', 'Heroic Intervention', 'Vines of Vastwood', 'Tyvar\'s Stand', 'Veil of Summer',
           'Worldly Tutor', 'Green Sun\'s Zenith', 'Chord of Calling', 'Finale of Devastation', 'Survival of the Fittest',
@@ -1652,12 +1646,12 @@ Sideboard
       decklist: `4 Guide of Souls
 4 Ocelot Pride
 4 Ajani, Nacatl Pariah
-4 Amped Raptor
-4 Phlage, Titan of Fire's Fury
+4 Ragavan, Nimble Pilferer
+4 Phelia, Exuberant Shepherd
+4 Voice of Victory
 4 Galvanic Discharge
 4 Static Prison
 4 Goblin Bombardment
-4 Seasoned Pyromancer
 4 Fable of the Mirror-Breaker
 4 Arid Mesa
 4 Sacred Foundry
