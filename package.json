@@ -7,9 +7,12 @@
     "packages/*"
   ],
   "scripts": {
-    "test": "npm --workspace=@xmage/engine run test",
-    "test:watch": "npm --workspace=@xmage/engine run test:watch",
-    "typecheck": "npm --workspace=@xmage/engine run typecheck",
+    "dev:client": "npm --workspace=@xmage/client run dev",
+    "dev:server": "npm --workspace=@xmage/server run dev",
+    "test": "npm --workspace=@xmage/engine run test && npm --workspace=@xmage/server run test",
+    "test:engine": "npm --workspace=@xmage/engine run test",
+    "test:server": "npm --workspace=@xmage/server run test",
+    "typecheck": "npm --workspace=@xmage/engine run typecheck && npm --workspace=@xmage/server run typecheck && npm --workspace=@xmage/client run typecheck",
     "build": "npm run build --workspaces --if-present"
   },
   "devDependencies": {

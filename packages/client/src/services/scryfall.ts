@@ -1,0 +1,279 @@
+// ============================================================================
+// @xmage/client — Scryfall Card Ingestion, Rulings & Decklist Parser
+// ============================================================================
+
+import type { CardFaceData, CardObject, Color } from '@xmage/engine';
+import type { DeckCardEntry } from '@xmage/engine';
+
+export type ImportedCardTemplate = Omit<
+  CardObject,
+  'id' | 'ownerSeat' | 'controllerSeat' | 'zone' | 'timestamp'
+>;
+
+export interface ParsedDeckLine {
+  quantity: number;
+  name: string;
+  isCommander: boolean;
+  isSideboard: boolean;
+}
+
+export function parseDecklistText(raw: string, hasCommander: boolean): ParsedDeckLine[] {
+  const lines = String(raw || '')
+    .split(/\r?\n/)
+    .map(l => l.trim());
+
+  const out: ParsedDeckLine[] = [];
+  let inSideboard = false;
+  let inCommander = false;
+
+  for (const line of lines) {
+    if (!line) {
+      if (inCommander) inCommander = false;
+      continue;
+    }
+    if (/^commander:?$/i.test(line)) {
+      inCommander = true;
+      inSideboard = false;
+      continue;
+    }
+    if (/^sideboard:?$/i.test(line)) {
+      inSideboard = true;
+      inCommander = false;
+      continue;
+    }
+    if (/^(deck|mainboard|companion):?$/i.test(line)) {
+      inSideboard = false;
+      inCommander = false;
+      continue;
+    }
+    if (line.startsWith('//') || line.startsWith('#')) continue;
+
+    const m = line.match(/^(\d+)x?\s+(.+?)(?:\s+\([A-Z0-9]{2,6}\)(?:\s+\S+)?)?(?:\s+\*[FE]\*)?$/i);
+    if (!m) continue;
+    const quantity = Math.max(1, Math.min(99, parseInt(m[1], 10) || 1));
+    let name = m[2].trim();
+    let isCommander = inCommander;
+    if (/\*CMDR\*/i.test(name)) {
+      isCommander = true;
+      name = name.replace(/\*CMDR\*/gi, '').trim();
+    }
+    out.push({
+      quantity,
+      name,
+      isCommander: hasCommander && isCommander,
+      isSideboard: inSideboard
+    });
+  }
+
+  return out;
+}
+
+function scryfallToTemplate(sc: Record<string, any>, isCommander = false): ImportedCardTemplate {
+  const facesRaw: Array<Record<string, any>> | undefined = Array.isArray(sc.card_faces) ? sc.card_faces : undefined;
+  const f0 = facesRaw?.[0];
+  const img = sc.image_uris?.normal || f0?.image_uris?.normal || '';
+  const faces: CardFaceData[] | undefined = facesRaw
+    ? facesRaw.map(f => ({
+        name: f.name || sc.name,
+        manaCost: f.mana_cost || '',
+        typeLine: f.type_line || sc.type_line || '',
+        oracleText: f.oracle_text || '',
+        power: f.power !== undefined ? String(f.power) : undefined,
+        toughness: f.toughness !== undefined ? String(f.toughness) : undefined,
+        loyalty: f.loyalty !== undefined ? String(f.loyalty) : undefined,
+        colors: (Array.isArray(f.colors) ? f.colors : []) as Color[],
+        img: f.image_uris?.normal || img
+      }))
+    : undefined;
+
+  return {
+    oracleId: sc.oracle_id,
+    name: sc.name || f0?.name || 'Unknown Card',
+    manaCost: sc.mana_cost || f0?.mana_cost || '',
+    manaValue: Number(sc.cmc) || 0,
+    typeLine: sc.type_line || f0?.type_line || '',
+    oracleText: sc.oracle_text || (faces ? faces.map(f => f.oracleText).filter(Boolean).join('\n//\n') : ''),
+    colors: (Array.isArray(sc.colors) ? sc.colors : f0?.colors || []) as Color[],
+    colorIdentity: (Array.isArray(sc.color_identity) ? sc.color_identity : []) as Color[],
+    basePower: sc.power !== undefined ? String(sc.power) : (f0?.power !== undefined ? String(f0.power) : ''),
+    baseToughness: sc.toughness !== undefined ? String(sc.toughness) : (f0?.toughness !== undefined ? String(f0.toughness) : ''),
+    baseLoyalty: sc.loyalty !== undefined ? String(sc.loyalty) : (f0?.loyalty !== undefined ? String(f0.loyalty) : ''),
+    keywords: Array.isArray(sc.keywords) ? sc.keywords : [],
+    img,
+    faces,
+    activeFaceIndex: 0,
+    isToken: false,
+    isCommander,
+    tapped: false,
+    summoningSick: false,
+    faceDown: false,
+    faceDownKind: '',
+    counters: {},
+    damage: 0,
+    attachedTo: null,
+    noUntap: false,
+    ptMod: '',
+    legalities: sc.legalities && typeof sc.legalities === 'object' ? sc.legalities : undefined
+  };
+}
+
+const scryfallCardCache = new Map<string, ImportedCardTemplate>();
+
+export async function fetchScryfallCardByName(name: string): Promise<ImportedCardTemplate | null> {
+  const key = name.trim().toLowerCase();
+  if (scryfallCardCache.has(key)) {
+    return structuredClone(scryfallCardCache.get(key)!);
+  }
+  try {
+    const res = await fetch(`https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(name)}`);
+    if (!res.ok) return null;
+    const sc = await res.json();
+    const tpl = scryfallToTemplate(sc);
+    scryfallCardCache.set(key, tpl);
+    scryfallCardCache.set(tpl.name.toLowerCase(), tpl);
+    return structuredClone(tpl);
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchScryfallRulings(oracleId: string): Promise<string[]> {
+  if (!oracleId) return [];
+  try {
+    const res = await fetch(`https://api.scryfall.com/cards/search?q=oracleid%3A${encodeURIComponent(oracleId)}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const first = data.data?.[0];
+    if (!first?.rulings_uri) return [];
+    const rRes = await fetch(first.rulings_uri);
+    if (!rRes.ok) return [];
+    const rData = await rRes.json();
+    return (rData.data || []).slice(0, 8).map((r: any) => `${r.published_at}: ${r.comment}`);
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchScryfallDeck(
+  lines: ParsedDeckLine[]
+): Promise<{ cards: ImportedCardTemplate[]; legalityEntries: DeckCardEntry[]; missing: string[] }> {
+  const uniqueNames = Array.from(new Set(lines.map(l => l.name.trim())));
+  const toFetch = uniqueNames.filter(n => !scryfallCardCache.has(n.toLowerCase()));
+
+  // Batch fetch via Scryfall /cards/collection (max 75 per request)
+  for (let i = 0; i < toFetch.length; i += 75) {
+    const chunk = toFetch.slice(i, i + 75);
+    try {
+      const res = await fetch('https://api.scryfall.com/cards/collection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifiers: chunk.map(name => ({ name })) })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        for (const sc of data.data || []) {
+          const tpl = scryfallToTemplate(sc);
+          scryfallCardCache.set(tpl.name.toLowerCase(), tpl);
+          if (sc.card_faces?.[0]?.name) {
+            scryfallCardCache.set(String(sc.card_faces[0].name).toLowerCase(), tpl);
+          }
+        }
+      }
+    } catch {
+      // Fallback to individual fuzzy lookups below
+    }
+  }
+
+  const missing: string[] = [];
+  const cards: ImportedCardTemplate[] = [];
+  const legalityEntries: DeckCardEntry[] = [];
+
+  for (const line of lines) {
+    let tpl = scryfallCardCache.get(line.name.trim().toLowerCase()) || null;
+    if (!tpl) {
+      tpl = await fetchScryfallCardByName(line.name);
+    }
+    if (!tpl) {
+      missing.push(line.name);
+      // Graceful proxy fallback so offline/unknown cards still load!
+      tpl = {
+        name: line.name,
+        manaCost: '',
+        manaValue: 0,
+        typeLine: 'Card',
+        oracleText: '',
+        colors: [],
+        colorIdentity: [],
+        basePower: '',
+        baseToughness: '',
+        baseLoyalty: '',
+        keywords: [],
+        img: '',
+        activeFaceIndex: 0,
+        isToken: false,
+        isCommander: line.isCommander,
+        tapped: false,
+        summoningSick: false,
+        faceDown: false,
+        faceDownKind: '',
+        counters: {},
+        damage: 0,
+        attachedTo: null,
+        noUntap: false,
+        ptMod: ''
+      };
+    }
+
+    legalityEntries.push({
+      name: tpl.name,
+      quantity: line.quantity,
+      isCommander: line.isCommander,
+      isSideboard: line.isSideboard,
+      typeLine: tpl.typeLine,
+      colorIdentity: tpl.colorIdentity,
+      legalities: tpl.legalities
+    });
+
+    if (!line.isSideboard) {
+      for (let q = 0; q < line.quantity; q++) {
+        cards.push({ ...structuredClone(tpl), isCommander: line.isCommander });
+      }
+    }
+  }
+
+  return { cards, legalityEntries, missing };
+}
+
+export const SAMPLE_DECKS = {
+  MODERN_ANGELS: `4 Serra Angel
+4 Glorious Anthem
+4 Llanowar Elves
+4 Questing Beast
+4 Blood Artist
+4 Skullclamp
+4 Sol Ring
+16 Plains
+16 Forest`,
+  MODERN_CONTROL: `4 Rhystic Study
+4 Smothering Tithe
+4 Centaur Courser
+4 Humility
+4 Rest in Peace
+4 Counterspell
+4 Doubling Season
+16 Island
+16 Plains`,
+  EDH_SAMPLE: `COMMANDER:
+1 Aurelia, the Warleader
+
+1 Serra Angel
+1 Glorious Anthem
+1 Sol Ring
+1 Arcane Signet
+1 Smothering Tithe
+1 Gisela, Blade of Goldnight
+1 Blood Moon
+1 Skullclamp
+45 Plains
+46 Mountain`
+};

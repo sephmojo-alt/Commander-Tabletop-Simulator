@@ -1,0 +1,605 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  FORMAT_RULES,
+  TURN_STEPS,
+  type CardObject,
+  type GameFormat,
+  type ManaType,
+  type StepId,
+  type ZoneId
+} from '@xmage/engine';
+import { Battlefield } from './components/Battlefield.js';
+import { LobbyView } from './components/LobbyView.js';
+import {
+  BugReporterModal,
+  DeckbuilderModal,
+  LayersModal,
+  SandboxModal,
+  ZoneDrawerModal
+} from './components/Modals.js';
+import { RightRail } from './components/RightRail.js';
+import { fetchScryfallCardByName } from './services/scryfall.js';
+import { useGameController } from './store/useGameController.js';
+
+const STEP_SHORT: Record<StepId, string> = {
+  UNTAP: 'Untap',
+  UPKEEP: 'Upk',
+  DRAW: 'Draw',
+  MAIN_1: 'M1',
+  BEGIN_COMBAT: 'Cbt',
+  DECLARE_ATTACKERS: 'Atk',
+  DECLARE_BLOCKERS: 'Blk',
+  FIRST_STRIKE_DAMAGE: 'FS',
+  COMBAT_DAMAGE: 'Dmg',
+  END_COMBAT: 'EC',
+  MAIN_2: 'M2',
+  END_STEP: 'End',
+  CLEANUP: 'Cln'
+};
+
+interface ArrowLine {
+  key: string;
+  d: string;
+  cls: string;
+  marker: string;
+}
+
+export const App: React.FC = () => {
+  const ctrl = useGameController();
+  const [railOpen, setRailOpen] = useState(true);
+  const [fourPodMode, setFourPodMode] = useState<'mtgo' | 'grid'>('mtgo');
+  const [inspectedCard, setInspectedCard] = useState<CardObject | null>(null);
+  const [hoveredStackId, setHoveredStackId] = useState<string | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; card: CardObject; seatIdx: number } | null>(null);
+  const [modal, setModal] = useState<null | { kind: 'layers' | 'deck' | 'sandbox' | 'bug'; card?: CardObject } | { kind: 'zones'; seatIdx: number; tab: ZoneId }>(null);
+  const [arrows, setArrows] = useState<ArrowLine[]>([]);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+
+  const state = ctrl.gameState;
+
+  // Launch helper supporting 1-click Judge Ruling Sandbox presets
+  const handleLaunchLocal = async (opts: {
+    format: GameFormat;
+    players: Array<{ name: string; isAI?: boolean }>;
+    preset?: string;
+  }) => {
+    ctrl.startLocalGame(opts);
+    if (!opts.preset) return;
+
+    const spawnPresetCard = async (seat: number, name: string) => {
+      const tpl = await fetchScryfallCardByName(name);
+      if (tpl) {
+        ctrl.dispatch({ type: 'SPAWN_SANDBOX_CARD', seatIdx: seat, targetSeat: seat, zone: 'battlefield', card: tpl });
+      }
+    };
+
+    if (opts.preset === 'BLOOD_MOON_URBORG') {
+      await spawnPresetCard(0, 'Blood Moon');
+      await spawnPresetCard(0, 'Steam Vents');
+      await spawnPresetCard(1, 'Urborg, Tomb of Yawgmoth');
+      ctrl.showToast('Loaded CR 613.8 Blood Moon + Urborg preset — hover Steam Vents!');
+    } else if (opts.preset === 'SCALES_DOUBLING') {
+      await spawnPresetCard(0, 'Grizzly Bears');
+      await spawnPresetCard(0, 'Hardened Scales');
+      await spawnPresetCard(0, 'Doubling Season');
+      ctrl.showToast('Loaded CR 616.1 preset — right-click Grizzly Bears -> +1/+1 Counter!');
+    } else if (opts.preset === 'OPALESCENCE_HUMILITY') {
+      await spawnPresetCard(0, 'Opalescence');
+      await spawnPresetCard(0, 'Humility');
+      ctrl.showToast('Loaded CR 613.6 Opalescence + Humility preset — inspect Humility!');
+    }
+  };
+
+  // Compute live workspace-wide SVG arrows (Battlefield combat + Docked Stack targets!)
+  useLayoutEffect(() => {
+    if (!state || !workspaceRef.current) {
+      setArrows([]);
+      return;
+    }
+    const ws = workspaceRef.current;
+    const rect = ws.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    const centerOf = (el: Element | null) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      if (!r.width && !r.height) return null;
+      return { x: (r.left - rect.left) + r.width / 2, y: (r.top - rect.top) + r.height / 2 };
+    };
+    const mkPath = (p1: { x: number; y: number } | null, p2: { x: number; y: number } | null) => {
+      if (!p1 || !p2) return null;
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 6) return null;
+      const bend = Math.min(50, dist * 0.18);
+      const mx = (p1.x + p2.x) / 2 - (dy / dist) * bend;
+      const my = (p1.y + p2.y) / 2 + (dx / dist) * bend;
+      return `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+    };
+
+    const nextArrows: ArrowLine[] = [];
+    for (const atk of Object.values(state.combat.attackers)) {
+      const src = centerOf(ws.querySelector(`[data-card-id="${atk.attackerId}"]`));
+      const tgt = atk.targetKind === 'planeswalker' && atk.targetCardId
+        ? centerOf(ws.querySelector(`[data-card-id="${atk.targetCardId}"]`))
+        : centerOf(ws.querySelector(`[data-seat-header="${atk.targetSeat}"]`));
+      const d = mkPath(src, tgt);
+      if (d) nextArrows.push({ key: `atk_${atk.attackerId}`, d, cls: 'arrow-path attack', marker: 'url(#arrowAtk)' });
+    }
+    for (const blk of Object.values(state.combat.blockers)) {
+      const src = centerOf(ws.querySelector(`[data-card-id="${blk.blockerId}"]`));
+      const tgt = centerOf(ws.querySelector(`[data-card-id="${blk.attackerId}"]`));
+      const d = mkPath(src, tgt);
+      if (d) nextArrows.push({ key: `blk_${blk.blockerId}`, d, cls: 'arrow-path block', marker: 'url(#arrowBlk)' });
+    }
+    for (const st of state.stack) {
+      for (const t of st.targets) {
+        const src = centerOf(ws.querySelector(`[data-stack-id="${st.id}"]`));
+        const tgt = t.kind === 'player'
+          ? centerOf(ws.querySelector(`[data-seat-header="${t.seatIdx}"]`))
+          : centerOf(ws.querySelector(`[data-card-id="${t.id}"]`));
+        const d = mkPath(src, tgt);
+        if (d) {
+          nextArrows.push({
+            key: `st_${st.id}_${t.id || t.seatIdx}`,
+            d,
+            cls: `arrow-path target ${hoveredStackId === st.id ? 'highlighted' : ''}`,
+            marker: 'url(#arrowTgt)'
+          });
+        }
+      }
+    }
+    setArrows(nextArrows);
+  }, [state, railOpen, hoveredStackId, fourPodMode]);
+
+  // Global MTGO keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (ctrl.screen !== 'table' || !state) return;
+      if (e.key === 'Escape') {
+        setCtxMenu(null);
+        setModal(null);
+        return;
+      }
+      if (modal) return;
+      const tag = (document.activeElement?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (ctrl.mode === 'LOCAL') ctrl.undoLocal(1);
+        else ctrl.dispatch({ type: 'REQUEST_ROLLBACK', seatIdx: ctrl.activeControlSeat, targetSeq: Math.max(0, state.seq - 1), reason: 'Undo last step' });
+        return;
+      }
+      if (e.key === 'F2') {
+        e.preventDefault();
+        ctrl.dispatch({ type: 'PASS_PRIORITY', seatIdx: ctrl.activeControlSeat });
+      } else if (e.key === 'F6') {
+        e.preventDefault();
+        ctrl.dispatch({ type: 'TOGGLE_YIELD_TURN', seatIdx: ctrl.activeControlSeat });
+      } else if (e.key === ' ' && tag !== 'BUTTON') {
+        e.preventDefault();
+        if (state.stack.length > 0) ctrl.dispatch({ type: 'RESOLVE_TOP_STACK', seatIdx: ctrl.activeControlSeat });
+        else ctrl.dispatch({ type: 'ADVANCE_STEP', seatIdx: ctrl.activeControlSeat });
+      } else if (e.key === ']') {
+        e.preventDefault();
+        setRailOpen(v => !v);
+      } else if (e.key.toLowerCase() === 'd') {
+        ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: ctrl.activeControlSeat, count: 1 });
+      } else if (e.key.toLowerCase() === 'l') {
+        setModal({ kind: 'layers' });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [ctrl, state, modal]);
+
+  // Close context menu on outside click
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [ctxMenu]);
+
+  if (ctrl.screen === 'draft' && ctrl.draftState) {
+    const dr = ctrl.draftState;
+    return (
+      <div className="lobby-wrap">
+        <div className="lobby-card">
+          <div className="lobby-header">
+            <div>
+              <h1 className="lobby-title">Pod Draft — Pack {dr.packNumber} Pick {dr.pickNumber}</h1>
+              <p className="lobby-sub">Status: {dr.status.toUpperCase()} &bull; Pool: {dr.myPool.length} cards drafted</p>
+            </div>
+            <button type="button" onClick={ctrl.leaveToLobby}>&larr; Leave Draft</button>
+          </div>
+          {dr.status === 'drafting' && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 }}>
+              {dr.currentPack.map(card => (
+                <button
+                  key={card.id}
+                  type="button"
+                  style={{ padding: 8, textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 4 }}
+                  onClick={() => ctrl.sendServerMsg({ type: 'DRAFT_PICK', draftId: dr.draftId, cardId: card.id })}
+                >
+                  <strong>{card.name}</strong>
+                  <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>{card.manaCost} &bull; {card.typeLine}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {dr.status === 'complete' && (
+            <div>
+              <h3>Tournament Pairings Ready</h3>
+              {dr.pairings.map((p, i) => (
+                <div key={i} className="badge accent" style={{ marginRight: 8 }}>
+                  Round {p.round}: Seat {p.seatA + 1} vs Seat {p.seatB + 1}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (ctrl.screen === 'lobby' || !state) {
+    return (
+      <>
+        {ctrl.toast && <div className="toast">{ctrl.toast}</div>}
+        <LobbyView
+          onLaunchLocal={handleLaunchLocal}
+          wsConnected={ctrl.wsConnected}
+          lobbyRooms={ctrl.lobbyRooms}
+          onConnectServer={ctrl.connectServer}
+          onSendServerMsg={ctrl.sendServerMsg}
+        />
+      </>
+    );
+  }
+
+  const activeSeatObj = state.players[ctrl.activeControlSeat] || state.players[0];
+  const handCards = activeSeatObj.zones.hand.map(id => state.cards[id]).filter(Boolean);
+  const rules = FORMAT_RULES[state.format];
+  const activeLayersCount = state.derived.activeEffects.filter(e => e.enabled).length;
+  const isYielded = state.priority.yieldedUntilEotSeats.includes(ctrl.activeControlSeat);
+  const hasCombat = Object.keys(state.combat.attackers).length > 0;
+
+  return (
+    <div className="app-shell">
+      {ctrl.toast && <div className="toast">{ctrl.toast}</div>}
+
+      {/* Slim MTGO Topbar */}
+      <header className="topbar">
+        <div className="topbar-group">
+          <span className="badge accent">{ctrl.mode === 'WS' ? `LIVE ${ctrl.roomId}` : 'LOCAL ENGINE'}</span>
+          <span className="badge">{rules.label}</span>
+          <span className="badge live">Turn {state.turnNumber} &bull; {STEP_SHORT[state.step]}</span>
+          {state.winnerSeat !== null && (
+            <span className="badge warn">🏆 Winner: {state.players[state.winnerSeat]?.name}</span>
+          )}
+        </div>
+
+        <div className="topbar-group">
+          {state.players.length > 2 && (
+            <button type="button" onClick={() => setFourPodMode(m => m === 'mtgo' ? 'grid' : 'mtgo')}>
+              {fourPodMode === 'mtgo' ? '◫ MTGO Focus' : '⊞ 2×2 Grid'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (ctrl.mode === 'LOCAL') ctrl.undoLocal(1);
+              else ctrl.dispatch({ type: 'REQUEST_ROLLBACK', seatIdx: ctrl.activeControlSeat, targetSeq: Math.max(0, state.seq - 1), reason: 'Undo last action' });
+            }}
+          >
+            ↩ {ctrl.mode === 'LOCAL' ? 'Undo' : 'Request Rollback'}
+          </button>
+          <button type="button" className={activeLayersCount > 0 ? 'active-pill' : ''} onClick={() => setModal({ kind: 'layers' })}>
+            ✨ Layers ({activeLayersCount})
+          </button>
+          <button type="button" onClick={() => setModal({ kind: 'deck' })}>📚 Deckbuilder</button>
+          <button type="button" onClick={() => setModal({ kind: 'sandbox' })}>🧪 Sandbox</button>
+          <button type="button" onClick={() => setModal({ kind: 'bug', card: inspectedCard || undefined })}>🐛 Report Bug</button>
+          <button type="button" className={railOpen ? 'active-pill' : ''} onClick={() => setRailOpen(v => !v)}>
+            ◫ Rail
+          </button>
+          <button type="button" className="danger" onClick={ctrl.leaveToLobby}>Leave</button>
+        </div>
+      </header>
+
+      {/* Main 2-Column Zero-Overlap Workspace */}
+      <div ref={workspaceRef} className={`workspace ${railOpen ? '' : 'rail-collapsed'}`}>
+        <div className="main-col">
+          <Battlefield
+            state={state}
+            primarySeat={ctrl.activeControlSeat}
+            fourPodMode={fourPodMode}
+            onInspect={setInspectedCard}
+            onCardClick={(card, sIdx) => {
+              if (/\bland\b/i.test(card.typeLine) && !card.tapped) {
+                ctrl.dispatch({ type: 'ACTIVATE_MANA_ABILITY', seatIdx: sIdx, cardId: card.id });
+              } else {
+                ctrl.dispatch({ type: 'TAP_CARD', seatIdx: sIdx, cardId: card.id });
+              }
+            }}
+            onCardContext={(e, card, seatIdx) => {
+              e.preventDefault();
+              setCtxMenu({ x: Math.min(e.clientX, window.innerWidth - 210), y: Math.min(e.clientY, window.innerHeight - 280), card, seatIdx });
+            }}
+            onOpenZones={(seatIdx, tab) => setModal({ kind: 'zones', seatIdx, tab })}
+            onDispatch={ctrl.dispatch}
+          />
+
+          {/* Single-Line 13-Step MTGO Phase & Priority Strip */}
+          <div className="phase-bar">
+            <div className="topbar-group">
+              <span className="badge live">T{state.turnNumber} · S{state.activeSeat + 1}</span>
+              <span className="badge accent">Prio: S{state.priority.holderSeat + 1}</span>
+            </div>
+
+            <div className="phase-steps">
+              {TURN_STEPS.map(st => {
+                const stop = state.priority.stops[ctrl.activeControlSeat]?.[st];
+                const hasStop = Boolean(stop?.ownTurn || stop?.oppTurn);
+                const isCombat = ['BEGIN_COMBAT', 'DECLARE_ATTACKERS', 'DECLARE_BLOCKERS', 'FIRST_STRIKE_DAMAGE', 'COMBAT_DAMAGE', 'END_COMBAT'].includes(st);
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    className={`phase-btn ${state.step === st ? 'is-current' : ''} ${isCombat ? 'is-combat' : ''}`}
+                    title={`${st} (Right-click to toggle priority stop)`}
+                    onContextMenu={e => {
+                      e.preventDefault();
+                      ctrl.dispatch({ type: 'SET_STEP_STOP', seatIdx: ctrl.activeControlSeat, step: st, ownTurn: !hasStop, oppTurn: !hasStop });
+                    }}
+                    onClick={() => ctrl.dispatch({ type: 'ADVANCE_STEP', seatIdx: ctrl.activeControlSeat })}
+                  >
+                    {STEP_SHORT[st]}
+                    <span className={`stop-dot ${hasStop ? 'on' : ''}`} />
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="topbar-group">
+              {hasCombat && (
+                <button type="button" className="danger" onClick={() => ctrl.dispatch({ type: 'RESOLVE_COMBAT_DAMAGE', seatIdx: ctrl.activeControlSeat })}>
+                  💥 Damage
+                </button>
+              )}
+              <button type="button" className="active-pill" onClick={() => ctrl.dispatch({ type: 'PASS_PRIORITY', seatIdx: ctrl.activeControlSeat })}>
+                OK (F2)
+              </button>
+              <button
+                type="button"
+                className={isYielded ? 'warn' : ''}
+                onClick={() => ctrl.dispatch({ type: 'TOGGLE_YIELD_TURN', seatIdx: ctrl.activeControlSeat })}
+              >
+                {isYielded ? 'F6 ✓' : 'F6'}
+              </button>
+              <button type="button" className="primary" onClick={() => ctrl.dispatch({ type: 'ADVANCE_STEP', seatIdx: ctrl.activeControlSeat })}>
+                Step &rarr;
+              </button>
+              <button type="button" className="success" onClick={() => ctrl.dispatch({ type: 'PASS_TURN', seatIdx: ctrl.activeControlSeat })}>
+                Pass &rarr;
+              </button>
+            </div>
+          </div>
+
+          {/* Bottom Hand & Floating Mana Dock */}
+          <section className="hand-dock">
+            <div className="hand-bar">
+              <div className="topbar-group">
+                <strong style={{ fontSize: 12 }}>{activeSeatObj.name} Hand ({handCards.length})</strong>
+                {ctrl.mode === 'LOCAL' && state.players.map(p => (
+                  <button
+                    key={p.seatIdx}
+                    type="button"
+                    className={ctrl.activeControlSeat === p.seatIdx ? 'active-pill' : ''}
+                    onClick={() => ctrl.setActiveControlSeat(p.seatIdx)}
+                  >
+                    S{p.seatIdx + 1}
+                  </button>
+                ))}
+                <button type="button" className="primary" onClick={() => ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: ctrl.activeControlSeat, count: 1 })}>
+                  Draw (D)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: ctrl.activeControlSeat, name: 'Soldier 1/1', typeLine: 'Token Creature — Soldier', power: '1', toughness: '1', count: 1 })}
+                >
+                  + 1/1 Token
+                </button>
+                <button type="button" onClick={() => setModal({ kind: 'zones', seatIdx: ctrl.activeControlSeat, tab: 'library' })}>
+                  Search Zones
+                </button>
+              </div>
+              <div className="topbar-group">
+                <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>Click hand card to Play Land / Cast Spell</span>
+              </div>
+            </div>
+
+            <div className="hand-main">
+              <div className="hand-cards">
+                {handCards.map(c => (
+                  <div
+                    key={c.id}
+                    className="card-tile"
+                    style={{ height: 102 }}
+                    onMouseEnter={() => setInspectedCard(c)}
+                    onClick={() => {
+                      if (/\bland\b/i.test(c.typeLine)) {
+                        ctrl.dispatch({ type: 'PLAY_LAND', seatIdx: ctrl.activeControlSeat, cardId: c.id });
+                      } else {
+                        ctrl.dispatch({ type: 'CAST_SPELL', seatIdx: ctrl.activeControlSeat, cardId: c.id, payMana: false });
+                      }
+                    }}
+                    onContextMenu={e => {
+                      e.preventDefault();
+                      setCtxMenu({ x: Math.min(e.clientX, window.innerWidth - 210), y: Math.min(e.clientY, window.innerHeight - 240), card: c, seatIdx: ctrl.activeControlSeat });
+                    }}
+                  >
+                    {c.img ? (
+                      <img src={c.img} alt={c.name} />
+                    ) : (
+                      <div className="card-fallback">
+                        <strong>{c.name}</strong>
+                        <span style={{ color: 'var(--muted)' }}>{c.manaCost}</span>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <aside className="mana-panel">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10.5 }}>
+                  <strong>Floating Mana</strong>
+                  <button type="button" style={{ padding: '1px 6px', fontSize: 10 }} onClick={() => ctrl.dispatch({ type: 'EMPTY_MANA_POOL', seatIdx: ctrl.activeControlSeat })}>
+                    Empty
+                  </button>
+                </div>
+                <div className="mana-grid">
+                  {(['W', 'U', 'B', 'R', 'G', 'C'] as ManaType[]).map(m => (
+                    <button
+                      key={m}
+                      type="button"
+                      className="mana-btn"
+                      onClick={() => ctrl.dispatch({ type: 'ADD_MANA', seatIdx: ctrl.activeControlSeat, manaType: m, amount: 1 })}
+                      onContextMenu={e => {
+                        e.preventDefault();
+                        ctrl.dispatch({ type: 'ADD_MANA', seatIdx: ctrl.activeControlSeat, manaType: m, amount: -1 });
+                      }}
+                      title="Left-click +1, Right-click -1"
+                    >
+                      <span>{m}</span>
+                      <span>{activeSeatObj.manaPool[m]}</span>
+                    </button>
+                  ))}
+                </div>
+              </aside>
+            </div>
+          </section>
+        </div>
+
+        {railOpen && (
+          <RightRail
+            state={state}
+            activeControlSeat={ctrl.activeControlSeat}
+            inspectedCard={inspectedCard}
+            hoveredStackId={hoveredStackId}
+            onHoverStack={setHoveredStackId}
+            onDispatch={ctrl.dispatch}
+            onReportBug={card => setModal({ kind: 'bug', card })}
+          />
+        )}
+
+        {/* Workspace-Wide Glowing SVG Arrows */}
+        <svg className="arrows-svg" aria-hidden="true">
+          <defs>
+            <marker id="arrowAtk" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto">
+              <path d="M0,0 L8,3.5 L0,7 Z" fill="#ef4444" />
+            </marker>
+            <marker id="arrowBlk" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto">
+              <path d="M0,0 L8,3.5 L0,7 Z" fill="#38bdf8" />
+            </marker>
+            <marker id="arrowTgt" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto">
+              <path d="M0,0 L8,3.5 L0,7 Z" fill="#f59e0b" />
+            </marker>
+          </defs>
+          {arrows.map(a => (
+            <path key={a.key} d={a.d} className={a.cls} markerEnd={a.marker} />
+          ))}
+        </svg>
+      </div>
+
+      {/* Card Context Menu */}
+      {ctxMenu && (
+        <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} onClick={e => e.stopPropagation()}>
+          <div className="ctx-menu-title">{ctxMenu.card.name}</div>
+          {ctxMenu.card.zone === 'battlefield' && (
+            <>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'TAP_CARD', seatIdx: ctxMenu.seatIdx, cardId: ctxMenu.card.id }); setCtxMenu(null); }}>
+                {ctxMenu.card.tapped ? 'Untap' : 'Tap'}
+              </button>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'ACTIVATE_MANA_ABILITY', seatIdx: ctxMenu.seatIdx, cardId: ctxMenu.card.id }); setCtxMenu(null); }}>
+                Tap for Mana
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetSeat = state.players.find(p => p.seatIdx !== ctxMenu.seatIdx && !p.lost)?.seatIdx ?? 0;
+                  ctrl.dispatch({ type: 'DECLARE_ATTACKER', seatIdx: ctxMenu.seatIdx, cardId: ctxMenu.card.id, targetKind: 'player', targetSeat });
+                  setCtxMenu(null);
+                }}
+              >
+                ⚔️ Attack Opponent
+              </button>
+              {Object.keys(state.combat.attackers).length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstAtk = Object.values(state.combat.attackers).find(a => a.targetSeat === ctxMenu.seatIdx);
+                    if (firstAtk) ctrl.dispatch({ type: 'DECLARE_BLOCKER', seatIdx: ctxMenu.seatIdx, blockerId: ctxMenu.card.id, attackerId: firstAtk.attackerId });
+                    setCtxMenu(null);
+                  }}
+                >
+                  🛡️ Block Incoming Attacker
+                </button>
+              )}
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'ADD_COUNTERS', seatIdx: ctxMenu.seatIdx, cardId: ctxMenu.card.id, counterType: '+1/+1', amount: 1 }); setCtxMenu(null); }}>
+                +1/+1 Counter
+              </button>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'ADD_COUNTERS', seatIdx: ctxMenu.seatIdx, cardId: ctxMenu.card.id, counterType: '-1/-1', amount: 1 }); setCtxMenu(null); }}>
+                -1/-1 Counter
+              </button>
+              {ctxMenu.card.faces && ctxMenu.card.faces.length > 1 && (
+                <button type="button" onClick={() => { ctrl.dispatch({ type: 'TRANSFORM_CARD', seatIdx: ctxMenu.seatIdx, cardId: ctxMenu.card.id }); setCtxMenu(null); }}>
+                  🔄 Transform
+                </button>
+              )}
+            </>
+          )}
+          {ctxMenu.card.zone === 'hand' && (
+            <>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'CAST_SPELL', seatIdx: ctxMenu.seatIdx, cardId: ctxMenu.card.id, payMana: false }); setCtxMenu(null); }}>
+                📚 Cast to Stack
+              </button>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: ctxMenu.card.id, toZone: 'battlefield' }); setCtxMenu(null); }}>
+                Play Direct to Battlefield
+              </button>
+            </>
+          )}
+          <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: ctxMenu.card.id, toZone: 'graveyard' }); setCtxMenu(null); }}>
+            Move to Graveyard
+          </button>
+          <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: ctxMenu.card.id, toZone: 'exile' }); setCtxMenu(null); }}>
+            Move to Exile
+          </button>
+          <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: ctxMenu.card.id, toZone: 'hand' }); setCtxMenu(null); }}>
+            Return to Hand
+          </button>
+        </div>
+      )}
+
+      {/* Modals */}
+      {modal?.kind === 'layers' && (
+        <LayersModal state={state} seatIdx={ctrl.activeControlSeat} onDispatch={ctrl.dispatch} onClose={() => setModal(null)} />
+      )}
+      {modal?.kind === 'zones' && (
+        <ZoneDrawerModal state={state} seatIdx={modal.seatIdx} initialZone={modal.tab} onDispatch={ctrl.dispatch} onInspect={setInspectedCard} onClose={() => setModal(null)} />
+      )}
+      {modal?.kind === 'deck' && (
+        <DeckbuilderModal state={state} defaultSeat={ctrl.activeControlSeat} onDispatch={ctrl.dispatch} onToast={ctrl.showToast} onClose={() => setModal(null)} />
+      )}
+      {modal?.kind === 'sandbox' && (
+        <SandboxModal state={state} seatIdx={ctrl.activeControlSeat} onDispatch={ctrl.dispatch} onLoadSnapshot={ctrl.loadSnapshotState} onToast={ctrl.showToast} onClose={() => setModal(null)} />
+      )}
+      {modal?.kind === 'bug' && (
+        <BugReporterModal state={state} flaggedCard={modal.card} replayBundle={ctrl.exportReplayBundle()} onToast={ctrl.showToast} onClose={() => setModal(null)} />
+      )}
+    </div>
+  );
+};

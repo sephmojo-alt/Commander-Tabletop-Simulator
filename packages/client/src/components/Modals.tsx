@@ -1,0 +1,432 @@
+import React, { useState } from 'react';
+import {
+  compileCardDSL,
+  extractKeywordsFromClause,
+  parsePtModString,
+  validateDeckLegality,
+  type CardObject,
+  type GameAction,
+  type GameState,
+  type LegalityReport,
+  type ZoneId
+} from '@xmage/engine';
+import {
+  fetchScryfallCardByName,
+  fetchScryfallDeck,
+  parseDecklistText,
+  SAMPLE_DECKS
+} from '../services/scryfall.js';
+
+export const LayersModal: React.FC<{
+  state: GameState;
+  seatIdx: number;
+  onDispatch: (a: GameAction) => void;
+  onClose: () => void;
+}> = ({ state, seatIdx, onDispatch, onClose }) => {
+  const [kind, setKind] = useState<'l7c_mod' | 'l7b_set' | 'l6_kw' | 'l6_lose' | 'l4_moon' | 'l7d_switch'>('l7c_mod');
+  const [scope, setScope] = useState<'your_creatures' | 'all_creatures' | 'opponent_creatures' | 'nonbasic_lands'>('your_creatures');
+  const [val, setVal] = useState('+2/+2');
+  const [duration, setDuration] = useState<'eot' | 'permanent'>('eot');
+
+  const addEffect = () => {
+    const base = {
+      subId: `manual_${Date.now()}`,
+      enabled: true,
+      sourceName: 'Manual Effect',
+      sourceSeat: seatIdx,
+      scope,
+      duration
+    };
+    if (kind === 'l7c_mod') {
+      const p = parsePtModString(val);
+      onDispatch({
+        type: 'ADD_MANUAL_CONTINUOUS_EFFECT',
+        seatIdx,
+        effect: { ...base, layer: 7, sublayer: '7c', modPower: p.modP, modToughness: p.modT, summary: `${scope} get ${val}` }
+      });
+    } else if (kind === 'l7b_set') {
+      const p = parsePtModString(val);
+      onDispatch({
+        type: 'ADD_MANUAL_CONTINUOUS_EFFECT',
+        seatIdx,
+        effect: { ...base, layer: 7, sublayer: '7b', setPower: p.setP ?? 1, setToughness: p.setT ?? 1, summary: `${scope} base ${val}` }
+      });
+    } else if (kind === 'l6_kw') {
+      const kws = extractKeywordsFromClause(val);
+      onDispatch({
+        type: 'ADD_MANUAL_CONTINUOUS_EFFECT',
+        seatIdx,
+        effect: { ...base, layer: 6, addKeywords: kws, summary: `${scope} have ${kws.join(', ')}` }
+      });
+    } else if (kind === 'l6_lose') {
+      onDispatch({
+        type: 'ADD_MANUAL_CONTINUOUS_EFFECT',
+        seatIdx,
+        effect: { ...base, layer: 6, removeAllAbilities: true, summary: `${scope} lose all abilities` }
+      });
+    } else if (kind === 'l4_moon') {
+      onDispatch({
+        type: 'ADD_MANUAL_CONTINUOUS_EFFECT',
+        seatIdx,
+        effect: { ...base, layer: 4, scope: 'nonbasic_lands', setLandSubtype: 'Mountain', removeLandAbilities: true, summary: 'Nonbasic lands are Mountains' }
+      });
+    } else {
+      onDispatch({
+        type: 'ADD_MANUAL_CONTINUOUS_EFFECT',
+        seatIdx,
+        effect: { ...base, layer: 7, sublayer: '7d', switchPT: true, summary: `${scope} switch P/T` }
+      });
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>✨ CR 613 Continuous Effects &amp; Layering</h3>
+          <button type="button" onClick={onClose}>&times;</button>
+        </div>
+        <div className="modal-body">
+          {state.derived.activeEffects.length === 0 ? (
+            <p style={{ fontSize: 12, color: 'var(--muted)' }}>No active continuous effects on the battlefield.</p>
+          ) : (
+            state.derived.activeEffects.map(eff => (
+              <div key={eff.id} className="lobby-row" style={{ justifyContent: 'space-between', padding: '6px 8px', background: '#0b1220', borderRadius: 8, opacity: eff.enabled ? 1 : 0.45 }}>
+                <div>
+                  <span className="badge accent">L{eff.sublayer || eff.layer}</span>{' '}
+                  <strong>{eff.sourceName}</strong> <span style={{ fontSize: 11, color: 'var(--muted)' }}>({eff.auto ? 'Auto' : eff.duration})</span>
+                  <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>{eff.summary}</div>
+                </div>
+                <div className="lobby-row">
+                  <button type="button" onClick={() => onDispatch({ type: 'TOGGLE_CONTINUOUS_EFFECT', seatIdx, effectId: eff.id })}>
+                    {eff.enabled ? 'On' : 'Off'}
+                  </button>
+                  {!eff.auto && (
+                    <button type="button" className="danger" onClick={() => onDispatch({ type: 'REMOVE_MANUAL_CONTINUOUS_EFFECT', seatIdx, effectId: eff.id })}>
+                      &times;
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+
+          <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+            <strong style={{ fontSize: 12 }}>+ Add Manual Continuous Effect</strong>
+            <div className="lobby-row" style={{ marginTop: 6 }}>
+              <select value={kind} onChange={e => setKind(e.target.value as any)}>
+                <option value="l7c_mod">Layer 7c: P/T Mod (+X/+Y)</option>
+                <option value="l7b_set">Layer 7b: Set Base P/T (X/Y)</option>
+                <option value="l6_kw">Layer 6: Grant Keywords</option>
+                <option value="l6_lose">Layer 6: Lose All Abilities</option>
+                <option value="l4_moon">Layer 4: Nonbasics → Mountains</option>
+                <option value="l7d_switch">Layer 7d: Switch P/T</option>
+              </select>
+              <select value={scope} onChange={e => setScope(e.target.value as any)}>
+                <option value="your_creatures">Your Creatures</option>
+                <option value="all_creatures">All Creatures</option>
+                <option value="opponent_creatures">Opponents' Creatures</option>
+                <option value="nonbasic_lands">Nonbasic Lands</option>
+              </select>
+              <input style={{ width: 120 }} value={val} onChange={e => setVal(e.target.value)} />
+              <select value={duration} onChange={e => setDuration(e.target.value as any)}>
+                <option value="eot">Until EOT</option>
+                <option value="permanent">Permanent</option>
+              </select>
+              <button type="button" className="primary" onClick={addEffect}>Add</button>
+            </div>
+          </div>
+        </div>
+        <div className="modal-foot">
+          <button type="button" className="primary" onClick={onClose}>Done</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const ZoneDrawerModal: React.FC<{
+  state: GameState;
+  seatIdx: number;
+  initialZone: ZoneId;
+  onDispatch: (a: GameAction) => void;
+  onInspect: (c: CardObject) => void;
+  onClose: () => void;
+}> = ({ state, seatIdx, initialZone, onDispatch, onInspect, onClose }) => {
+  const [tab, setTab] = useState<ZoneId>(initialZone);
+  const [query, setQuery] = useState('');
+  const player = state.players[seatIdx];
+  const ids = player ? player.zones[tab] : [];
+  const cards = ids
+    .map(id => state.cards[id])
+    .filter(Boolean)
+    .filter(c => !query.trim() || c.name.toLowerCase().includes(query.toLowerCase()) || c.typeLine.toLowerCase().includes(query.toLowerCase()));
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>{player?.name || 'Seat'} — Tabbed Zone Drawer</h3>
+          <button type="button" onClick={onClose}>&times;</button>
+        </div>
+        <div className="lobby-row">
+          {(['graveyard', 'exile', 'command', 'library', 'hand'] as ZoneId[]).map(z => (
+            <button key={z} type="button" className={tab === z ? 'active-pill' : ''} onClick={() => setTab(z)}>
+              {z.toUpperCase()} ({player?.zones[z].length || 0})
+            </button>
+          ))}
+        </div>
+        <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search cards by name or type..." />
+        <div className="modal-body">
+          {cards.length === 0 ? (
+            <p style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'center' }}>No matching cards in {tab}.</p>
+          ) : (
+            cards.map(c => (
+              <div
+                key={c.id}
+                className="lobby-row"
+                style={{ justifyContent: 'space-between', padding: '5px 8px', background: '#0b1220', borderRadius: 7 }}
+                onMouseEnter={() => onInspect(c)}
+              >
+                <div>
+                  <strong>{c.name}</strong> <span style={{ fontSize: 11, color: 'var(--muted)' }}>{c.manaCost} &bull; {c.typeLine}</span>
+                </div>
+                <div className="lobby-row">
+                  <button type="button" className="primary" onClick={() => onDispatch({ type: 'CAST_SPELL', seatIdx, cardId: c.id, payMana: false })}>Cast</button>
+                  <button type="button" className="success" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'battlefield' })}>To BF</button>
+                  <button type="button" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'hand' })}>To Hand</button>
+                  <button type="button" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'exile' })}>Exile</button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+        <div className="modal-foot">
+          <button type="button" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const DeckbuilderModal: React.FC<{
+  state: GameState;
+  defaultSeat: number;
+  onDispatch: (a: GameAction) => void;
+  onToast: (msg: string) => void;
+  onClose: () => void;
+}> = ({ state, defaultSeat, onDispatch, onToast, onClose }) => {
+  const [seatIdx, setSeatIdx] = useState(defaultSeat);
+  const [text, setText] = useState(SAMPLE_DECKS.MODERN_ANGELS);
+  const [loading, setLoading] = useState(false);
+  const [report, setReport] = useState<LegalityReport | null>(null);
+
+  const importAndValidate = async (drawSeven: boolean) => {
+    setLoading(true);
+    try {
+      const hasCmd = state.format === 'COMMANDER_4' || state.format === 'COMMANDER_1V1';
+      const parsed = parseDecklistText(text, hasCmd);
+      const { cards, legalityEntries, missing } = await fetchScryfallDeck(parsed);
+      const leg = validateDeckLegality(state.format, legalityEntries);
+      setReport(leg);
+      onDispatch({ type: 'LOAD_DECK', seatIdx, cards, shuffle: true });
+      if (drawSeven) {
+        onDispatch({ type: 'DRAW_CARD', seatIdx, count: 7 });
+      }
+      onToast(`Loaded ${cards.length} cards to Seat ${seatIdx + 1}${missing.length ? ` (${missing.length} proxy)` : ''}.`);
+      if (leg.valid) onClose();
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>📚 Built-In Deckbuilder &amp; Format Legality Importer</h3>
+          <button type="button" onClick={onClose}>&times;</button>
+        </div>
+        <div className="lobby-row">
+          <select value={seatIdx} onChange={e => setSeatIdx(Number(e.target.value))}>
+            {state.players.map(p => (
+              <option key={p.seatIdx} value={p.seatIdx}>Load into S{p.seatIdx + 1}: {p.name}</option>
+            ))}
+          </select>
+          <button type="button" onClick={() => setText(SAMPLE_DECKS.MODERN_ANGELS)}>Preset: Angels/Anthems</button>
+          <button type="button" onClick={() => setText(SAMPLE_DECKS.MODERN_CONTROL)}>Preset: Control/Layers</button>
+          <button type="button" onClick={() => setText(SAMPLE_DECKS.EDH_SAMPLE)}>Preset: Commander 100</button>
+        </div>
+        <textarea rows={10} value={text} onChange={e => setText(e.target.value)} />
+        {report && (
+          <div style={{ padding: 8, borderRadius: 8, background: report.valid ? 'rgba(6,78,59,0.45)' : 'rgba(127,29,29,0.45)', fontSize: 11.5 }}>
+            <strong>{report.valid ? '✓ Legal' : '⚠️ Legality Warnings'}</strong> ({report.mainCount} main, {report.commanderCount} cmd)
+            {report.errors.slice(0, 4).map((e, i) => <div key={i}>• {e}</div>)}
+          </div>
+        )}
+        <div className="modal-foot">
+          <button type="button" onClick={onClose}>Cancel</button>
+          <button type="button" className="primary" disabled={loading} onClick={() => importAndValidate(true)}>
+            {loading ? 'Fetching Scryfall...' : 'Import, Validate & Draw 7'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const SandboxModal: React.FC<{
+  state: GameState;
+  seatIdx: number;
+  onDispatch: (a: GameAction) => void;
+  onLoadSnapshot: (s: GameState) => void;
+  onToast: (msg: string) => void;
+  onClose: () => void;
+}> = ({ state, seatIdx, onDispatch, onLoadSnapshot, onToast, onClose }) => {
+  const [cardQuery, setCardQuery] = useState('Serra Angel');
+  const [targetSeat, setTargetSeat] = useState(seatIdx);
+  const [targetZone, setTargetZone] = useState<ZoneId>('battlefield');
+  const [spawning, setSpawning] = useState(false);
+  const [stateJson, setStateJson] = useState('');
+
+  const spawnCard = async () => {
+    if (!cardQuery.trim()) return;
+    setSpawning(true);
+    try {
+      const tpl = await fetchScryfallCardByName(cardQuery);
+      if (!tpl) {
+        onToast(`Scryfall could not find "${cardQuery}".`);
+        return;
+      }
+      onDispatch({ type: 'SPAWN_SANDBOX_CARD', seatIdx, targetSeat, zone: targetZone, card: tpl });
+      onToast(`Spawned ${tpl.name} into S${targetSeat + 1} ${targetZone}.`);
+    } finally {
+      setSpawning(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>🧪 Custom Board-State Sandbox</h3>
+          <button type="button" onClick={onClose}>&times;</button>
+        </div>
+        <div className="modal-body">
+          <strong style={{ fontSize: 12 }}>Spawn Any Scryfall Card</strong>
+          <div className="lobby-row">
+            <input style={{ flex: 1 }} value={cardQuery} onChange={e => setCardQuery(e.target.value)} placeholder="Card name (e.g. Blood Moon, Doubling Season)..." />
+            <select value={targetSeat} onChange={e => setTargetSeat(Number(e.target.value))}>
+              {state.players.map(p => <option key={p.seatIdx} value={p.seatIdx}>S{p.seatIdx + 1}</option>)}
+            </select>
+            <select value={targetZone} onChange={e => setTargetZone(e.target.value as ZoneId)}>
+              <option value="battlefield">Battlefield</option>
+              <option value="hand">Hand</option>
+              <option value="graveyard">Graveyard</option>
+              <option value="exile">Exile</option>
+              <option value="library">Library</option>
+            </select>
+            <button type="button" className="primary" disabled={spawning} onClick={spawnCard}>
+              {spawning ? '...' : 'Spawn'}
+            </button>
+          </div>
+
+          <strong style={{ fontSize: 12, marginTop: 8 }}>Save / Load Exact Deterministic State JSON</strong>
+          <div className="lobby-row">
+            <button
+              type="button"
+              onClick={() => {
+                const json = JSON.stringify(state);
+                setStateJson(json);
+                navigator.clipboard?.writeText(json);
+                onToast('Exported & copied deterministic GameState JSON.');
+              }}
+            >
+              Export Current State
+            </button>
+            <button
+              type="button"
+              className="success"
+              onClick={() => {
+                try {
+                  const parsed = JSON.parse(stateJson);
+                  if (parsed && parsed.version === 2) {
+                    onLoadSnapshot(parsed);
+                    onClose();
+                  } else {
+                    onToast('Invalid GameState v2 JSON.');
+                  }
+                } catch {
+                  onToast('Could not parse JSON.');
+                }
+              }}
+            >
+              Load State JSON
+            </button>
+          </div>
+          <textarea rows={5} value={stateJson} onChange={e => setStateJson(e.target.value)} placeholder="Paste exported GameState JSON here to reproduce any board state..." />
+        </div>
+        <div className="modal-foot">
+          <button type="button" onClick={onClose}>Done</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const BugReporterModal: React.FC<{
+  state: GameState;
+  flaggedCard?: CardObject;
+  replayBundle: { initialState: GameState | null; actions: GameAction[] };
+  onToast: (msg: string) => void;
+  onClose: () => void;
+}> = ({ state, flaggedCard, replayBundle, onToast, onClose }) => {
+  const [notes, setNotes] = useState('');
+  const bundle = {
+    reportedAt: new Date().toISOString(),
+    notes,
+    flaggedCard: flaggedCard ? { name: flaggedCard.name, oracleText: flaggedCard.oracleText, compiledDSL: compileCardDSL(flaggedCard) } : null,
+    seq: state.seq,
+    step: state.step,
+    activeEffects: state.derived.activeEffects,
+    activeReplacements: state.derived.activeReplacements,
+    recentLog: state.log.slice(-25),
+    replayBundle
+  };
+  const jsonText = JSON.stringify(bundle, null, 2);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>🐛 Visual Bug / Missing-Card Reporter</h3>
+          <button type="button" onClick={onClose}>&times;</button>
+        </div>
+        <div className="modal-body">
+          <p style={{ fontSize: 11.5, color: 'var(--muted)', margin: 0 }}>
+            Automatically captures the exact deterministic <code>GameState</code>, action replay log, active CR 613/614 effects, and compiled <code>CardDSL</code>{flaggedCard ? ` for ${flaggedCard.name}` : ''}.
+          </p>
+          <input
+            value={notes}
+            onChange={e => setNotes(e.target.value)}
+            placeholder="Describe what happened vs what should have happened..."
+          />
+          <textarea rows={9} readOnly value={jsonText} style={{ fontFamily: 'monospace', fontSize: 10.5 }} />
+        </div>
+        <div className="modal-foot">
+          <button
+            type="button"
+            className="primary"
+            onClick={() => {
+              navigator.clipboard?.writeText(jsonText);
+              onToast('Copied full deterministic bug report JSON to clipboard.');
+            }}
+          >
+            Copy Bug Bundle JSON
+          </button>
+          <button type="button" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </div>
+  );
+};
