@@ -77,9 +77,10 @@ function enqueueTriggersForEvent(
   seatIdx: number,
   card?: CardObject,
   amount?: number,
-  previouslyAttachedIds?: string[]
+  previouslyAttachedIds?: string[],
+  affectedSeat?: number
 ): QueuedTrigger[] {
-  const detected = detectApnapTriggers(state, { type, seatIdx, card, amount, previouslyAttachedIds });
+  const detected = detectApnapTriggers(state, { type, seatIdx, card, amount, previouslyAttachedIds, affectedSeat });
   for (const tr of detected) {
     state.triggerQueue.push(tr);
     appendLog(state, tr.controllerSeat, 'trigger', `Trigger detected: ${tr.sourceName} (${tr.eventType}).`);
@@ -746,7 +747,7 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
         res.logs.forEach(m => appendLog(state, state.activeSeat, 'combat', m));
         res.combatDamageToPlayerEvents.forEach(ev => {
           const src = state.cards[ev.sourceCardId];
-          enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, src, ev.amount);
+          enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, src, ev.amount, undefined, ev.targetSeat);
         });
         res.lifeGainSeats.forEach(lg => enqueueTriggersForEvent(state, 'LIFE_GAINED', lg.seatIdx, undefined, lg.amount));
         res.lifeLossSeats.forEach(ll => enqueueTriggersForEvent(state, 'LIFE_LOST', ll.seatIdx, undefined, ll.amount));
@@ -760,7 +761,7 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
         res.logs.forEach(m => appendLog(state, state.activeSeat, 'combat', m));
         res.combatDamageToPlayerEvents.forEach(ev => {
           const src = state.cards[ev.sourceCardId];
-          enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, src, ev.amount);
+          enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, src, ev.amount, undefined, ev.targetSeat);
         });
         res.lifeGainSeats.forEach(lg => enqueueTriggersForEvent(state, 'LIFE_GAINED', lg.seatIdx, undefined, lg.amount));
         res.lifeLossSeats.forEach(ll => enqueueTriggersForEvent(state, 'LIFE_LOST', ll.seatIdx, undefined, ll.amount));
@@ -1292,6 +1293,45 @@ function executeEffectListInternal(
           }
         }
         break;
+
+      case 'EXILE_TOP_LIBRARY': {
+        const cnt = eff.count || 1;
+        const seatsToExile: number[] = [];
+        if (eff.target === 'damaged_player') {
+          if (item.affectedSeat !== undefined && state.players[item.affectedSeat]) {
+            seatsToExile.push(item.affectedSeat);
+          }
+        } else if (eff.target === 'self') {
+          seatsToExile.push(ctrlSeat);
+        } else if (eff.target === 'each_opponent') {
+          for (const p of state.players) {
+            if (p.seatIdx !== ctrlSeat && !p.lost) seatsToExile.push(p.seatIdx);
+          }
+        } else if (eff.target === 'player' && primaryTarget?.kind === 'player' && primaryTarget.seatIdx !== undefined) {
+          seatsToExile.push(primaryTarget.seatIdx);
+        }
+        for (const sIdx of seatsToExile) {
+          const tgtPlayer = state.players[sIdx];
+          if (!tgtPlayer) continue;
+          const exiledNames: string[] = [];
+          for (let i = 0; i < cnt; i++) {
+            const topId = tgtPlayer.zones.library[tgtPlayer.zones.library.length - 1];
+            const topCard = topId ? state.cards[topId] : undefined;
+            if (!topCard) break;
+            executeMoveCardWithReplacement(state, topCard, 'exile', events);
+            exiledNames.push(topCard.name);
+          }
+          if (exiledNames.length) {
+            appendLog(
+              state,
+              ctrlSeat,
+              'action',
+              `${state.players[ctrlSeat]?.name || 'Player'} exiled ${exiledNames.join(', ')} from the top of ${tgtPlayer.name}'s library (${item.name}).`
+            );
+          }
+        }
+        break;
+      }
 
       case 'CREATE_TOKEN':
         executeCreateToken(
@@ -2456,6 +2496,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         optional: tr.optional,
         targets: chosenTargets,
         targetRequirement: tr.targetRequirement,
+        affectedSeat: tr.affectedSeat,
         abilityEffects: tr.spellEffects,
         quickEffects: tr.quickEffects
       });
@@ -2492,6 +2533,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           optional: tr.optional,
           targets: autoTargets,
           targetRequirement: tr.targetRequirement,
+          affectedSeat: tr.affectedSeat,
           abilityEffects: tr.spellEffects,
           quickEffects: tr.quickEffects
         });
@@ -2752,7 +2794,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         warnings.push(...fsRes.warnings);
         fsRes.logs.forEach(m => appendLog(state, state.activeSeat, 'combat', m));
         fsRes.combatDamageToPlayerEvents.forEach(ev => {
-          enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, state.cards[ev.sourceCardId], ev.amount);
+          enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, state.cards[ev.sourceCardId], ev.amount, undefined, ev.targetSeat);
         });
         fsRes.lifeGainSeats.forEach(lg => enqueueTriggersForEvent(state, 'LIFE_GAINED', lg.seatIdx, undefined, lg.amount));
         fsRes.lifeLossSeats.forEach(ll => enqueueTriggersForEvent(state, 'LIFE_LOST', ll.seatIdx, undefined, ll.amount));
@@ -2764,7 +2806,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       warnings.push(...regRes.warnings);
       regRes.logs.forEach(m => appendLog(state, state.activeSeat, 'combat', m));
       regRes.combatDamageToPlayerEvents.forEach(ev => {
-        enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, state.cards[ev.sourceCardId], ev.amount);
+        enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, state.cards[ev.sourceCardId], ev.amount, undefined, ev.targetSeat);
       });
       regRes.lifeGainSeats.forEach(lg => enqueueTriggersForEvent(state, 'LIFE_GAINED', lg.seatIdx, undefined, lg.amount));
       regRes.lifeLossSeats.forEach(ll => enqueueTriggersForEvent(state, 'LIFE_LOST', ll.seatIdx, undefined, ll.amount));

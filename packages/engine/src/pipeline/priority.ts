@@ -17,6 +17,7 @@ export interface GameTriggerEvent {
   card?: CardObject;
   amount?: number;
   previouslyAttachedIds?: string[];
+  affectedSeat?: number;
 }
 
 /**
@@ -149,7 +150,8 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
           effectText: trig.effectText,
           quickEffects: trig.quickEffects,
           spellEffects: trig.spellEffects,
-          targetRequirement: trig.targetRequirement
+          targetRequirement: trig.targetRequirement,
+          affectedSeat: event.affectedSeat
         });
       }
     }

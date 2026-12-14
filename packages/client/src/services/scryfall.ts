@@ -292,6 +292,109 @@ export async function fetchScryfallDeck(
   return { cards, legalityEntries, missing };
 }
 
+// ============================================================================
+// Automatic Scryfall Token Art Cache & Hydrator (for engine-created tokens!)
+// ============================================================================
+const TOKEN_ART_STORAGE_KEY = 'mindsculptor_token_art_v1';
+const tokenArtCache = new Map<string, string>();
+const tokenArtInFlight = new Set<string>();
+const tokenArtListeners = new Set<() => void>();
+
+try {
+  if (typeof localStorage !== 'undefined') {
+    const raw = localStorage.getItem(TOKEN_ART_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, string>;
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === 'string' && v) tokenArtCache.set(k, v);
+      }
+    }
+  }
+} catch {}
+
+function saveTokenArtCache(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const obj: Record<string, string> = {};
+    for (const [k, v] of tokenArtCache.entries()) {
+      if (v) obj[k] = v;
+    }
+    localStorage.setItem(TOKEN_ART_STORAGE_KEY, JSON.stringify(obj));
+  } catch {}
+}
+
+export function subscribeTokenArt(cb: () => void): () => void {
+  tokenArtListeners.add(cb);
+  return () => { tokenArtListeners.delete(cb); };
+}
+
+function notifyTokenArtListeners(): void {
+  for (const cb of tokenArtListeners) {
+    try { cb(); } catch {}
+  }
+}
+
+async function queryScryfallTokenImg(q: string): Promise<string> {
+  try {
+    const res = await fetch(`https://api.scryfall.com/cards/search?q=${encodeURIComponent(q)}&unique=prints&order=released`);
+    if (!res.ok) return '';
+    const data = await res.json();
+    const first = (data.data || [])[0];
+    if (!first) return '';
+    return String(
+      first.image_uris?.normal ||
+      first.image_uris?.large ||
+      first.card_faces?.[0]?.image_uris?.normal ||
+      ''
+    );
+  } catch {
+    return '';
+  }
+}
+
+export function getDisplayCardImg(card: {
+  img?: string;
+  isToken?: boolean;
+  name: string;
+  basePower?: string;
+  baseToughness?: string;
+  typeLine?: string;
+}): string {
+  if (card.img) return card.img;
+  if (!card.isToken || !card.name) return '';
+
+  const key = `${card.name.trim().toLowerCase()}|${card.basePower || ''}|${card.baseToughness || ''}`;
+  if (tokenArtCache.has(key)) return tokenArtCache.get(key) || '';
+
+  if (!tokenArtInFlight.has(key)) {
+    tokenArtInFlight.add(key);
+    void (async () => {
+      const cleanName = card.name.replace(/\s+\d+\/\d+$/, '').trim();
+      const queries: string[] = [];
+      if (card.basePower && card.baseToughness) {
+        queries.push(`is:token name:"${cleanName}" pow=${card.basePower} tou=${card.baseToughness}`);
+      }
+      queries.push(`is:token name:"${cleanName}"`);
+      if (cleanName.includes(' ')) {
+        queries.push(`is:token name:"${cleanName.split(' ')[0]}"`);
+      }
+
+      let found = '';
+      for (const q of queries) {
+        found = await queryScryfallTokenImg(q);
+        if (found) break;
+      }
+      tokenArtCache.set(key, found);
+      tokenArtInFlight.delete(key);
+      if (found) {
+        saveTokenArtCache();
+        notifyTokenArtListeners();
+      }
+    })();
+  }
+  return '';
+}
+
 export const SAMPLE_DECKS = {
   MODERN_ANGELS: `4 Lightning Bolt
 4 Swords to Plowshares

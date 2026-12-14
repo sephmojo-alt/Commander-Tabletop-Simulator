@@ -920,6 +920,25 @@ function parseClauseSpellEffects(clause: string): {
     });
   }
 
+  // 8e. Exile top N cards of a player's library (Ragavan, Gonti, Etali, etc.)
+  const exileTopMatch = txt.match(
+    /\bexile\s+the\s+top\s+(?:(a|an|one|two|three|four|five|\d+)\s+)?cards?\s+of\s+(that\s+player'?s|your|each\s+opponent'?s|target\s+(?:player|opponent)'?s)\s+library/i
+  );
+  if (exileTopMatch) {
+    const cnt = exileTopMatch[1] ? parseWordOrInt(exileTopMatch[1], 1) : 1;
+    const who = exileTopMatch[2].toLowerCase();
+    if (who.startsWith('that player')) {
+      effects.push({ kind: 'EXILE_TOP_LIBRARY', target: 'damaged_player', count: cnt });
+    } else if (who.startsWith('your')) {
+      effects.push({ kind: 'EXILE_TOP_LIBRARY', target: 'self', count: cnt });
+    } else if (who.startsWith('each opponent')) {
+      effects.push({ kind: 'EXILE_TOP_LIBRARY', target: 'each_opponent', count: cnt });
+    } else {
+      setTarget('player');
+      effects.push({ kind: 'EXILE_TOP_LIBRARY', target: 'player', count: cnt });
+    }
+  }
+
   return { spellEffects: effects, targetRequirement };
 }
 
@@ -1240,7 +1259,7 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
       triggerKey: `${activeName.toLowerCase()}::${classified.event}::${idx}`,
       event: classified.event,
       scope: classified.scope,
-      optional: /\byou may\b/i.test(effectText),
+      optional: /^(?:if\s+[^,]+,\s*)?you may\b/i.test(effectText),
       fullText: stripped,
       effectText,
       quickEffects: extractQuickEffects(effectText),

@@ -40,7 +40,7 @@ import {
 } from './components/Modals.js';
 import { RightRail } from './components/RightRail.js';
 import { getMetaDecksForFormat } from './data/metaDecks.js';
-import { fetchScryfallDeck, parseDecklistText } from './services/scryfall.js';
+import { fetchScryfallDeck, getDisplayCardImg, parseDecklistText, subscribeTokenArt } from './services/scryfall.js';
 import { isSoundEnabled, toggleSound } from './services/sound.js';
 import { useGameController } from './store/useGameController.js';
 
@@ -177,6 +177,8 @@ export const App: React.FC = () => {
     }
   });
   const [hoverPreview, setHoverPreview] = useState<{ card: CardObject; side: 'left' | 'right'; force?: boolean } | null>(null);
+  const [, setTokenArtTick] = useState(0);
+  useEffect(() => subscribeTokenArt(() => setTokenArtTick(t => t + 1)), []);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [arrows, setArrows] = useState<ArrowLine[]>([]);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
@@ -1470,10 +1472,11 @@ export const App: React.FC = () => {
             const dispName = d?.name || live.name;
             const dispType = d?.typeLine || live.typeLine;
             const kws = d?.keywords || live.keywords;
+            const liveImg = getDisplayCardImg(live);
             return (
               <div className={`card-magnifier side-${hoverPreview.side}`} aria-hidden="true">
-                {live.img ? (
-                  <img className="card-magnifier-img" src={live.img} alt={dispName} />
+                {liveImg ? (
+                  <img className="card-magnifier-img" src={liveImg} alt={dispName} />
                 ) : (
                   <div className="card-magnifier-fallback">
                     <div className="card-magnifier-head">

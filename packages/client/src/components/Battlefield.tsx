@@ -1,5 +1,6 @@
 import React from 'react';
 import { FORMAT_RULES, type CardObject, type DerivedCardState, type GameAction, type GameState, type PlayerState, type TargetRef, type ZoneId } from '@mind-sculptor/engine';
+import { getDisplayCardImg } from '../services/scryfall.js';
 
 const KW_ICON: Record<string, string> = {
   Flying: '✈️',
@@ -248,6 +249,7 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                   >
                     {Array.from({ length: extraCount }, (_, idx) => {
                       const under = group.cards[idx + 1] || top;
+                      const underImg = getDisplayCardImg(under);
                       return (
                         <div
                           key={`stack_${under.id}_${idx}`}
@@ -259,7 +261,7 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                             onCardClick(under, player.seatIdx);
                           }}
                         >
-                          {under.img && <img src={under.img} alt="" draggable={false} />}
+                          {underImg && <img src={underImg} alt="" draggable={false} />}
                         </div>
                       );
                     })}
@@ -328,14 +330,17 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                           : `${d?.name || top.name} — Click to tap/act, Drag to move/equip/attack, Right-click for menu`
                       }
                     >
-                      {top.img ? (
-                        <img src={top.img} alt={d?.name || top.name} draggable={false} />
-                      ) : (
-                        <div className="card-fallback">
-                          <strong>{d?.name || top.name}</strong>
-                          <span style={{ color: 'var(--muted)' }}>{d?.typeLine || top.typeLine}</span>
-                        </div>
-                      )}
+                      {(() => {
+                        const topImg = getDisplayCardImg(top);
+                        return topImg ? (
+                          <img src={topImg} alt={d?.name || top.name} draggable={false} />
+                        ) : (
+                          <div className="card-fallback">
+                            <strong>{d?.name || top.name}</strong>
+                            <span style={{ color: 'var(--muted)' }}>{d?.typeLine || top.typeLine}</span>
+                          </div>
+                        );
+                      })()}
 
                       {group.cards.length > 1 && (
                         <span className="card-stack-badge">&times;{group.cards.length}</span>

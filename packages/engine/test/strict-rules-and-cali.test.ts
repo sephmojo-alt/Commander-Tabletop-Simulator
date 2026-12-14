@@ -618,4 +618,104 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     expect(everywhere?.tapped).toBe(true);
     expect(everywhere?.typeLine).toContain('Land');
   });
+
+  it('Ragavan combat-damage trigger creates Treasure and exiles ONLY the damaged player top library card, and does NOT trigger on planeswalkers or blockers', () => {
+    const ragavanSpec = {
+      name: 'Ragavan, Nimble Pilferer',
+      manaCost: '{R}',
+      manaValue: 1,
+      typeLine: 'Legendary Creature — Monkey Pirate',
+      basePower: '2',
+      baseToughness: '1',
+      keywords: ['Haste'],
+      oracleText: "Whenever Ragavan, Nimble Pilferer deals combat damage to a player, create a Treasure token and exile the top card of that player's library. Until end of turn, you may cast that card."
+    };
+
+    // Case 1: Ragavan hits Seat 1 (player) unblocked in a 3-player game -> exiles Seat 1's top card ONLY, NOT Seat 2's!
+    let s = createInitialGameState({
+      format: 'COMMANDER_4',
+      players: [{ name: 'Alice' }, { name: 'Bob' }, { name: 'Carol' }]
+    });
+    s = reduce(s, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield', card: makeCard(ragavanSpec) }).state;
+    s = reduce(s, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'library', card: makeCard({ name: 'Bob Top Card', typeLine: 'Instant', oracleText: 'Draw a card.' }) }).state;
+    s = reduce(s, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 2, targetSeat: 2, zone: 'library', card: makeCard({ name: 'Carol Top Card', typeLine: 'Instant', oracleText: 'Draw a card.' }) }).state;
+
+    const ragId = s.players[0].zones.battlefield[0];
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // BEGIN_COMBAT
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_ATTACKERS
+    s = reduce(s, { type: 'DECLARE_ATTACKER', seatIdx: 0, cardId: ragId, targetKind: 'player', targetSeat: 1 }).state;
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_BLOCKERS
+    s = reduce(s, { type: 'RESOLVE_COMBAT_DAMAGE', seatIdx: 0 }).state;
+
+    expect(s.players[1].life).toBe(38);
+    expect(s.players[2].life).toBe(40);
+    expect(s.triggerQueue.length).toBe(1);
+    expect(s.triggerQueue[0].affectedSeat).toBe(1);
+
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    // Pass priority around the 3-player table to resolve Ragavan's trigger
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 2 }).state;
+
+    const treasure = s.players[0].zones.battlefield.map(id => s.cards[id]).find(c => c.isToken && c.name === 'Treasure');
+    expect(treasure).toBeDefined();
+    expect(s.players[1].zones.library.length).toBe(0);
+    expect(s.players[1].zones.exile.length).toBe(1);
+    expect(s.cards[s.players[1].zones.exile[0]].name).toBe('Bob Top Card');
+    // Carol was NOT damaged, so Carol's library is untouched!
+    expect(s.players[2].zones.library.length).toBe(1);
+    expect(s.players[2].zones.exile.length).toBe(0);
+
+    // Case 2: Ragavan attacks Seat 1's Planeswalker (Jace) unblocked -> Jace loses 2 loyalty, Ragavan does NOT trigger!
+    let sPw = createInitialGameState({
+      format: 'MODERN',
+      players: [{ name: 'Alice' }, { name: 'Bob' }]
+    });
+    sPw = reduce(sPw, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield', card: makeCard(ragavanSpec) }).state;
+    sPw = reduce(sPw, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield',
+      card: makeCard({ name: 'Jace, the Mind Sculptor', typeLine: 'Legendary Planeswalker — Jace', baseLoyalty: '3', counters: { Loyalty: 3 } })
+    }).state;
+    sPw = reduce(sPw, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'library', card: makeCard({ name: 'Island', typeLine: 'Basic Land — Island' }) }).state;
+
+    const ragPwId = sPw.players[0].zones.battlefield[0];
+    const jaceId = sPw.players[1].zones.battlefield[0];
+    sPw = reduce(sPw, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // BEGIN_COMBAT
+    sPw = reduce(sPw, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_ATTACKERS
+    sPw = reduce(sPw, { type: 'DECLARE_ATTACKER', seatIdx: 0, cardId: ragPwId, targetKind: 'planeswalker', targetSeat: 1, targetCardId: jaceId }).state;
+    sPw = reduce(sPw, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_BLOCKERS
+    sPw = reduce(sPw, { type: 'RESOLVE_COMBAT_DAMAGE', seatIdx: 0 }).state;
+
+    expect(sPw.players[1].life).toBe(20);
+    expect(sPw.cards[jaceId].counters['Loyalty']).toBe(1);
+    expect(sPw.triggerQueue.length).toBe(0);
+    expect(sPw.players[1].zones.library.length).toBe(1);
+
+    // Case 3: Ragavan attacks Seat 1 and is blocked by a 0/4 creature -> creature takes 2 damage, Ragavan does NOT trigger!
+    let sBlk = createInitialGameState({
+      format: 'MODERN',
+      players: [{ name: 'Alice' }, { name: 'Bob' }]
+    });
+    sBlk = reduce(sBlk, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield', card: makeCard(ragavanSpec) }).state;
+    sBlk = reduce(sBlk, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield',
+      card: makeCard({ name: 'Wall of Omens', typeLine: 'Creature — Wall', basePower: '0', baseToughness: '4' })
+    }).state;
+    sBlk = reduce(sBlk, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'library', card: makeCard({ name: 'Plains', typeLine: 'Basic Land — Plains' }) }).state;
+
+    const ragBlkId = sBlk.players[0].zones.battlefield[0];
+    const wallId = sBlk.players[1].zones.battlefield[0];
+    sBlk = reduce(sBlk, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // BEGIN_COMBAT
+    sBlk = reduce(sBlk, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_ATTACKERS
+    sBlk = reduce(sBlk, { type: 'DECLARE_ATTACKER', seatIdx: 0, cardId: ragBlkId, targetKind: 'player', targetSeat: 1 }).state;
+    sBlk = reduce(sBlk, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_BLOCKERS
+    sBlk = reduce(sBlk, { type: 'DECLARE_BLOCKER', seatIdx: 1, blockerId: wallId, attackerId: ragBlkId }).state;
+    sBlk = reduce(sBlk, { type: 'RESOLVE_COMBAT_DAMAGE', seatIdx: 0 }).state;
+
+    expect(sBlk.players[1].life).toBe(20);
+    expect(sBlk.cards[wallId].damage).toBe(2);
+    expect(sBlk.triggerQueue.length).toBe(0);
+    expect(sBlk.players[1].zones.library.length).toBe(1);
+  });
 });

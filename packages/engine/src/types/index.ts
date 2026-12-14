@@ -252,6 +252,7 @@ export interface TriggeredAbilitySpec {
   quickEffects: QuickEffectSpec[];
   spellEffects?: SpellEffectSpec[];
   targetRequirement?: TargetRequirementKind;
+  affectedSeat?: number;
 }
 
 export type TargetRequirementKind =
@@ -285,8 +286,9 @@ export interface SpellEffectSpec {
     | 'PUT_FROM_HAND_TO_LIBRARY'
     | 'DISCARD_CARDS'
     | 'FATESEAL_LOOK_TOP'
-    | 'EXILE_LIBRARY';
-  target?: TargetRequirementKind | 'all_creatures' | 'your_creatures' | 'each_opponent' | 'self';
+    | 'EXILE_LIBRARY'
+    | 'EXILE_TOP_LIBRARY';
+  target?: TargetRequirementKind | 'all_creatures' | 'your_creatures' | 'each_opponent' | 'self' | 'damaged_player';
   amount?: number;
   count?: number;
   ptMod?: string;
@@ -450,6 +452,7 @@ export interface StackItem {
   fetchSubtypes?: string[];
   abilityEffects?: SpellEffectSpec[];
   targetRequirement?: TargetRequirementKind;
+  affectedSeat?: number;
   triggerKey?: string;
   oracleText: string;
   optional: boolean;
@@ -471,6 +474,7 @@ export interface QueuedTrigger {
   quickEffects: QuickEffectSpec[];
   spellEffects?: SpellEffectSpec[];
   targetRequirement?: TargetRequirementKind;
+  affectedSeat?: number;
 }
 
 export interface AttackerDeclaration {

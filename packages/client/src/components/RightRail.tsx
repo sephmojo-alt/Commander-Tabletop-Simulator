@@ -11,6 +11,7 @@ import {
   type TargetRef
 } from '@mind-sculptor/engine';
 import type { DraggedCardInfo } from './Battlefield.js';
+import { getDisplayCardImg } from '../services/scryfall.js';
 
 interface RightRailProps {
   state: GameState;
@@ -139,27 +140,30 @@ export const RightRail: React.FC<RightRailProps> = ({
           </div>
         ) : (
           <div className={`inspector-body ${largeInspector ? 'is-large' : ''}`}>
-            {liveCard.img ? (
-              <img
-                className="inspector-art"
-                src={liveCard.img}
-                alt={liveCard.name}
-                title="Hover to magnify • Click to toggle large preview"
-                onMouseEnter={() => onMagnifyInspectorCard?.(liveCard)}
-                onMouseLeave={() => onMagnifyInspectorCard?.(null)}
-                onClick={() => setLargeInspector(v => !v)}
-              />
-            ) : (
-              <div
-                className="inspector-art"
-                style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, padding: 6, textAlign: 'center' }}
-                onMouseEnter={() => onMagnifyInspectorCard?.(liveCard)}
-                onMouseLeave={() => onMagnifyInspectorCard?.(null)}
-                onClick={() => setLargeInspector(v => !v)}
-              >
-                {liveDerived?.name || liveCard.name}
-              </div>
-            )}
+            {(() => {
+              const dispImg = getDisplayCardImg(liveCard);
+              return dispImg ? (
+                <img
+                  className="inspector-art"
+                  src={dispImg}
+                  alt={liveCard.name}
+                  title="Hover to magnify • Click to toggle large preview"
+                  onMouseEnter={() => onMagnifyInspectorCard?.(liveCard)}
+                  onMouseLeave={() => onMagnifyInspectorCard?.(null)}
+                  onClick={() => setLargeInspector(v => !v)}
+                />
+              ) : (
+                <div
+                  className="inspector-art"
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, padding: 6, textAlign: 'center' }}
+                  onMouseEnter={() => onMagnifyInspectorCard?.(liveCard)}
+                  onMouseLeave={() => onMagnifyInspectorCard?.(null)}
+                  onClick={() => setLargeInspector(v => !v)}
+                >
+                  {liveDerived?.name || liveCard.name}
+                </div>
+              );
+            })()}
             <div className="inspector-meta">
               <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, color: '#f8fafc' }}>
                 <span>{liveDerived?.name || liveCard.name}</span>
