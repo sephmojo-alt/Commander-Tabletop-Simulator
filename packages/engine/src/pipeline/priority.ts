@@ -74,6 +74,9 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
           break;
         case 'ENTERS_BATTLEFIELD':
           if (trig.scope === 'self') fires = Boolean(evCard && evCard.id === card.id);
+          else if (trig.scope === 'your_permanent_tapped') fires = Boolean(evCard && evCard.tapped && event.seatIdx === controllerSeat);
+          else if (trig.scope === 'your_permanent') fires = Boolean(evCard && event.seatIdx === controllerSeat);
+          else if (trig.scope === 'opponent_creature') fires = evIsCreature && event.seatIdx !== controllerSeat;
           else if (trig.scope === 'your_creature') fires = evIsCreature && event.seatIdx === controllerSeat;
           else if (trig.scope === 'other_your_creature') fires = evIsCreature && event.seatIdx === controllerSeat && evCard?.id !== card.id;
           else if (trig.scope === 'any_creature') fires = evIsCreature;
@@ -151,7 +154,8 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
           quickEffects: trig.quickEffects,
           spellEffects: trig.spellEffects,
           targetRequirement: trig.targetRequirement,
-          affectedSeat: event.affectedSeat
+          affectedSeat: event.affectedSeat,
+          triggeringCardId: event.card?.id
         });
       }
     }

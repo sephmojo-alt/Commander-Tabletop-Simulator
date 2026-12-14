@@ -128,15 +128,21 @@ function singularizeSubtype(word: string): string {
 
 function normalizeCardSelfRef(text: string, cardName: string): string {
   let out = String(text || '');
-  if (!cardName) return out;
-  const escapedFull = cardName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  out = out.replace(new RegExp(escapedFull, 'gi'), '~');
-  const commaIdx = cardName.indexOf(',');
-  if (commaIdx > 2) {
-    const shortName = cardName.slice(0, commaIdx).trim();
-    const escapedShort = shortName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    out = out.replace(new RegExp(`\\b${escapedShort}\\b`, 'gi'), '~');
+  if (cardName) {
+    const escapedFull = cardName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(escapedFull, 'gi'), '~');
+    const commaIdx = cardName.indexOf(',');
+    if (commaIdx > 2) {
+      const shortName = cardName.slice(0, commaIdx).trim();
+      const escapedShort = shortName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      out = out.replace(new RegExp(`\\b${escapedShort}\\b`, 'gi'), '~');
+    }
   }
+  // 2024+ Foundations Oracle templating ("this creature", "this artifact", "this land", etc.)
+  out = out.replace(
+    /\bthis\s+(?:creature|artifact|enchantment|land|permanent|equipment|aura|planeswalker|battle|vehicle)\b/gi,
+    '~'
+  );
   return out;
 }
 
@@ -233,7 +239,7 @@ function classifyTriggerCondition(
     if (/combat on your turn\b/.test(c)) return { event: 'PHASE_BEGIN_COMBAT', scope: 'self_turn' };
     if (/each combat\b/.test(c)) return { event: 'PHASE_BEGIN_COMBAT', scope: 'any_turn' };
     if (/your end step\b/.test(c)) return { event: 'PHASE_END_STEP', scope: 'self_turn' };
-    if (/each end step\b/.test(c)) return { event: 'PHASE_END_STEP', scope: 'any_turn' };
+    if (/each end step\b|the end step\b/.test(c)) return { event: 'PHASE_END_STEP', scope: 'any_turn' };
     if (/each opponent's end step\b/.test(c)) return { event: 'PHASE_END_STEP', scope: 'opponent_turn' };
     return null;
   }
@@ -243,6 +249,15 @@ function classifyTriggerCondition(
   }
   if (/\ba land enters\b/.test(c)) return { event: 'LANDFALL', scope: 'any_land' };
   if (/^(?:~|this\s+\w+)\s+enters\b/.test(c)) return { event: 'ENTERS_BATTLEFIELD', scope: 'self' };
+  if (/\ba permanent you control enters tapped\b/.test(c)) {
+    return { event: 'ENTERS_BATTLEFIELD', scope: 'your_permanent_tapped' };
+  }
+  if (/\ba permanent you control enters\b/.test(c)) {
+    return { event: 'ENTERS_BATTLEFIELD', scope: 'your_permanent' };
+  }
+  if (/\ba creature an opponent controls enters\b/.test(c)) {
+    return { event: 'ENTERS_BATTLEFIELD', scope: 'opponent_creature' };
+  }
   if (/\banother creature\b.*\benters\b.*\bunder your control\b|\banother creature you control enters\b/.test(c)) {
     return { event: 'ENTERS_BATTLEFIELD', scope: 'other_your_creature' };
   }
@@ -261,7 +276,9 @@ function classifyTriggerCondition(
   if (/^(?:~|this\s+\w+)\s+dies\b/.test(c)) return { event: 'DIES', scope: 'self' };
   if (/^(?:~|this\s+\w+)\s+leaves the battlefield\b/.test(c)) return { event: 'LEAVES_BATTLEFIELD', scope: 'self' };
   if (/\b(?:equipped|enchanted) creature dies\b/.test(c)) return { event: 'DIES', scope: 'attached_host' };
-  if (/\banother creature you control dies\b/.test(c)) return { event: 'DIES', scope: 'other_your_creature' };
+  if (/\b(?:another|one or more other)\s+[a-z]+\s+you control dies?\b/.test(c)) {
+    return { event: 'DIES', scope: 'other_your_creature' };
+  }
   if (/\ba creature you control dies\b/.test(c)) return { event: 'DIES', scope: 'your_creature' };
   if (/\ba creature an opponent controls dies\b/.test(c)) return { event: 'DIES', scope: 'opponent_creature' };
   if (/\b(?:~ or another creature|another creature|a creature|a nontoken creature)\s+dies\b/.test(c)) {
@@ -289,7 +306,7 @@ function classifyTriggerCondition(
 
   if (/^(?:~|this\s+\w+)\s+deals combat damage to a player\b/.test(c)) return { event: 'COMBAT_DAMAGE_PLAYER', scope: 'self' };
   if (/\b(?:equipped|enchanted) creature deals combat damage to a player\b/.test(c)) return { event: 'COMBAT_DAMAGE_PLAYER', scope: 'attached_host' };
-  if (/\bcreatures? you control deals? combat damage to a player\b/.test(c)) return { event: 'COMBAT_DAMAGE_PLAYER', scope: 'your_creature' };
+  if (/\b(?:one or more )?creatures? you control deals? combat damage to a player\b/.test(c)) return { event: 'COMBAT_DAMAGE_PLAYER', scope: 'your_creature' };
 
   if (/^(?:~|this\s+\w+)\s+attacks\b/.test(c)) return { event: 'ATTACKS', scope: 'self' };
   if (/\b(?:equipped|enchanted) creature attacks\b/.test(c)) return { event: 'ATTACKS', scope: 'attached_host' };
@@ -634,20 +651,28 @@ function parseReplacementEffects(cleanText: string): ReplacementEffectSpec[] {
   return reps;
 }
 
-function parseClauseSpellEffects(clause: string): {
-  spellEffects: SpellEffectSpec[];
-  targetRequirement?: TargetRequirementKind;
-} {
+function parseSingleSentenceEffects(
+  sentence: string,
+  setTarget: (t: TargetRequirementKind) => void
+): SpellEffectSpec[] {
   const effects: SpellEffectSpec[] = [];
-  let targetRequirement: TargetRequirementKind | undefined;
-  const setTarget = (t: TargetRequirementKind) => {
-    if (!targetRequirement) targetRequirement = t;
-  };
-
-  const txt = String(clause || '').trim();
+  const txt = String(sentence || '').trim();
+  if (!txt) return effects;
   const low = txt.toLowerCase();
 
-  // 0. Scry / Surveil N (Opt, Preordain, Consider, Jace +2)
+  // 0a. Exile ~, then return it/him/her to the battlefield transformed (Ajani, Tamiyo, Origins PWs)
+  if (/\bexile\s+~[^.]*return\s+(?:it|him|her)\s+to\s+the\s+battlefield\s+transformed\b/i.test(low)) {
+    effects.push({ kind: 'EXILE_SELF_TRANSFORM', target: 'self' });
+    return effects;
+  }
+
+  // 0b. Grant play/cast from exile permission ("Until end of turn, you may cast/play that card/it")
+  if (/\buntil\s+end\s+of\s+turn,\s+you\s+may\s+(?:cast|play)\s+(?:that|those|it)\b/i.test(low)) {
+    effects.push({ kind: 'GRANT_PLAY_EXILED', playPermissionUntilEot: true });
+    return effects;
+  }
+
+  // 0c. Scry / Surveil N (Opt, Preordain, Consider, Dragon's Rage Channeler, Jace +2)
   const scryMatch = txt.match(/\b(scry|surveil)\s+(\d+)\b/i);
   if (scryMatch) {
     effects.push({
@@ -657,7 +682,7 @@ function parseClauseSpellEffects(clause: string): {
     });
   }
 
-  // 0a. Fateseal / Look at top of target player's library (Jace +2) & Ponder-style look/reorder
+  // 0d. Fateseal / Look at top of target player's library (Jace +2) & Ponder-style look/reorder
   const fatesealMatch = txt.match(/look\s+at\s+the\s+top\s+(?:(a|an|one|two|three|four|five|\d+)\s+)?cards?\s+of\s+target\s+player'?s\s+library/i);
   if (fatesealMatch) {
     setTarget('player');
@@ -678,9 +703,10 @@ function parseClauseSpellEffects(clause: string): {
     }
   }
 
-  // 0b. Library Tutor (Demonic Tutor, Diabolic Tutor, Mystical Tutor)
-  if (/search your library for a card, put that card into your hand/i.test(low)) {
-    effects.push({ kind: 'TUTOR_LIBRARY', tutorDest: 'hand' });
+  // 0e. Library Tutor (Demonic Tutor, Behold the Beyond, Diabolic Tutor)
+  const tutorHandMatch = txt.match(/search your library for (?:up to )?(a|an|one|two|three|\d+) cards?, put (?:that card|them) into your hand/i);
+  if (tutorHandMatch) {
+    effects.push({ kind: 'TUTOR_LIBRARY', tutorDest: 'hand', count: parseWordOrInt(tutorHandMatch[1], 1) });
   }
 
   // 1. Counter target spell / noncreature spell
@@ -692,8 +718,13 @@ function parseClauseSpellEffects(clause: string): {
     effects.push({ kind: 'COUNTER_SPELL', target: 'spell' });
   }
 
-  // 2. Swords to Plowshares / Path to Exile / Targeted Exile
-  if (/\bexile target creature\b/i.test(low)) {
+  // 2. Swords to Plowshares / Path to Exile / Targeted Exile / Graveyard Exile
+  if (/\bexile\s+all\s+graveyards\b/i.test(low)) {
+    effects.push({ kind: 'EXILE_GRAVEYARD', target: 'all_graveyards' });
+  } else if (/\bexile\s+(?:all\s+cards\s+from\s+)?target\s+(?:player|opponent)'?s\s+graveyard\b/i.test(low)) {
+    setTarget('player');
+    effects.push({ kind: 'EXILE_GRAVEYARD', target: 'player' });
+  } else if (/\bexile target creature\b/i.test(low)) {
     setTarget('creature');
     const isSwords = /controller gains life equal to its power/i.test(low);
     const isPath = /search their library for a basic land/i.test(low);
@@ -718,15 +749,16 @@ function parseClauseSpellEffects(clause: string): {
   }
 
   // 3. Destroy (Board Wipes & Targeted Removal)
-  if (/\bdestroy all creatures\b/i.test(low)) {
+  if (/\bdestroy all artifacts, creatures, and enchantments\b/i.test(low)) {
+    effects.push({ kind: 'DESTROY', target: 'all_artifacts_creatures_enchantments' });
+  } else if (/\bdestroy all nonland permanents\b/i.test(low)) {
+    effects.push({ kind: 'DESTROY', target: 'all_nonland' });
+  } else if (/\bdestroy all creatures\b/i.test(low)) {
     effects.push({ kind: 'DESTROY', target: 'all_creatures' });
   } else if (/\bdestroy target (?:non\w+\s+)?creature\b/i.test(low)) {
     setTarget('creature');
     effects.push({ kind: 'DESTROY', target: 'creature' });
-  } else if (/\bdestroy target artifact or enchantment\b/i.test(low)) {
-    setTarget('artifact_or_enchantment');
-    effects.push({ kind: 'DESTROY', target: 'artifact_or_enchantment' });
-  } else if (/\bdestroy target artifact\b/i.test(low)) {
+  } else if (/\bdestroy target (?:artifact or enchantment|artifact|enchantment)\b/i.test(low)) {
     setTarget('artifact_or_enchantment');
     effects.push({ kind: 'DESTROY', target: 'artifact_or_enchantment' });
   } else if (/\bdestroy target nonland permanent\b/i.test(low)) {
@@ -737,8 +769,10 @@ function parseClauseSpellEffects(clause: string): {
     effects.push({ kind: 'DESTROY', target: 'permanent' });
   }
 
-  // 4. Bounce
-  if (/\breturn target creature to its owner's hand\b/i.test(low)) {
+  // 4. Bounce (Targeted, Mass, or Self like Batterskull)
+  if (/\breturn\s+~\s+to\s+its\s+owner'?s\s+hand\b/i.test(low)) {
+    effects.push({ kind: 'BOUNCE_SELF', target: 'self' });
+  } else if (/\breturn target creature to its owner's hand\b/i.test(low)) {
     setTarget('creature');
     effects.push({ kind: 'BOUNCE', target: 'creature' });
   } else if (/\breturn target nonland permanent.*to its owner's hand\b/i.test(low)) {
@@ -746,6 +780,45 @@ function parseClauseSpellEffects(clause: string): {
     effects.push({ kind: 'BOUNCE', target: 'nonland_permanent' });
   } else if (/\breturn all creatures to their owners' hands\b/i.test(low)) {
     effects.push({ kind: 'BOUNCE', target: 'all_creatures' });
+  }
+
+  // 4b. Reanimate / Regrow from graveyard
+  const reanMatch = txt.match(/\breturn\s+target\s+(?:creature\s+)?card[^.]*?\bfrom\s+your\s+graveyard\s+to\s+(the\s+battlefield|your\s+hand)\b/i);
+  if (reanMatch) {
+    effects.push({
+      kind: 'REANIMATE',
+      target: 'self',
+      reanimateDest: /battlefield/i.test(reanMatch[1]) ? 'battlefield' : 'hand'
+    });
+  }
+
+  // 4c. Sacrifice Self (Ball Lightning, Blistering Firecat) or Player Sacrifice (Edicts)
+  if (/\bsacrifice\s+~/i.test(low)) {
+    effects.push({ kind: 'SACRIFICE_SELF', target: 'self' });
+  } else if (/\beach\s+opponent\s+sacrifices\s+(?:a|one)\s+creature\b/i.test(low)) {
+    effects.push({ kind: 'SACRIFICE_PLAYER', target: 'each_opponent', count: 1 });
+  } else if (/\btarget\s+(?:player|opponent)\s+sacrifices\s+(?:a|one)\s+creature\b/i.test(low)) {
+    setTarget('player');
+    effects.push({ kind: 'SACRIFICE_PLAYER', target: 'player', count: 1 });
+  }
+
+  // 4d. Tap / Untap (Amulet of Vigor, Floodpits Drowner, Mana Vault)
+  if (/\buntap\s+it\b/i.test(low)) {
+    effects.push({ kind: 'TAP_UNTAP', target: 'triggering_card', untap: true });
+  } else if (/\buntap\s+~/i.test(low)) {
+    effects.push({ kind: 'TAP_UNTAP', target: 'self', untap: true });
+  } else if (/\btap\s+target\s+creature\b/i.test(low)) {
+    setTarget('creature');
+    effects.push({ kind: 'TAP_UNTAP', target: 'creature', untap: false });
+  } else if (/\buntap\s+target\s+creature\b/i.test(low)) {
+    setTarget('creature');
+    effects.push({ kind: 'TAP_UNTAP', target: 'creature', untap: true });
+  } else if (/\btap\s+target\s+permanent\b/i.test(low)) {
+    setTarget('permanent');
+    effects.push({ kind: 'TAP_UNTAP', target: 'permanent', untap: false });
+  } else if (/\buntap\s+target\s+permanent\b/i.test(low)) {
+    setTarget('permanent');
+    effects.push({ kind: 'TAP_UNTAP', target: 'permanent', untap: true });
   }
 
   // 5. Direct Damage
@@ -799,7 +872,7 @@ function parseClauseSpellEffects(clause: string): {
     effects.push({ kind: 'RAMP_BASIC_LAND', count: 1, tapped: true, extraToHand: isCultivate });
   }
 
-  // 8. Draw / Put Back / Discard / Life / Tokens
+  // 8. Draw / Put Back / Discard / Mill / Energy / Counters / Life / Tokens
   const drawSpell = txt.match(/\b(?:you\s+(?:may\s+)?|target\s+player\s+)?draws?\s+(a|an|one|two|three|four|five|six|seven|\d+)\s+cards?\b/i);
   if (drawSpell && !/\bif\b.*\bdraw\b/i.test(low)) {
     effects.push({ kind: 'DRAW', target: 'self', count: parseWordOrInt(drawSpell[1], 1) });
@@ -816,33 +889,82 @@ function parseClauseSpellEffects(clause: string): {
     });
   }
 
-  // 8c. Discard cards (Faithless Looting, Careful Study, Mind Rot, etc.)
+  // 8c. Discard cards (Faithless Looting, Careful Study, Mind Rot, Behold the Beyond, etc.)
   const oppDiscardMatch = txt.match(/target\s+(?:player|opponent)\s+discards?\s+(a|an|one|two|three|four|five|\d+)\s+cards?/i);
-  const selfDiscardMatch = !oppDiscardMatch
+  const eachOppDiscardMatch = !oppDiscardMatch
+    ? txt.match(/each\s+opponent\s+discards?\s+(a|an|one|two|three|four|five|\d+)\s+cards?/i)
+    : null;
+  const selfDiscardMatch = !oppDiscardMatch && !eachOppDiscardMatch
     ? txt.match(/\bdiscards?\s+(a|an|one|two|three|four|five|\d+)\s+cards?\b/i)
     : null;
-  if (oppDiscardMatch) {
+  if (/\bdiscard\s+your\s+hand\b/i.test(low)) {
+    effects.push({ kind: 'DISCARD_CARDS', target: 'self', count: 99 });
+  } else if (oppDiscardMatch) {
     setTarget('player');
-    effects.push({
-      kind: 'DISCARD_CARDS',
-      target: 'player',
-      count: parseWordOrInt(oppDiscardMatch[1], 1)
-    });
+    effects.push({ kind: 'DISCARD_CARDS', target: 'player', count: parseWordOrInt(oppDiscardMatch[1], 1) });
+  } else if (eachOppDiscardMatch) {
+    effects.push({ kind: 'DISCARD_CARDS', target: 'each_opponent', count: parseWordOrInt(eachOppDiscardMatch[1], 1) });
   } else if (selfDiscardMatch) {
-    effects.push({
-      kind: 'DISCARD_CARDS',
-      target: 'self',
-      count: parseWordOrInt(selfDiscardMatch[1], 1)
-    });
+    effects.push({ kind: 'DISCARD_CARDS', target: 'self', count: parseWordOrInt(selfDiscardMatch[1], 1) });
   }
+
+  // 8c2. Mill N cards (Barrowgoyf, Hedron Crab, etc.)
+  const millMatch = txt.match(/\b(target\s+(?:player|opponent)\s+|each\s+opponent\s+|you\s+)?mills?\s+(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+cards?\b/i);
+  if (millMatch) {
+    const who = (millMatch[1] || '').toLowerCase();
+    const cnt = parseWordOrInt(millMatch[2], 1);
+    if (who.startsWith('target')) {
+      setTarget('player');
+      effects.push({ kind: 'MILL', target: 'player', count: cnt });
+    } else if (who.startsWith('each opponent')) {
+      effects.push({ kind: 'MILL', target: 'each_opponent', count: cnt });
+    } else {
+      effects.push({ kind: 'MILL', target: 'self', count: cnt });
+    }
+  }
+
+  // 8c3. Energy counters ("you get {E}{E}")
+  const energyMatch = txt.match(/\byou\s+get\s+((?:\{E\})+)/i);
+  if (energyMatch) {
+    const cnt = (energyMatch[1].match(/\{E\}/gi) || []).length;
+    if (cnt > 0) effects.push({ kind: 'ADD_ENERGY', target: 'self', count: cnt });
+  }
+
+  // 8c4. Put counters on ~ or target creature (Aether Vial, Floodpits Drowner, Guide of Souls)
+  const ctrSelfMatch = txt.match(/\bput\s+(a|an|one|two|three|four|five|\d+)\s+([+−-]\d+\/[+−-]\d+|[a-z]+)\s+counters?\s+on\s+~/i);
+  if (ctrSelfMatch) {
+    effects.push({
+      kind: 'ADD_COUNTERS',
+      target: 'self',
+      counterType: ctrSelfMatch[2],
+      amount: parseWordOrInt(ctrSelfMatch[1], 1)
+    });
+  } else {
+    const ctrTgtMatch = txt.match(/\bput\s+(a|an|one|two|three|four|five|\d+)\s+([+−-]\d+\/[+−-]\d+|[a-z]+)\s+counters?\s+on\s+target\s+creature\b/i);
+    if (ctrTgtMatch) {
+      setTarget('creature');
+      effects.push({
+        kind: 'ADD_COUNTERS',
+        target: 'creature',
+        counterType: ctrTgtMatch[2],
+        amount: parseWordOrInt(ctrTgtMatch[1], 1)
+      });
+    }
+  }
+
   const selfLose = txt.match(/\byou\s+lose\s+(\d+)\s+life\b/i);
   if (selfLose) {
     effects.push({ kind: 'SELF_LOSE_LIFE', target: 'self', amount: parseInt(selfLose[1], 10) });
+  }
+  const oppLose = txt.match(/\beach\s+opponent\s+loses\s+(\d+)\s+life\b/i);
+  if (oppLose) {
+    effects.push({ kind: 'OPPONENTS_LOSE_LIFE', target: 'each_opponent', amount: parseInt(oppLose[1], 10) });
   }
   const selfGain = txt.match(/\byou\s+gain\s+(\d+)\s+life\b/i);
   if (selfGain) {
     effects.push({ kind: 'GAIN_LIFE', target: 'self', amount: parseInt(selfGain[1], 10) });
   }
+
   // 8d. Universal Token Creation (Creature tokens of ANY subtype, Predefined Artifact tokens, Investigate, Named Land tokens!)
   const PREDEFINED_TOKEN_ORACLE: Record<string, string> = {
     Treasure: '{T}, Sacrifice this artifact: Add one mana of any color.',
@@ -939,7 +1061,46 @@ function parseClauseSpellEffects(clause: string): {
     }
   }
 
-  return { spellEffects: effects, targetRequirement };
+  return effects;
+}
+
+function parseClauseSpellEffects(clause: string): {
+  spellEffects: SpellEffectSpec[];
+  targetRequirement?: TargetRequirementKind;
+  unparsedClauses: string[];
+} {
+  const effects: SpellEffectSpec[] = [];
+  const unparsedClauses: string[] = [];
+  let targetRequirement: TargetRequirementKind | undefined;
+  const setTarget = (t: TargetRequirementKind) => {
+    if (!targetRequirement) targetRequirement = t;
+  };
+
+  const raw = String(clause || '').trim();
+  if (!raw) return { spellEffects: effects, targetRequirement, unparsedClauses };
+
+  const isLinkedWhole =
+    (/exile target creature/i.test(raw) && /(controller gains life equal to its power|search their library for a basic land)/i.test(raw)) ||
+    (/look at the top/i.test(raw) && /put them back in any order/i.test(raw)) ||
+    (/exile all cards from target player'?s library/i.test(raw) && /shuffles?/i.test(raw));
+
+  const sentences = isLinkedWhole
+    ? [raw]
+    : raw
+        .split(/(?<=[.!?])\s+|\r?\n/)
+        .map(s => s.trim())
+        .filter(Boolean);
+
+  for (const sent of sentences) {
+    const parsed = parseSingleSentenceEffects(sent, setTarget);
+    if (parsed.length > 0) {
+      effects.push(...parsed);
+    } else if (!/^(?:then\s+)?shuffle\.?$/i.test(sent)) {
+      unparsedClauses.push(sent);
+    }
+  }
+
+  return { spellEffects: effects, targetRequirement, unparsedClauses };
 }
 
 function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: string): ActivatedAbilitySpec[] {
@@ -1082,7 +1243,7 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
       });
     }
     const isManaAbility = producesMana.length > 0 && !/target/i.test(effectText);
-    const parsedGeneric = isManaAbility ? { spellEffects: [] } : parseClauseSpellEffects(effectText);
+    const parsedGeneric = isManaAbility ? { spellEffects: [], targetRequirement: undefined } : parseClauseSpellEffects(effectText);
     abilities.push({
       actIdx: idx,
       kind: isManaAbility ? 'MANA' : 'GENERIC',
@@ -1281,20 +1442,59 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
     });
   }
 
+  const continuousEffects = parseStaticContinuousEffects(cleanText);
+  const replacementEffects = parseReplacementEffects(cleanText);
+  const activatedAbilities = parseActivatedAbilities(cleanText, activeType, activeName);
   const { spellEffects, modalOptions, targetRequirement } = parseSpellEffects(cleanText, activeType);
+
+  // Compute transparent compileCoverage & unparsedClauses for UI inspection
+  const unparsedClauses: string[] = [];
+  for (const t of triggers) {
+    if ((!t.spellEffects || t.spellEffects.length === 0) && (!t.quickEffects || t.quickEffects.length === 0)) {
+      unparsedClauses.push(t.fullText);
+    }
+  }
+  for (const a of activatedAbilities) {
+    if (!a.isManaAbility && a.kind !== 'FETCH_LAND' && a.kind !== 'EQUIP' && (!a.spellEffects || a.spellEffects.length === 0)) {
+      unparsedClauses.push(`${a.costText}: ${a.effectText}`);
+    }
+  }
+  const nonKwMeaningfulLines = lines.filter(l => {
+    if (l.startsWith('•') || /^choose one\b/i.test(l)) return false;
+    return l.includes(':') || /\b(when|whenever|at the beginning|if |target |draw |create |destroy |exile |counter |search |sacrifice |discard |return |put |deals? |loses? |gains? |tap |untap |mill |scry |surveil )\b/i.test(l);
+  });
+  const totalParsedUnits =
+    triggers.length +
+    activatedAbilities.filter(a => a.actIdx < 100).length +
+    continuousEffects.length +
+    replacementEffects.length +
+    (spellEffects?.length || 0) +
+    (modalOptions?.length ? 1 : 0);
+
+  let compileCoverage: CardDSL['compileCoverage'] = 'FULL';
+  if (nonKwMeaningfulLines.length > 0) {
+    if (totalParsedUnits === 0) {
+      compileCoverage = 'UNPARSED';
+      unparsedClauses.push(...nonKwMeaningfulLines);
+    } else if (unparsedClauses.length > 0 || totalParsedUnits < nonKwMeaningfulLines.length) {
+      compileCoverage = 'PARTIAL';
+    }
+  }
 
   const dsl: CardDSL = {
     schemaVersion: 1,
     keywords: Array.from(kwSet),
     toxicValue,
     cantBeBlocked,
-    continuousEffects: parseStaticContinuousEffects(cleanText),
-    replacementEffects: parseReplacementEffects(cleanText),
+    continuousEffects,
+    replacementEffects,
     triggers,
-    activatedAbilities: parseActivatedAbilities(cleanText, activeType, activeName),
+    activatedAbilities,
     spellEffects,
     modalOptions,
-    targetRequirement
+    targetRequirement,
+    compileCoverage,
+    unparsedClauses: unparsedClauses.length ? unparsedClauses.slice(0, 6) : undefined
   };
   dslCache.set(cacheKey, dsl);
   return dsl;

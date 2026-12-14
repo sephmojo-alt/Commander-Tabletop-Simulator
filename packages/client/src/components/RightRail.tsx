@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  compileCardDSL,
   getActivatableAbilities,
   type ActivatableAbilityStatus,
   type CardObject,
@@ -165,9 +166,37 @@ export const RightRail: React.FC<RightRailProps> = ({
               );
             })()}
             <div className="inspector-meta">
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, color: '#f8fafc' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, fontWeight: 800, color: '#f8fafc' }}>
                 <span>{liveDerived?.name || liveCard.name}</span>
-                <span>{liveCard.manaCost}</span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  {(() => {
+                    const cov = compileCardDSL(liveCard);
+                    if (cov.compileCoverage === 'FULL') {
+                      return <span className="badge live" style={{ fontSize: 9 }} title="All card abilities compiled into automated rules">✓ Auto</span>;
+                    }
+                    if (cov.compileCoverage === 'PARTIAL') {
+                      return (
+                        <span
+                          className="badge warn"
+                          style={{ fontSize: 9 }}
+                          title={`Partially automated — unparsed: ${(cov.unparsedClauses || []).join(' | ')}`}
+                        >
+                          ⚠ Partial
+                        </span>
+                      );
+                    }
+                    return (
+                      <span
+                        className="badge"
+                        style={{ fontSize: 9 }}
+                        title={`Manual resolution — unparsed: ${(cov.unparsedClauses || []).join(' | ')}`}
+                      >
+                        Manual
+                      </span>
+                    );
+                  })()}
+                  <span>{liveCard.manaCost}</span>
+                </span>
               </div>
               <div style={{ fontSize: 9.5, color: 'var(--muted)', marginBottom: 3 }}>
                 {liveDerived?.typeLine || liveCard.typeLine}

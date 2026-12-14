@@ -883,6 +883,7 @@ function executeEffectListInternal(
 
   const primaryTarget = item.targets[0];
   const ctrlSeat = item.controllerSeat;
+  const ctx = { lastExiledCardIds: [] as string[] };
 
   // Validate primary target still exists if effect required one (CR 608.2b fizzle check!)
   if (targetReq && primaryTarget) {
@@ -1047,17 +1048,22 @@ function executeEffectListInternal(
       }
 
       case 'DESTROY': {
-        if (eff.target === 'all_creatures') {
+        if (eff.target === 'all_creatures' || eff.target === 'all_nonland' || eff.target === 'all_artifacts_creatures_enchantments') {
           for (const p of state.players) {
             for (const cid of [...p.zones.battlefield]) {
               const d = state.derived.byCardId[cid];
               const c = state.cards[cid];
-              if (c && d?.isCreature && !d.keywords.includes('Indestructible')) {
-                executeMoveCardWithReplacement(state, c, 'graveyard', events);
-              }
+              if (!c || !d || d.keywords.includes('Indestructible')) continue;
+              const match =
+                eff.target === 'all_creatures'
+                  ? d.isCreature
+                  : eff.target === 'all_nonland'
+                  ? !d.isLand
+                  : d.isArtifact || d.isCreature || d.isEnchantment;
+              if (match) executeMoveCardWithReplacement(state, c, 'graveyard', events);
             }
           }
-          appendLog(state, ctrlSeat, 'action', `${item.name} destroyed all non-indestructible creatures.`);
+          appendLog(state, ctrlSeat, 'action', `${item.name} destroyed matching non-indestructible permanents.`);
         } else if (primaryTarget && primaryTarget.kind === 'card' && primaryTarget.id) {
           const tc = state.cards[primaryTarget.id];
           const td = state.derived.byCardId[primaryTarget.id];
@@ -1319,6 +1325,7 @@ function executeEffectListInternal(
             const topCard = topId ? state.cards[topId] : undefined;
             if (!topCard) break;
             executeMoveCardWithReplacement(state, topCard, 'exile', events);
+            ctx.lastExiledCardIds.push(topCard.id);
             exiledNames.push(topCard.name);
           }
           if (exiledNames.length) {
@@ -1350,6 +1357,171 @@ function executeEffectListInternal(
           events
         );
         break;
+
+      case 'GRANT_PLAY_EXILED': {
+        for (const cid of ctx.lastExiledCardIds) {
+          const c = state.cards[cid];
+          if (c && c.zone === 'exile') {
+            c.playableFromExileBy = { ...(c.playableFromExileBy || {}), [ctrlSeat]: state.turnNumber };
+            appendLog(state, ctrlSeat, 'action', `${state.players[ctrlSeat]?.name || 'Player'} may cast ${c.name} from exile until end of turn.`);
+          }
+        }
+        break;
+      }
+
+      case 'SACRIFICE_SELF': {
+        const src = item.sourceCardId ? state.cards[item.sourceCardId] : undefined;
+        if (src && src.zone === 'battlefield') {
+          executeMoveCardWithReplacement(state, src, 'graveyard', events);
+          appendLog(state, ctrlSeat, 'action', `${state.players[ctrlSeat]?.name || 'Player'} sacrificed ${src.name}.`);
+        }
+        break;
+      }
+
+      case 'BOUNCE_SELF': {
+        const src = item.sourceCardId ? state.cards[item.sourceCardId] : undefined;
+        if (src && src.zone === 'battlefield') {
+          executeMoveCardWithReplacement(state, src, 'hand', events);
+          appendLog(state, ctrlSeat, 'action', `Returned ${src.name} to its owner's hand.`);
+        }
+        break;
+      }
+
+      case 'EXILE_SELF_TRANSFORM': {
+        const src = item.sourceCardId ? state.cards[item.sourceCardId] : undefined;
+        if (src && src.zone === 'battlefield' && src.faces && src.faces.length > 1) {
+          src.activeFaceIndex = (src.activeFaceIndex + 1) % src.faces.length;
+          const backFace = src.faces[src.activeFaceIndex];
+          src.tapped = false;
+          src.damage = 0;
+          appendLog(state, ctrlSeat, 'action', `${src.name} exiled and returned transformed as ${backFace.name}!`);
+        }
+        break;
+      }
+
+      case 'TAP_UNTAP': {
+        const wantUntap = Boolean(eff.untap);
+        let tgtCard: CardObject | undefined;
+        if (eff.target === 'triggering_card' && item.triggeringCardId) {
+          tgtCard = state.cards[item.triggeringCardId];
+        } else if (eff.target === 'self' && item.sourceCardId) {
+          tgtCard = state.cards[item.sourceCardId];
+        } else if (primaryTarget?.kind === 'card' && primaryTarget.id) {
+          tgtCard = state.cards[primaryTarget.id];
+        }
+        if (tgtCard && tgtCard.zone === 'battlefield') {
+          tgtCard.tapped = !wantUntap;
+          appendLog(state, ctrlSeat, 'action', `${wantUntap ? 'Untapped' : 'Tapped'} ${tgtCard.name} (${item.name}).`);
+        }
+        break;
+      }
+
+      case 'MILL': {
+        const cnt = eff.count || 1;
+        const seats: number[] = [];
+        if (eff.target === 'self') seats.push(ctrlSeat);
+        else if (eff.target === 'each_opponent') {
+          for (const p of state.players) {
+            if (p.seatIdx !== ctrlSeat && !p.lost) seats.push(p.seatIdx);
+          }
+        } else if (eff.target === 'player' && primaryTarget?.kind === 'player' && primaryTarget.seatIdx !== undefined) {
+          seats.push(primaryTarget.seatIdx);
+        }
+        for (const sIdx of seats) {
+          const p = state.players[sIdx];
+          if (!p) continue;
+          const milled: string[] = [];
+          for (let i = 0; i < cnt; i++) {
+            const topId = p.zones.library[p.zones.library.length - 1];
+            const c = topId ? state.cards[topId] : undefined;
+            if (!c) break;
+            executeMoveCardWithReplacement(state, c, 'graveyard', events);
+            milled.push(c.name);
+          }
+          if (milled.length) {
+            appendLog(state, sIdx, 'action', `${p.name} milled ${milled.length} card(s): ${milled.join(', ')} (${item.name}).`);
+          }
+        }
+        break;
+      }
+
+      case 'ADD_ENERGY': {
+        const p = state.players[ctrlSeat];
+        const cnt = eff.count || 1;
+        if (p) {
+          p.counters.energy = (p.counters.energy || 0) + cnt;
+          appendLog(state, ctrlSeat, 'action', `${p.name} got ${'{E}'.repeat(cnt)} (Energy: ${p.counters.energy}).`);
+        }
+        break;
+      }
+
+      case 'ADD_COUNTERS': {
+        const amt = eff.amount || 1;
+        const cType = eff.counterType || '+1/+1';
+        let tgtCard: CardObject | undefined;
+        if (eff.target === 'self' && item.sourceCardId) tgtCard = state.cards[item.sourceCardId];
+        else if (primaryTarget?.kind === 'card' && primaryTarget.id) tgtCard = state.cards[primaryTarget.id];
+        if (tgtCard && tgtCard.zone === 'battlefield') {
+          executeAddCounters(state, ctrlSeat, tgtCard.id, cType, amt, events);
+        }
+        break;
+      }
+
+      case 'EXILE_GRAVEYARD': {
+        const seats: number[] = [];
+        if (eff.target === 'all_graveyards') {
+          for (const p of state.players) seats.push(p.seatIdx);
+        } else if (primaryTarget?.kind === 'player' && primaryTarget.seatIdx !== undefined) {
+          seats.push(primaryTarget.seatIdx);
+        }
+        for (const sIdx of seats) {
+          const p = state.players[sIdx];
+          if (!p) continue;
+          const n = p.zones.graveyard.length;
+          for (const cid of [...p.zones.graveyard]) {
+            const c = state.cards[cid];
+            if (c) executeMoveCardWithReplacement(state, c, 'exile', events);
+          }
+          appendLog(state, ctrlSeat, 'action', `${item.name} exiled ${n} card(s) from ${p.name}'s graveyard.`);
+        }
+        break;
+      }
+
+      case 'SACRIFICE_PLAYER': {
+        const seats: number[] = [];
+        if (eff.target === 'each_opponent') {
+          for (const p of state.players) {
+            if (p.seatIdx !== ctrlSeat && !p.lost) seats.push(p.seatIdx);
+          }
+        } else if (primaryTarget?.kind === 'player' && primaryTarget.seatIdx !== undefined) {
+          seats.push(primaryTarget.seatIdx);
+        }
+        for (const sIdx of seats) {
+          const p = state.players[sIdx];
+          if (!p) continue;
+          const creId = p.zones.battlefield.find(cid => state.derived.byCardId[cid]?.isCreature);
+          if (creId && state.cards[creId]) {
+            executeMoveCardWithReplacement(state, state.cards[creId], 'graveyard', events);
+            appendLog(state, sIdx, 'action', `${p.name} sacrificed ${state.cards[creId].name} (${item.name}).`);
+          }
+        }
+        break;
+      }
+
+      case 'REANIMATE': {
+        const p = state.players[ctrlSeat];
+        if (!p) break;
+        const dest: ZoneId = eff.reanimateDest === 'hand' ? 'hand' : 'battlefield';
+        const candId = [...p.zones.graveyard].reverse().find(cid => {
+          const c = state.cards[cid];
+          return c && (dest === 'hand' || /\bcreature\b/i.test(c.typeLine));
+        });
+        if (candId && state.cards[candId]) {
+          executeMoveCardWithReplacement(state, state.cards[candId], dest, events);
+          appendLog(state, ctrlSeat, 'action', `${p.name} returned ${state.cards[candId].name} from graveyard to ${dest} (${item.name}).`);
+        }
+        break;
+      }
     }
   }
 }
@@ -2392,7 +2564,11 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           warnings.push(`${card.name} is a land and cannot be cast as a spell.`);
           return { state: prevState, events, warnings };
         }
-        if (card.ownerSeat !== action.seatIdx || (card.zone !== 'hand' && card.zone !== 'command')) {
+        const canCastFromExile =
+          card.zone === 'exile' &&
+          card.playableFromExileBy !== undefined &&
+          card.playableFromExileBy[action.seatIdx] >= state.turnNumber;
+        if (!canCastFromExile && (card.ownerSeat !== action.seatIdx || (card.zone !== 'hand' && card.zone !== 'command'))) {
           warnings.push(`${card.name} must be in your hand or command zone to cast.`);
           return { state: prevState, events, warnings };
         }
@@ -2513,6 +2689,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         targets: chosenTargets,
         targetRequirement: tr.targetRequirement,
         affectedSeat: tr.affectedSeat,
+        triggeringCardId: tr.triggeringCardId,
         abilityEffects: tr.spellEffects,
         quickEffects: tr.quickEffects
       });
@@ -2550,6 +2727,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           targets: autoTargets,
           targetRequirement: tr.targetRequirement,
           affectedSeat: tr.affectedSeat,
+          triggeringCardId: tr.triggeringCardId,
           abilityEffects: tr.spellEffects,
           quickEffects: tr.quickEffects
         });

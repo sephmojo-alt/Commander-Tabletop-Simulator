@@ -253,6 +253,7 @@ export interface TriggeredAbilitySpec {
   spellEffects?: SpellEffectSpec[];
   targetRequirement?: TargetRequirementKind;
   affectedSeat?: number;
+  triggeringCardId?: string;
 }
 
 export type TargetRequirementKind =
@@ -287,8 +288,28 @@ export interface SpellEffectSpec {
     | 'DISCARD_CARDS'
     | 'FATESEAL_LOOK_TOP'
     | 'EXILE_LIBRARY'
-    | 'EXILE_TOP_LIBRARY';
-  target?: TargetRequirementKind | 'all_creatures' | 'your_creatures' | 'each_opponent' | 'self' | 'damaged_player';
+    | 'EXILE_TOP_LIBRARY'
+    | 'SACRIFICE_SELF'
+    | 'BOUNCE_SELF'
+    | 'EXILE_SELF_TRANSFORM'
+    | 'TAP_UNTAP'
+    | 'MILL'
+    | 'ADD_ENERGY'
+    | 'EXILE_GRAVEYARD'
+    | 'SACRIFICE_PLAYER'
+    | 'REANIMATE'
+    | 'GRANT_PLAY_EXILED';
+  target?:
+    | TargetRequirementKind
+    | 'all_creatures'
+    | 'all_nonland'
+    | 'all_artifacts_creatures_enchantments'
+    | 'all_graveyards'
+    | 'your_creatures'
+    | 'each_opponent'
+    | 'self'
+    | 'damaged_player'
+    | 'triggering_card';
   amount?: number;
   count?: number;
   ptMod?: string;
@@ -309,6 +330,9 @@ export interface SpellEffectSpec {
   shuffleHandIntoLibrary?: boolean; // Jace -12
   tutorDest?: 'hand' | 'battlefield';
   tutorSubtypes?: string[];
+  untap?: boolean;
+  reanimateDest?: 'battlefield' | 'hand';
+  playPermissionUntilEot?: boolean;
 }
 
 export interface ModalSpellOption {
@@ -348,6 +372,8 @@ export interface CardDSL {
   spellEffects?: SpellEffectSpec[];
   modalOptions?: ModalSpellOption[];
   targetRequirement?: TargetRequirementKind;
+  compileCoverage?: 'FULL' | 'PARTIAL' | 'UNPARSED';
+  unparsedClauses?: string[];
 }
 
 // ============================================================================
@@ -388,6 +414,7 @@ export interface CardObject {
   noUntap: boolean;
   ptMod: string;
   loyaltyUsedThisTurn?: boolean;
+  playableFromExileBy?: Record<number, number>; // seatIdx -> expires on turnNumber
   dsl?: CardDSL;
   rulings?: string[];
   legalities?: Record<string, string>;
@@ -453,6 +480,7 @@ export interface StackItem {
   abilityEffects?: SpellEffectSpec[];
   targetRequirement?: TargetRequirementKind;
   affectedSeat?: number;
+  triggeringCardId?: string;
   triggerKey?: string;
   oracleText: string;
   optional: boolean;
@@ -475,6 +503,7 @@ export interface QueuedTrigger {
   spellEffects?: SpellEffectSpec[];
   targetRequirement?: TargetRequirementKind;
   affectedSeat?: number;
+  triggeringCardId?: string;
 }
 
 export interface AttackerDeclaration {

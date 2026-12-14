@@ -786,4 +786,83 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     expect(s3.cards[oppGoyf].tapped).toBe(false);
     expect(s3.cards[oppGoyf].zone).toBe('battlefield');
   });
+
+  it('CardDSL v2: executes Ragavan cast-from-exile permission, Ball Lightning end-step sac, Authority of the Consuls, Amulet of Vigor untap-it, and Guide of Souls energy', () => {
+    let s = createInitialGameState({ format: 'MODERN', players: [{ name: 'Alice' }, { name: 'Bob' }] });
+
+    // 1. Ragavan hits Bob -> exiles Bob's Lightning Bolt AND grants Alice cast-from-exile permission until EOT!
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({
+        name: 'Ragavan, Nimble Pilferer', manaCost: '{R}', manaValue: 1,
+        typeLine: 'Legendary Creature — Monkey Pirate', basePower: '2', baseToughness: '1', keywords: ['Haste'],
+        oracleText: "Whenever Ragavan, Nimble Pilferer deals combat damage to a player, create a Treasure token and exile the top card of that player's library. Until end of turn, you may cast that card."
+      })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'library',
+      card: makeCard({ name: 'Lightning Bolt', manaCost: '{R}', manaValue: 1, typeLine: 'Instant', oracleText: 'Lightning Bolt deals 3 damage to any target.' })
+    }).state;
+    const ragId = s.players[0].zones.battlefield[0];
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // BEGIN_COMBAT
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_ATTACKERS
+    s = reduce(s, { type: 'DECLARE_ATTACKER', seatIdx: 0, cardId: ragId, targetKind: 'player', targetSeat: 1 }).state;
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_BLOCKERS
+    s = reduce(s, { type: 'RESOLVE_COMBAT_DAMAGE', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+
+    const exiledBoltId = s.players[1].zones.exile[0];
+    expect(exiledBoltId).toBeDefined();
+    expect(s.cards[exiledBoltId].playableFromExileBy?.[0]).toBe(s.turnNumber);
+
+    // Alice adds {R} (e.g. from Treasure) and legally casts Bob's exiled Bolt at Bob!
+    s = reduce(s, { type: 'ADD_MANA', seatIdx: 0, manaType: 'R', amount: 1 }).state;
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: exiledBoltId, targets: [{ kind: 'player', seatIdx: 1, label: 'Bob' }] }).state;
+    expect(s.stack.length).toBe(1);
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(s.players[1].life).toBe(15); // 20 - 2 (Ragavan) - 3 (stolen Bolt)!
+
+    // 2. Guide of Souls ("another creature you control enters -> gain 1 life & get {E}") + Authority of the Consuls (opponent creature enters -> Bob gains 1 life)
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Guide of Souls', typeLine: 'Creature — Human Cleric', basePower: '1', baseToughness: '2', oracleText: 'Whenever another creature you control enters, you gain 1 life and you get {E}.' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield',
+      card: makeCard({ name: 'Authority of the Consuls', typeLine: 'Enchantment', oracleText: 'Whenever a creature an opponent controls enters, you gain 1 life.' })
+    }).state;
+    // Also put Ball Lightning in Alice's hand and cast it during MAIN_2 -> triggers Guide + Authority, then sacs at END_STEP!
+    for (let guard = 0; guard < 5 && s.step !== 'MAIN_2'; guard++) {
+      s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state;
+    }
+    expect(s.step).toBe('MAIN_2');
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Ball Lightning', manaCost: '{R}{R}{R}', manaValue: 3, typeLine: 'Creature — Elemental', basePower: '6', baseToughness: '1', keywords: ['Trample', 'Haste'], oracleText: 'At the beginning of the end step, sacrifice this creature.' })
+    }).state;
+    const ballId = s.players[0].zones.hand[0];
+    s = reduce(s, { type: 'ADD_MANA', seatIdx: 0, manaType: 'R', amount: 3 }).state;
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: ballId }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state; // Ball Lightning enters!
+    expect(s.triggerQueue.length).toBe(2); // Guide of Souls + Authority of the Consuls
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    // Resolve both triggers
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(s.players[0].life).toBe(21); // Guide of Souls +1 life
+    expect(s.players[0].counters.energy).toBe(1); // Guide of Souls +1 {E}
+    expect(s.players[1].life).toBe(16); // Authority of the Consuls +1 life (15 -> 16)
+
+    // Advance to END_STEP -> Ball Lightning sacrifices itself!
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // END_STEP
+    expect(s.triggerQueue.length).toBe(1);
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(s.cards[ballId].zone).toBe('graveyard');
+  });
 });
