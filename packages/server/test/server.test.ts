@@ -157,4 +157,75 @@ describe('Authoritative WebSocket Server — Anti-Cheat Sanitization, Reconnect,
 
     p1.ws.close();
   });
+
+  it('serves /health on the unified HTTP+WS port, sends live turnDeadlineMs, and supports JOIN_OR_RECONNECT + spectator CLAIM_SEAT', async () => {
+    const port = 18793;
+    srv = createAuthoritativeServer(port);
+
+    // 1. Unified HTTP /health check on the exact same port as WebSockets
+    const res = await fetch(`http://127.0.0.1:${port}/health`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; service: string };
+    expect(body.ok).toBe(true);
+    expect(body.service).toBe('mind-sculptor');
+
+    const p1 = await connectClient(port);
+    const p2 = await connectClient(port);
+    const p3 = await connectClient(port);
+
+    p1.send({ type: 'HELLO', playerName: 'Host' });
+    await p1.nextMsg(m => m.type === 'WELCOME');
+    p2.send({ type: 'HELLO', playerName: 'Guest' });
+    await p2.nextMsg(m => m.type === 'WELCOME');
+    p3.send({ type: 'HELLO', playerName: 'DropInSpec' });
+    await p3.nextMsg(m => m.type === 'WELCOME');
+
+    p1.send({ type: 'CREATE_ROOM', name: 'Invite Link Test', format: 'MODERN', turnTimerSec: 90, seed: 777 });
+    const j1 = await p1.nextMsg(m => m.type === 'ROOM_JOINED');
+    expect(typeof j1.turnDeadlineMs).toBe('number');
+    expect(j1.turnDeadlineMs).toBeGreaterThan(Date.now());
+    const roomId = j1.roomId;
+
+    // p2 uses JOIN_OR_RECONNECT (like clicking ?room=RM_...) -> automatically claims open Seat 1
+    p2.send({ type: 'JOIN_OR_RECONNECT', roomId });
+    const j2 = await p2.nextMsg(m => m.type === 'ROOM_JOINED');
+    expect(j2.seatIdx).toBe(1);
+
+    // Put a secret card in Seat 1's hand
+    p2.send({
+      type: 'GAME_ACTION',
+      roomId,
+      action: {
+        type: 'SPAWN_SANDBOX_CARD',
+        seatIdx: 1,
+        targetSeat: 1,
+        zone: 'hand',
+        card: {
+          name: 'Black Lotus', manaCost: '{0}', manaValue: 0, typeLine: 'Artifact', oracleText: '', colors: [], colorIdentity: [],
+          basePower: '', baseToughness: '', baseLoyalty: '', keywords: [], img: '', activeFaceIndex: 0,
+          isToken: false, isCommander: false, tapped: false, summoningSick: false, faceDown: false, faceDownKind: '',
+          counters: {}, damage: 0, attachedTo: null, noUntap: false, ptMod: ''
+        }
+      }
+    });
+    const sync2 = await p2.nextMsg(m => m.type === 'STATE_SYNC' && m.state.players[1].zones.hand.length === 1);
+    const lotusId = sync2.state.players[1].zones.hand[0];
+
+    // p3 uses JOIN_OR_RECONNECT when room is full -> gracefully becomes Spectator (seatIdx: null)!
+    p3.send({ type: 'JOIN_OR_RECONNECT', roomId });
+    const j3 = await p3.nextMsg(m => m.type === 'ROOM_JOINED');
+    expect(j3.seatIdx).toBeNull();
+    expect(j3.state.cards[lotusId].name).toBe('Hidden Hand Card');
+
+    // Now Guest (p2) disconnects -> Seat 1 opens -> DropInSpec (p3) sends CLAIM_SEAT!
+    p2.ws.close();
+    await p3.nextMsg(m => m.type === 'STATE_SYNC' && m.openSeats === 1);
+    p3.send({ type: 'CLAIM_SEAT', roomId });
+    const claimed = await p3.nextMsg(m => m.type === 'ROOM_JOINED');
+    expect(claimed.seatIdx).toBe(1);
+    expect(claimed.state.cards[lotusId].name).toBe('Black Lotus');
+
+    p1.ws.close();
+    p3.ws.close();
+  });
 });

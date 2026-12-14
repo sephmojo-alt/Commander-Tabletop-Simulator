@@ -12,6 +12,7 @@ import {
   type GameFormat,
   type GameState
 } from '@mind-sculptor/engine';
+import { playSound } from '../services/sound.js';
 
 export type TransportMode = 'LOCAL' | 'WS';
 
@@ -38,10 +39,38 @@ export interface DraftPodState {
   pairings: Array<{ round: number; seatA: number; seatB: number }>;
 }
 
+/**
+ * Resolves the default WebSocket server URL:
+ * - On the unified single-port production server, connects to the exact same origin (ws:// or wss://).
+ * - On Vite dev server port 5173, falls back to local Node server ws://127.0.0.1:8787.
+ */
+export function getDefaultWsUrl(): string {
+  if (typeof window === 'undefined') return 'ws://127.0.0.1:8787';
+  const { protocol, host, port } = window.location;
+  if (port === '5173' || port === '4173' || protocol === 'file:') {
+    return 'ws://127.0.0.1:8787';
+  }
+  const wsProto = protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${wsProto}//${host}`;
+}
+
+function updateRoomUrlParam(roomId: string | null): void {
+  if (typeof window === 'undefined' || !window.history?.replaceState) return;
+  try {
+    const url = new URL(window.location.href);
+    if (roomId && roomId !== 'LOCAL') {
+      url.searchParams.set('room', roomId);
+    } else {
+      url.searchParams.delete('room');
+    }
+    window.history.replaceState({}, '', url.toString());
+  } catch {}
+}
+
 export function useGameController() {
   const [screen, setScreen] = useState<'lobby' | 'table' | 'draft'>('lobby');
   const [mode, setMode] = useState<TransportMode>('LOCAL');
-  const [mySeat, setMySeat] = useState<number>(0);
+  const [mySeat, setMySeat] = useState<number | null>(0);
   const [activeControlSeat, setActiveControlSeat] = useState<number>(0);
   const [roomId, setRoomId] = useState<string>('');
   const [gameState, setGameState] = useState<GameState | null>(null);
@@ -49,10 +78,13 @@ export function useGameController() {
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [lobbyRooms, setLobbyRooms] = useState<LobbyRoomSummary[]>([]);
   const [draftState, setDraftState] = useState<DraftPodState | null>(null);
+  const [turnDeadlineMs, setTurnDeadlineMs] = useState<number | null>(null);
+  const [openSeats, setOpenSeats] = useState<number>(0);
 
   const timelineRef = useRef<DeterministicTimeline | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const lastPromptCountRef = useRef<number>(0);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -60,7 +92,22 @@ export function useGameController() {
     toastTimerRef.current = window.setTimeout(() => setToast(''), 3200);
   }, []);
 
+  // Play prompt chime when a new interactive prompt arrives
+  useEffect(() => {
+    const count = gameState?.prompts.length || 0;
+    if (count > lastPromptCountRef.current) {
+      playSound('prompt');
+    }
+    lastPromptCountRef.current = count;
+  }, [gameState?.prompts.length]);
+
   const dispatch = useCallback((action: GameAction) => {
+    if (action.type === 'CAST_SPELL' || action.type === 'ACTIVATE_ABILITY') playSound('cast');
+    else if (action.type === 'RESOLVE_TOP_STACK') playSound('resolve');
+    else if (action.type === 'DECLARE_ATTACKER') playSound('attack');
+    else if (action.type === 'DRAW_CARD') playSound('draw');
+    else if (action.type === 'PASS_TURN') playSound('turn');
+
     if (mode === 'WS' && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'GAME_ACTION', roomId, action }));
       return;
@@ -90,6 +137,9 @@ export function useGameController() {
     setRoomId('LOCAL');
     setMySeat(0);
     setActiveControlSeat(0);
+    setTurnDeadlineMs(null);
+    setOpenSeats(0);
+    updateRoomUrlParam(null);
     setGameState(tl.getState());
     setScreen('table');
   }, []);
@@ -106,6 +156,8 @@ export function useGameController() {
     const tl = new DeterministicTimeline(snapshot, reduce);
     timelineRef.current = tl;
     setMode('LOCAL');
+    setMySeat(0);
+    setActiveControlSeat(0);
     setGameState(tl.getState());
     showToast('Loaded saved GameState snapshot.');
   }, [showToast]);
@@ -122,7 +174,6 @@ export function useGameController() {
     const aiSeats = gameState.players.filter(p => p.isAI && !p.lost).map(p => p.seatIdx);
     if (!aiSeats.length) return;
 
-    // Check if any AI has a pending prompt, blocking decision, or holds priority
     let actingAiSeat: number | null = null;
     for (const sIdx of aiSeats) {
       const hasPrompt = gameState.prompts.some(p =>
@@ -145,8 +196,13 @@ export function useGameController() {
     return () => window.clearTimeout(timer);
   }, [mode, screen, gameState, dispatch]);
 
-  // Connect to Authoritative WebSocket Server
-  const connectServer = useCallback((wsUrl: string, playerName: string) => {
+  // Connect to Authoritative WebSocket Server (optionally auto-joining an invite roomId!)
+  const connectServer = useCallback((wsUrl: string, playerName: string, autoJoinRoomId?: string) => {
+    try {
+      if (playerName && playerName.trim()) {
+        localStorage.setItem('mindsculptor_player_name', playerName.trim());
+      }
+    } catch {}
     if (wsRef.current) {
       try { wsRef.current.close(); } catch {}
     }
@@ -157,13 +213,25 @@ export function useGameController() {
       setWsConnected(true);
       ws.send(JSON.stringify({ type: 'HELLO', playerName }));
       ws.send(JSON.stringify({ type: 'LIST_ROOMS' }));
-      showToast('Connected to Authoritative Server.');
+      if (autoJoinRoomId) {
+        let savedToken = '';
+        try { savedToken = sessionStorage.getItem(`mindsculptor_reconnect_${autoJoinRoomId}`) || ''; } catch {}
+        ws.send(JSON.stringify({
+          type: 'JOIN_OR_RECONNECT',
+          roomId: autoJoinRoomId,
+          reconnectToken: savedToken || undefined
+        }));
+      } else {
+        showToast('Connected to Authoritative Server.');
+      }
     };
     ws.onclose = () => {
       setWsConnected(false);
     };
     ws.onerror = () => {
-      showToast('Could not connect to WebSocket server (start `npm run dev:server`).');
+      if (!autoJoinRoomId) {
+        showToast('Could not connect to WebSocket server (start `npm run dev:server`).');
+      }
     };
     ws.onmessage = (ev) => {
       try {
@@ -173,8 +241,11 @@ export function useGameController() {
         } else if (msg.type === 'ROOM_JOINED') {
           setMode('WS');
           setRoomId(msg.roomId);
-          setMySeat(msg.seatIdx ?? 0);
+          setMySeat(msg.seatIdx ?? null);
           setActiveControlSeat(msg.seatIdx ?? 0);
+          setTurnDeadlineMs(typeof msg.turnDeadlineMs === 'number' ? msg.turnDeadlineMs : null);
+          setOpenSeats(typeof msg.openSeats === 'number' ? msg.openSeats : 0);
+          updateRoomUrlParam(msg.roomId);
           if (msg.reconnectToken) {
             try { sessionStorage.setItem(`mindsculptor_reconnect_${msg.roomId}`, msg.reconnectToken); } catch {}
           }
@@ -182,9 +253,18 @@ export function useGameController() {
             setGameState(msg.state);
             setScreen('table');
           }
+          if (msg.seatIdx === null) {
+            showToast(`Spectating room ${msg.roomId}`);
+          }
         } else if (msg.type === 'STATE_SYNC') {
           setGameState(msg.state);
-          if (screen !== 'table') setScreen('table');
+          if (typeof msg.turnDeadlineMs === 'number' || msg.turnDeadlineMs === null) {
+            setTurnDeadlineMs(msg.turnDeadlineMs);
+          }
+          if (typeof msg.openSeats === 'number') {
+            setOpenSeats(msg.openSeats);
+          }
+          setScreen(cur => (cur !== 'table' ? 'table' : cur));
         } else if (msg.type === 'DRAFT_SYNC') {
           setDraftState(msg.draft);
           setScreen('draft');
@@ -193,7 +273,25 @@ export function useGameController() {
         }
       } catch {}
     };
-  }, [screen, showToast]);
+  }, [showToast]);
+
+  // Auto-join ?room=RM_... invite links OR auto-connect on unified production server!
+  const didAutoBootRef = useRef(false);
+  useEffect(() => {
+    if (didAutoBootRef.current || typeof window === 'undefined') return;
+    didAutoBootRef.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const inviteRoom = params.get('room');
+    const defaultUrl = getDefaultWsUrl();
+    const isUnifiedSameOrigin = window.location.port !== '5173' && window.location.protocol !== 'file:';
+    let savedName = 'Pilot 1';
+    try { savedName = localStorage.getItem('mindsculptor_player_name') || 'Pilot 1'; } catch {}
+    if (inviteRoom) {
+      connectServer(defaultUrl, savedName, inviteRoom);
+    } else if (isUnifiedSameOrigin) {
+      connectServer(defaultUrl, savedName);
+    }
+  }, [connectServer]);
 
   const sendServerMsg = useCallback((payload: Record<string, unknown>) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -203,10 +301,25 @@ export function useGameController() {
     }
   }, [showToast]);
 
+  const claimOpenSeat = useCallback(() => {
+    if (mode !== 'WS' || !roomId) return;
+    sendServerMsg({ type: 'CLAIM_SEAT', roomId });
+  }, [mode, roomId, sendServerMsg]);
+
+  const copyInviteLink = useCallback(() => {
+    if (typeof window === 'undefined' || !roomId || roomId === 'LOCAL') return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('room', roomId);
+    navigator.clipboard?.writeText(url.toString()).catch(() => {});
+    showToast(`Copied invite link for ${roomId}!`);
+  }, [roomId, showToast]);
+
   const leaveToLobby = useCallback(() => {
     setScreen('lobby');
     setGameState(null);
     setDraftState(null);
+    setTurnDeadlineMs(null);
+    updateRoomUrlParam(null);
   }, []);
 
   return {
@@ -214,6 +327,9 @@ export function useGameController() {
     setScreen,
     mode,
     mySeat,
+    isSpectator: mode === 'WS' && mySeat === null,
+    openSeats,
+    turnDeadlineMs,
     activeControlSeat,
     setActiveControlSeat,
     roomId,
@@ -230,6 +346,8 @@ export function useGameController() {
     draftState,
     connectServer,
     sendServerMsg,
+    claimOpenSeat,
+    copyInviteLink,
     leaveToLobby
   };
 }

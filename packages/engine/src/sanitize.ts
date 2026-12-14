@@ -52,6 +52,19 @@ export function sanitizeStateForViewer(state: GameState, viewerSeat: number | nu
   // Never leak RNG seed to clients so players cannot predict draws or shuffles!
   view.rngSeed = 0;
 
+  // Reveal specific library cards ONLY to the viewer currently resolving a SCRY_SURVEIL or TUTOR_LIBRARY prompt,
+  // and redact candidate card IDs from prompts addressed to other players!
+  const viewerVisibleLibraryIds = new Set<string>();
+  for (const prompt of view.prompts) {
+    if (prompt.kind === 'SCRY_SURVEIL' || prompt.kind === 'TUTOR_LIBRARY') {
+      if (viewerSeat !== null && prompt.seatIdx === viewerSeat) {
+        for (const cid of prompt.cardIds) viewerVisibleLibraryIds.add(cid);
+      } else {
+        prompt.cardIds = [];
+      }
+    }
+  }
+
   for (const player of view.players) {
     const isSelf = viewerSeat !== null && player.seatIdx === viewerSeat;
 
@@ -63,12 +76,13 @@ export function sanitizeStateForViewer(state: GameState, viewerSeat: number | nu
       }
     }
 
-    // 2. Library: always hidden (even to self, except top card if playWithTopRevealed!)
+    // 2. Library: always hidden (even to self, except top card if playWithTopRevealed, or active Scry/Tutor prompt!)
     const libIds = player.zones.library;
     for (let i = 0; i < libIds.length; i++) {
+      const cid = libIds[i];
       const isTop = i === libIds.length - 1;
       if (isTop && player.playWithTopRevealed) continue;
-      const cid = libIds[i];
+      if (viewerVisibleLibraryIds.has(cid)) continue;
       const card = view.cards[cid];
       if (card) view.cards[cid] = createHiddenCardStub(card, 'Hidden Library Card');
     }

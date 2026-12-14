@@ -240,17 +240,6 @@ export interface TriggeredAbilitySpec {
   quickEffects: QuickEffectSpec[];
 }
 
-export interface ActivatedAbilitySpec {
-  actIdx: number;
-  costText: string;
-  manaCost?: string;
-  tapCost: boolean;
-  sacSelf: boolean;
-  isManaAbility: boolean;
-  producesMana?: ManaType[];
-  effectText: string;
-}
-
 export type TargetRequirementKind =
   | 'any_target'
   | 'creature'
@@ -276,7 +265,9 @@ export interface SpellEffectSpec {
     | 'GAIN_LIFE'
     | 'SELF_LOSE_LIFE'
     | 'OPPONENTS_LOSE_LIFE'
-    | 'ADD_COUNTERS';
+    | 'ADD_COUNTERS'
+    | 'SCRY_SURVEIL'
+    | 'TUTOR_LIBRARY';
   target?: TargetRequirementKind | 'all_creatures' | 'your_creatures' | 'each_opponent' | 'self';
   amount?: number;
   count?: number;
@@ -291,6 +282,34 @@ export interface SpellEffectSpec {
   extraToHand?: boolean;
   grantControllerLifePower?: boolean; // Swords to Plowshares
   grantControllerBasicLand?: boolean; // Path to Exile
+  scryMode?: 'scry' | 'surveil';
+  tutorDest?: 'hand' | 'battlefield';
+  tutorSubtypes?: string[];
+}
+
+export interface ModalSpellOption {
+  idx: number;
+  label: string;
+  effect: SpellEffectSpec;
+  targetRequirement?: TargetRequirementKind;
+}
+
+export interface ActivatedAbilitySpec {
+  actIdx: number;
+  kind?: 'MANA' | 'EQUIP' | 'LOYALTY' | 'FETCH_LAND' | 'SAC_DRAW' | 'SAC_GAIN_LIFE' | 'SAC_MANA' | 'GENERIC';
+  label?: string;
+  costText: string;
+  manaCost?: string;
+  tapCost: boolean;
+  sacSelf: boolean;
+  lifeCost?: number;
+  loyaltyDelta?: number;
+  isManaAbility: boolean;
+  producesMana?: ManaType[];
+  fetchSubtypes?: string[];
+  requiresTarget?: TargetRequirementKind;
+  spellEffects?: SpellEffectSpec[];
+  effectText: string;
 }
 
 export interface CardDSL {
@@ -303,6 +322,7 @@ export interface CardDSL {
   triggers: TriggeredAbilitySpec[];
   activatedAbilities: ActivatedAbilitySpec[];
   spellEffects?: SpellEffectSpec[];
+  modalOptions?: ModalSpellOption[];
   targetRequirement?: TargetRequirementKind;
 }
 
@@ -343,6 +363,7 @@ export interface CardObject {
   attachedTo: string | null;
   noUntap: boolean;
   ptMod: string;
+  loyaltyUsedThisTurn?: boolean;
   dsl?: CardDSL;
   rulings?: string[];
   legalities?: Record<string, string>;
@@ -402,6 +423,8 @@ export interface StackItem {
   ownerSeat: number;
   sourceCardId?: string;
   cardId?: string; // If kind === 'spell', points to card in state.cards with zone === 'stack'
+  chosenModeIdx?: number;
+  abilityEffects?: SpellEffectSpec[];
   triggerKey?: string;
   oracleText: string;
   optional: boolean;
@@ -503,6 +526,25 @@ export type EnginePrompt =
       reason: string;
       approvals: number[];
       requiredSeats: number[];
+    }
+  | {
+      id: string;
+      kind: 'SCRY_SURVEIL';
+      seatIdx: number;
+      mode: 'scry' | 'surveil';
+      sourceName: string;
+      cardIds: string[];
+      thenDraw?: number;
+    }
+  | {
+      id: string;
+      kind: 'TUTOR_LIBRARY';
+      seatIdx: number;
+      sourceName: string;
+      destination: 'hand' | 'battlefield';
+      tapped?: boolean;
+      filterSubtypes?: string[];
+      cardIds: string[];
     };
 
 export interface ReplaceableEvent {
@@ -560,8 +602,10 @@ export type GameAction =
   | { type: 'LOAD_DECK'; seatIdx: number; cards: Omit<CardObject, 'id' | 'ownerSeat' | 'controllerSeat' | 'zone' | 'timestamp'>[]; shuffle?: boolean }
   | { type: 'DRAW_CARD'; seatIdx: number; count?: number }
   | { type: 'PLAY_LAND'; seatIdx: number; cardId: string }
-  | { type: 'CAST_SPELL'; seatIdx: number; cardId: string; targets?: TargetRef[]; payMana?: boolean; autoTap?: boolean }
+  | { type: 'CAST_SPELL'; seatIdx: number; cardId: string; targets?: TargetRef[]; payMana?: boolean; autoTap?: boolean; chosenModeIdx?: number }
   | { type: 'ACTIVATE_MANA_ABILITY'; seatIdx: number; cardId: string; manaType?: ManaType }
+  | { type: 'ACTIVATE_ABILITY'; seatIdx: number; cardId: string; abilityIdx: number; targets?: TargetRef[]; autoTap?: boolean }
+  | { type: 'RESOLVE_SCRY_SURVEIL'; seatIdx: number; promptId: string; topIds: string[]; bottomIds: string[]; graveyardIds: string[] }
   | { type: 'ADD_MANA'; seatIdx: number; manaType: ManaType; amount: number }
   | { type: 'EMPTY_MANA_POOL'; seatIdx: number }
   | { type: 'PASS_PRIORITY'; seatIdx: number }

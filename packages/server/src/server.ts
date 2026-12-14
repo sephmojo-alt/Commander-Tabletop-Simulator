@@ -1,13 +1,18 @@
 // ============================================================================
-// @mind-sculptor/server — Authoritative WebSocket Game Server
+// @mind-sculptor/server — Unified Authoritative HTTP + WebSocket Game Server
+//   - Serves both the built React client (SPA) AND WebSockets on one single port!
 //   - Canonical GameState via @mind-sculptor/engine DeterministicTimeline
 //   - Per-seat sanitized hidden-information views (anti-cheat!)
-//   - Custom lobbies (format, bracket, timers, spectator controls)
-//   - Reconnection tokens & drop-in AI / spectator seat takeover
+//   - Custom lobbies, live turn timers, shareable ?room= invite links (JOIN_OR_RECONNECT)
+//   - Reconnection tokens, AI drop-in & Spectator -> Claim Open Seat (CLAIM_SEAT)
 //   - Native Pod Draft simulator
 // ============================================================================
 
 import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { dirname, extname, normalize, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   createInitialGameState,
@@ -45,6 +50,9 @@ interface GameRoom {
   format: GameFormat;
   bracket: string;
   turnTimerSec: number;
+  turnDeadlineMs: number | null;
+  lastTrackedTurn: number;
+  lastTrackedSeat: number;
   allowSpectators: boolean;
   maxSeats: number;
   hostClientId: string;
@@ -53,21 +61,126 @@ interface GameRoom {
   timeline: DeterministicTimeline;
 }
 
+export interface AuthoritativeServerOptions {
+  host?: string;
+  staticDir?: string;
+}
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2'
+};
+
 function genId(prefix: string): string {
   return `${prefix}_${randomBytes(3).toString('hex').toUpperCase()}`;
 }
 
-export function createAuthoritativeServer(port = 8787) {
-  const wss = new WebSocketServer({ port, host: '127.0.0.1' });
+function getDefaultStaticDir(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  return resolve(here, '../../client/dist');
+}
+
+export function createAuthoritativeServer(port = 8787, opts: AuthoritativeServerOptions = {}) {
+  const host = opts.host || process.env.HOST || '127.0.0.1';
+  const staticDir = opts.staticDir ?? getDefaultStaticDir();
+  const startedAt = Date.now();
+
   const clients = new Map<string, ClientSession>();
   const rooms = new Map<string, GameRoom>();
   const drafts = new Map<string, DraftPod>();
+
+  const handleHttpRequest = (req: IncomingMessage, res: ServerResponse) => {
+    const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const pathname = reqUrl.pathname;
+
+    if (pathname === '/health') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store'
+      });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          service: 'mind-sculptor',
+          rooms: rooms.size,
+          clients: clients.size,
+          uptimeSec: Math.floor((Date.now() - startedAt) / 1000)
+        })
+      );
+      return;
+    }
+
+    // Serve built Vite client bundle (SPA fallback) when dist exists
+    if (existsSync(staticDir)) {
+      const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+      const safeRel = normalize(rel).replace(/^(\.\.(\/|\\|$))+/, '');
+      let filePath = resolve(staticDir, safeRel);
+
+      if (!filePath.startsWith(resolve(staticDir))) {
+        res.writeHead(403);
+        res.end('Forbidden');
+        return;
+      }
+
+      if (!existsSync(filePath) || statSync(filePath).isDirectory()) {
+        filePath = resolve(staticDir, 'index.html');
+      }
+
+      if (existsSync(filePath) && !statSync(filePath).isDirectory()) {
+        const ext = extname(filePath).toLowerCase();
+        const mime = MIME_TYPES[ext] || 'application/octet-stream';
+        const isHashedAsset = pathname.startsWith('/assets/');
+        res.writeHead(200, {
+          'Content-Type': mime,
+          'Cache-Control': isHashedAsset ? 'public, max-age=31536000, immutable' : 'no-cache'
+        });
+        res.end(readFileSync(filePath));
+        return;
+      }
+    }
+
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Mind Sculptor Authoritative Server Online. Build @mind-sculptor/client to serve the web UI here.');
+  };
+
+  const httpServer = createServer(handleHttpRequest);
+  const wss = new WebSocketServer({ server: httpServer });
+  httpServer.listen(port, host);
 
   const send = (ws: WebSocket, msg: Record<string, unknown>) => {
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(msg));
     }
   };
+
+  const refreshTurnDeadlineIfNeeded = (room: GameRoom) => {
+    const st = room.timeline.getState();
+    if (room.turnTimerSec <= 0) {
+      room.turnDeadlineMs = null;
+      return;
+    }
+    if (
+      room.turnDeadlineMs === null ||
+      st.turnNumber !== room.lastTrackedTurn ||
+      st.activeSeat !== room.lastTrackedSeat
+    ) {
+      room.lastTrackedTurn = st.turnNumber;
+      room.lastTrackedSeat = st.activeSeat;
+      room.turnDeadlineMs = Date.now() + room.turnTimerSec * 1000;
+    }
+  };
+
+  const countOpenSeats = (room: GameRoom) => room.seats.filter(s => !s.clientId && !s.isAI).length;
 
   const getRoomsSummary = () =>
     Array.from(rooms.values()).map(r => ({
@@ -95,7 +208,9 @@ export function createAuthoritativeServer(port = 8787) {
   };
 
   const broadcastRoomState = (room: GameRoom) => {
+    refreshTurnDeadlineIfNeeded(room);
     const canonical = room.timeline.getState();
+    const openSeats = countOpenSeats(room);
 
     // Send per-seat sanitized state to each connected player!
     for (const seat of room.seats) {
@@ -105,6 +220,8 @@ export function createAuthoritativeServer(port = 8787) {
         send(client.ws, {
           type: 'STATE_SYNC',
           roomId: room.roomId,
+          turnDeadlineMs: room.turnDeadlineMs,
+          openSeats,
           state: sanitizeStateForViewer(canonical, seat.seatIdx)
         });
       }
@@ -116,7 +233,13 @@ export function createAuthoritativeServer(port = 8787) {
       for (const specId of room.spectatorIds) {
         const spec = clients.get(specId);
         if (spec) {
-          send(spec.ws, { type: 'STATE_SYNC', roomId: room.roomId, state: specView });
+          send(spec.ws, {
+            type: 'STATE_SYNC',
+            roomId: room.roomId,
+            turnDeadlineMs: room.turnDeadlineMs,
+            openSeats,
+            state: specView
+          });
         }
       }
     }
@@ -134,6 +257,34 @@ export function createAuthoritativeServer(port = 8787) {
       if (!action) break;
       room.timeline.dispatch(action);
     }
+  };
+
+  const assignClientToSeat = (room: GameRoom, session: ClientSession, seat: RoomSeatMeta) => {
+    room.spectatorIds.delete(session.id);
+    seat.clientId = session.id;
+    seat.name = session.name;
+    seat.connected = true;
+    seat.isAI = false;
+    const player = room.timeline.getState().players[seat.seatIdx];
+    if (player) {
+      player.name = session.name;
+      player.isAI = false;
+    }
+    session.roomId = room.roomId;
+    session.seatIdx = seat.seatIdx;
+
+    refreshTurnDeadlineIfNeeded(room);
+    send(session.ws, {
+      type: 'ROOM_JOINED',
+      roomId: room.roomId,
+      seatIdx: seat.seatIdx,
+      reconnectToken: seat.reconnectToken,
+      turnDeadlineMs: room.turnDeadlineMs,
+      openSeats: countOpenSeats(room),
+      state: sanitizeStateForViewer(room.timeline.getState(), seat.seatIdx)
+    });
+    broadcastRoomState(room);
+    broadcastLobbyList();
   };
 
   wss.on('connection', ws => {
@@ -192,12 +343,16 @@ export function createAuthoritativeServer(port = 8787) {
             connected: i === 0,
             isAI: false
           }));
+          const turnTimerSec = Number(msg.turnTimerSec) >= 0 ? Number(msg.turnTimerSec) : 120;
           const room: GameRoom = {
             roomId,
             name: String(msg.name || `${session.name}'s Table`).slice(0, 48),
             format,
             bracket: String(msg.bracket || 'Casual'),
-            turnTimerSec: Number(msg.turnTimerSec) || 120,
+            turnTimerSec: turnTimerSec || 120,
+            turnDeadlineMs: (turnTimerSec || 120) > 0 ? Date.now() + (turnTimerSec || 120) * 1000 : null,
+            lastTrackedTurn: init.turnNumber,
+            lastTrackedSeat: init.activeSeat,
             allowSpectators: msg.allowSpectators !== false,
             maxSeats: rules.maxSeats,
             hostClientId: session.id,
@@ -214,6 +369,8 @@ export function createAuthoritativeServer(port = 8787) {
             roomId,
             seatIdx: 0,
             reconnectToken: seats[0].reconnectToken,
+            turnDeadlineMs: room.turnDeadlineMs,
+            openSeats: countOpenSeats(room),
             state: sanitizeStateForViewer(room.timeline.getState(), 0)
           });
           broadcastLobbyList();
@@ -231,22 +388,45 @@ export function createAuthoritativeServer(port = 8787) {
             send(ws, { type: 'ERROR', message: 'Room is full (you can spectate instead).' });
             return;
           }
-          openSeat.clientId = session.id;
-          openSeat.name = session.name;
-          openSeat.connected = true;
-          room.timeline.getState().players[openSeat.seatIdx].name = session.name;
-          session.roomId = room.roomId;
-          session.seatIdx = openSeat.seatIdx;
+          assignClientToSeat(room, session, openSeat);
+          break;
+        }
 
-          send(ws, {
-            type: 'ROOM_JOINED',
-            roomId: room.roomId,
-            seatIdx: openSeat.seatIdx,
-            reconnectToken: openSeat.reconnectToken,
-            state: sanitizeStateForViewer(room.timeline.getState(), openSeat.seatIdx)
-          });
-          broadcastRoomState(room);
-          broadcastLobbyList();
+        case 'JOIN_OR_RECONNECT': {
+          const room = rooms.get(String(msg.roomId || ''));
+          if (!room) {
+            send(ws, { type: 'ERROR', message: `Room ${msg.roomId || ''} not found.` });
+            return;
+          }
+          const token = String(msg.reconnectToken || '');
+          if (token) {
+            const matchedSeat = room.seats.find(s => s.reconnectToken === token);
+            if (matchedSeat) {
+              assignClientToSeat(room, session, matchedSeat);
+              return;
+            }
+          }
+          const openSeat = room.seats.find(s => !s.clientId && !s.isAI);
+          if (openSeat) {
+            assignClientToSeat(room, session, openSeat);
+            return;
+          }
+          if (room.allowSpectators) {
+            room.spectatorIds.add(session.id);
+            session.roomId = room.roomId;
+            session.seatIdx = null;
+            refreshTurnDeadlineIfNeeded(room);
+            send(ws, {
+              type: 'ROOM_JOINED',
+              roomId: room.roomId,
+              seatIdx: null,
+              turnDeadlineMs: room.turnDeadlineMs,
+              openSeats: countOpenSeats(room),
+              state: sanitizeStateForViewer(room.timeline.getState(), null)
+            });
+            return;
+          }
+          send(ws, { type: 'ERROR', message: 'Room is full and spectators are disabled.' });
           break;
         }
 
@@ -259,12 +439,40 @@ export function createAuthoritativeServer(port = 8787) {
           room.spectatorIds.add(session.id);
           session.roomId = room.roomId;
           session.seatIdx = null;
+          refreshTurnDeadlineIfNeeded(room);
           send(ws, {
             type: 'ROOM_JOINED',
             roomId: room.roomId,
             seatIdx: null,
+            turnDeadlineMs: room.turnDeadlineMs,
+            openSeats: countOpenSeats(room),
             state: sanitizeStateForViewer(room.timeline.getState(), null)
           });
+          break;
+        }
+
+        case 'CLAIM_SEAT': {
+          const room = rooms.get(String(msg.roomId || session.roomId || ''));
+          if (!room) {
+            send(ws, { type: 'ERROR', message: 'Room not found.' });
+            return;
+          }
+          if (session.seatIdx !== null) {
+            send(ws, { type: 'NOTICE', message: `You are already seated at Seat ${session.seatIdx + 1}.` });
+            return;
+          }
+          const requestedIdx = typeof msg.seatIdx === 'number' ? msg.seatIdx : null;
+          const targetSeat =
+            requestedIdx !== null
+              ? room.seats[requestedIdx] && !room.seats[requestedIdx].clientId && !room.seats[requestedIdx].isAI
+                ? room.seats[requestedIdx]
+                : null
+              : room.seats.find(s => !s.clientId && !s.isAI) || null;
+          if (!targetSeat) {
+            send(ws, { type: 'ERROR', message: 'No open seat available to claim right now.' });
+            return;
+          }
+          assignClientToSeat(room, session, targetSeat);
           break;
         }
 
@@ -276,21 +484,7 @@ export function createAuthoritativeServer(port = 8787) {
             send(ws, { type: 'ERROR', message: 'Invalid reconnect token.' });
             return;
           }
-          seat.clientId = session.id;
-          seat.connected = true;
-          seat.isAI = false;
-          room.timeline.getState().players[seat.seatIdx].isAI = false;
-          session.roomId = room.roomId;
-          session.seatIdx = seat.seatIdx;
-
-          send(ws, {
-            type: 'ROOM_JOINED',
-            roomId: room.roomId,
-            seatIdx: seat.seatIdx,
-            reconnectToken: seat.reconnectToken,
-            state: sanitizeStateForViewer(room.timeline.getState(), seat.seatIdx)
-          });
-          broadcastRoomState(room);
+          assignClientToSeat(room, session, seat);
           break;
         }
 
@@ -373,6 +567,7 @@ export function createAuthoritativeServer(port = 8787) {
             seat.connected = false;
             seat.clientId = null;
           }
+          broadcastRoomState(room);
           broadcastLobbyList();
         }
       }
@@ -380,15 +575,20 @@ export function createAuthoritativeServer(port = 8787) {
   });
 
   return {
+    httpServer,
     wss,
     rooms,
     drafts,
     close: () =>
-      new Promise<void>(resolve => {
+      new Promise<void>(resolveClose => {
         for (const ws of wss.clients) {
-          try { ws.terminate(); } catch {}
+          try {
+            ws.terminate();
+          } catch {}
         }
-        wss.close(() => resolve());
+        wss.close(() => {
+          httpServer.close(() => resolveClose());
+        });
       })
   };
 }

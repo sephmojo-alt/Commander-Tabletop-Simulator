@@ -9,6 +9,7 @@
   "scripts": {
     "dev:client": "npm --workspace=@mind-sculptor/client run dev",
     "dev:server": "npm --workspace=@mind-sculptor/server run dev",
+    "start": "npm --workspace=@mind-sculptor/server run start",
     "test": "npm --workspace=@mind-sculptor/engine run test && npm --workspace=@mind-sculptor/server run test",
     "test:engine": "npm --workspace=@mind-sculptor/engine run test",
     "test:server": "npm --workspace=@mind-sculptor/server run test",

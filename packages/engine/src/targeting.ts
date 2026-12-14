@@ -7,6 +7,7 @@ import { checkAttackLegality, checkBlockLegality } from './combat.js';
 import { compileCardDSL } from './dsl/compiler.js';
 import { canPayManaCost, createEmptyManaPool, parseManaCost } from './state.js';
 import type {
+  ActivatedAbilitySpec,
   GameState,
   ManaPool,
   ManaType,
@@ -161,16 +162,21 @@ export function getLegalTargetsForRequirement(
 export function getLegalTargetsForCard(
   state: GameState,
   casterSeat: number,
-  cardId: string
+  cardId: string,
+  chosenModeIdx?: number
 ): { requiresTarget: boolean; requirement?: TargetRequirementKind; targets: TargetRef[] } {
   const card = state.cards[cardId];
   if (!card) return { requiresTarget: false, targets: [] };
   const dsl = compileCardDSL(card);
-  if (!dsl.targetRequirement) return { requiresTarget: false, targets: [] };
+  const req =
+    chosenModeIdx !== undefined && dsl.modalOptions?.[chosenModeIdx]
+      ? dsl.modalOptions[chosenModeIdx].targetRequirement
+      : dsl.targetRequirement;
+  if (!req) return { requiresTarget: false, targets: [] };
   return {
     requiresTarget: true,
-    requirement: dsl.targetRequirement,
-    targets: getLegalTargetsForRequirement(state, casterSeat, dsl.targetRequirement)
+    requirement: req,
+    targets: getLegalTargetsForRequirement(state, casterSeat, req)
   };
 }
 
@@ -211,8 +217,14 @@ export function getPlayableHandCardIds(state: GameState, seatIdx: number): strin
     const plan = computeAutoTapPlan(state, seatIdx, cost);
     if (plan === null) continue;
 
-    // If spell requires a target, at least 1 legal target must exist!
-    if (dsl.targetRequirement) {
+    // If modal spell, at least one mode must be legally castable; otherwise check single targetRequirement
+    if (dsl.modalOptions && dsl.modalOptions.length > 0) {
+      const anyLegalMode = dsl.modalOptions.some(m => {
+        if (!m.targetRequirement) return true;
+        return getLegalTargetsForRequirement(state, seatIdx, m.targetRequirement).length > 0;
+      });
+      if (!anyLegalMode) continue;
+    } else if (dsl.targetRequirement) {
       const legalTargets = getLegalTargetsForRequirement(state, seatIdx, dsl.targetRequirement);
       if (legalTargets.length === 0) continue;
     }
@@ -221,6 +233,99 @@ export function getPlayableHandCardIds(state: GameState, seatIdx: number): strin
   }
 
   return playable;
+}
+
+export interface ActivatableAbilityStatus {
+  ability: ActivatedAbilitySpec;
+  canActivate: boolean;
+  reason?: string;
+  legalTargets: TargetRef[];
+}
+
+/**
+ * Lists non-mana activated abilities on a battlefield permanent owned/controlled by `seatIdx`
+ * (Equip, Planeswalker Loyalty, Fetchlands, Treasure/Clue/Food, Generic) along with activation readiness!
+ */
+export function getActivatableAbilities(
+  state: GameState,
+  seatIdx: number,
+  cardId: string
+): ActivatableAbilityStatus[] {
+  const card = state.cards[cardId];
+  const player = state.players[seatIdx];
+  if (!card || !player || card.zone !== 'battlefield' || card.controllerSeat !== seatIdx) return [];
+  const d = state.derived.byCardId[cardId];
+  if (d?.abilitiesRemoved) return [];
+
+  const isOwnTurn = state.activeSeat === seatIdx;
+  const isMain = state.step === 'MAIN_1' || state.step === 'MAIN_2';
+  const stackEmpty = state.stack.length === 0;
+  const canSorcery = isOwnTurn && isMain && stackEmpty;
+  const hasPriority = state.priority.holderSeat === seatIdx;
+
+  const dsl = compileCardDSL(card);
+  const results: ActivatableAbilityStatus[] = [];
+
+  for (const ab of dsl.activatedAbilities) {
+    if (ab.isManaAbility && ab.kind !== 'SAC_MANA') continue;
+
+    let canActivate = true;
+    let reason: string | undefined;
+
+    if (!hasPriority && ab.kind !== 'SAC_MANA') {
+      canActivate = false;
+      reason = 'Need priority';
+    }
+    if (canActivate && ab.tapCost && card.tapped) {
+      canActivate = false;
+      reason = 'Already tapped';
+    }
+    if (canActivate && (ab.kind === 'EQUIP' || ab.kind === 'LOYALTY') && !canSorcery) {
+      canActivate = false;
+      reason = 'Sorcery speed only';
+    }
+    if (canActivate && ab.kind === 'LOYALTY') {
+      if (card.loyaltyUsedThisTurn) {
+        canActivate = false;
+        reason = 'Already activated this turn';
+      } else {
+        const curLoy = card.counters.Loyalty ?? d?.loyalty ?? 0;
+        if (curLoy + (ab.loyaltyDelta || 0) < 0) {
+          canActivate = false;
+          reason = `Need ${Math.abs(ab.loyaltyDelta || 0)} loyalty`;
+        }
+      }
+    }
+    if (canActivate && ab.manaCost) {
+      const plan = computeAutoTapPlan(state, seatIdx, parseManaCost(ab.manaCost));
+      if (plan === null) {
+        canActivate = false;
+        reason = `Need ${ab.manaCost}`;
+      }
+    }
+
+    let legalTargets: TargetRef[] = [];
+    if (ab.kind === 'EQUIP') {
+      // Equip only targets creatures you control!
+      legalTargets = getLegalTargetsForRequirement(state, seatIdx, 'creature').filter(
+        t => t.seatIdx === seatIdx && t.id !== cardId
+      );
+      if (canActivate && legalTargets.length === 0) {
+        canActivate = false;
+        reason = 'No creature to equip';
+      }
+    } else if (ab.requiresTarget) {
+      legalTargets = getLegalTargetsForRequirement(state, seatIdx, ab.requiresTarget);
+      if (canActivate && legalTargets.length === 0) {
+        canActivate = false;
+        reason = 'No legal targets';
+      }
+    }
+
+    results.push({ ability: ab, canActivate, reason, legalTargets });
+  }
+
+  return results;
 }
 
 export function getLegalAttackerIds(state: GameState, seatIdx: number): string[] {

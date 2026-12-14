@@ -1,5 +1,13 @@
 import React, { useState } from 'react';
-import type { CardObject, GameAction, GameState, QuickEffectSpec, TargetRef } from '@mind-sculptor/engine';
+import {
+  getActivatableAbilities,
+  type ActivatableAbilityStatus,
+  type CardObject,
+  type GameAction,
+  type GameState,
+  type QuickEffectSpec,
+  type TargetRef
+} from '@mind-sculptor/engine';
 
 interface RightRailProps {
   state: GameState;
@@ -8,6 +16,8 @@ interface RightRailProps {
   hoveredStackId: string | null;
   validTargetStackIds: Set<string>;
   onSelectTarget?: (target: TargetRef) => void;
+  onActivateAbility?: (card: CardObject, status: ActivatableAbilityStatus) => void;
+  onOpenPrompt?: (promptId: string) => void;
   onHoverStack: (id: string | null) => void;
   onDispatch: (action: GameAction) => void;
   onReportBug: (card?: CardObject) => void;
@@ -20,6 +30,8 @@ export const RightRail: React.FC<RightRailProps> = ({
   hoveredStackId,
   validTargetStackIds,
   onSelectTarget,
+  onActivateAbility,
+  onOpenPrompt,
   onHoverStack,
   onDispatch,
   onReportBug
@@ -29,6 +41,10 @@ export const RightRail: React.FC<RightRailProps> = ({
   // Resolve live card object from state if still present so derived layers refresh live!
   const liveCard = inspectedCard ? (state.cards[inspectedCard.id] || inspectedCard) : null;
   const liveDerived = liveCard ? state.derived.byCardId[liveCard.id] : undefined;
+  const liveAbilities =
+    liveCard && liveCard.zone === 'battlefield' && liveCard.controllerSeat === activeControlSeat
+      ? getActivatableAbilities(state, activeControlSeat, liveCard.id)
+      : [];
   const yieldedKeys = state.priority.yieldedTriggerKeys[activeControlSeat] || [];
 
   const runQuickEffect = (seatIdx: number, qe: QuickEffectSpec) => {
@@ -109,6 +125,32 @@ export const RightRail: React.FC<RightRailProps> = ({
             </div>
           </div>
         )}
+        {liveAbilities.length > 0 && liveCard && onActivateAbility && (
+          <div className="inspector-abilities">
+            {liveAbilities.map(st => {
+              const ab = st.ability;
+              const icon =
+                ab.kind === 'EQUIP' ? '⚔️' :
+                ab.kind === 'LOYALTY' ? '💎' :
+                ab.kind === 'FETCH_LAND' ? '🗺️' :
+                ab.kind === 'SAC_MANA' ? '💰' :
+                ab.kind === 'SAC_DRAW' ? '🔍' :
+                ab.kind === 'SAC_GAIN_LIFE' ? '🍎' : '⚡';
+              return (
+                <button
+                  key={ab.actIdx}
+                  type="button"
+                  className={st.canActivate ? 'primary' : ''}
+                  disabled={!st.canActivate}
+                  title={st.reason || ab.effectText}
+                  onClick={() => onActivateAbility(liveCard, st)}
+                >
+                  {icon} {ab.label || ab.costText}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* 2. Engine Prompts (CR 616.1 Replacement Choice, CR 704.5j Legend Rule, Rollback Vote) */}
@@ -170,6 +212,32 @@ export const RightRail: React.FC<RightRailProps> = ({
                         Decline
                       </button>
                     </div>
+                  </>
+                )}
+                {pr.kind === 'SCRY_SURVEIL' && (
+                  <>
+                    <strong>🔮 {pr.mode === 'surveil' ? 'Surveil' : 'Scry'} {pr.cardIds.length} ({pr.sourceName})</strong>
+                    <div className="stack-oracle">Seat {pr.seatIdx + 1} choosing Top / Bottom{pr.mode === 'surveil' ? ' / Graveyard' : ''}.</div>
+                    {pr.seatIdx === activeControlSeat && onOpenPrompt && (
+                      <div className="row-actions">
+                        <button type="button" className="primary" onClick={() => onOpenPrompt(pr.id)}>
+                          Open {pr.mode === 'surveil' ? 'Surveil' : 'Scry'}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+                {pr.kind === 'TUTOR_LIBRARY' && (
+                  <>
+                    <strong>🗺️ Search Library ({pr.sourceName})</strong>
+                    <div className="stack-oracle">Seat {pr.seatIdx + 1} tutoring to {pr.destination} ({pr.cardIds.length} matches).</div>
+                    {pr.seatIdx === activeControlSeat && onOpenPrompt && (
+                      <div className="row-actions">
+                        <button type="button" className="primary" onClick={() => onOpenPrompt(pr.id)}>
+                          Open Library Search
+                        </button>
+                      </div>
+                    )}
                   </>
                 )}
               </div>

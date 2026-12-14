@@ -2,12 +2,15 @@ import React, { useState } from 'react';
 import {
   compileCardDSL,
   extractKeywordsFromClause,
+  getLegalTargetsForRequirement,
   parsePtModString,
   validateDeckLegality,
   type CardObject,
+  type EnginePrompt,
   type GameAction,
   type GameState,
   type LegalityReport,
+  type ModalSpellOption,
   type ZoneId
 } from '@mind-sculptor/engine';
 import {
@@ -425,6 +428,242 @@ export const BugReporterModal: React.FC<{
             Copy Bug Bundle JSON
           </button>
           <button type="button" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const ScrySurveilModal: React.FC<{
+  state: GameState;
+  prompt: Extract<EnginePrompt, { kind: 'SCRY_SURVEIL' }>;
+  onDispatch: (a: GameAction) => void;
+  onInspect: (c: CardObject) => void;
+  onClose: () => void;
+}> = ({ state, prompt, onDispatch, onInspect, onClose }) => {
+  const [destById, setDestById] = useState<Record<string, 'top' | 'bottom' | 'graveyard'>>(() => {
+    const init: Record<string, 'top' | 'bottom' | 'graveyard'> = {};
+    for (const id of prompt.cardIds) init[id] = 'top';
+    return init;
+  });
+
+  const isSurveil = prompt.mode === 'surveil';
+  const cards = prompt.cardIds.map(id => state.cards[id]).filter(Boolean);
+
+  const confirm = () => {
+    const topIds: string[] = [];
+    const bottomIds: string[] = [];
+    const graveyardIds: string[] = [];
+    for (const id of prompt.cardIds) {
+      const dest = destById[id] || 'top';
+      if (dest === 'top') topIds.push(id);
+      else if (dest === 'bottom') bottomIds.push(id);
+      else graveyardIds.push(id);
+    }
+    onDispatch({
+      type: 'RESOLVE_SCRY_SURVEIL',
+      seatIdx: prompt.seatIdx,
+      promptId: prompt.id,
+      topIds,
+      bottomIds,
+      graveyardIds
+    });
+    onClose();
+  };
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-card" style={{ maxWidth: 640 }} onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>🔮 {isSurveil ? 'Surveil' : 'Scry'} {prompt.cardIds.length} &mdash; {prompt.sourceName}</h3>
+          <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
+        </div>
+        <div className="modal-body">
+          <p style={{ fontSize: 11.5, color: 'var(--muted)', margin: 0 }}>
+            Choose where to place each looked-at card{prompt.thenDraw ? ` (you will then draw ${prompt.thenDraw} card${prompt.thenDraw > 1 ? 's' : ''})` : ''}:
+          </p>
+          <div className="scry-grid">
+            {cards.map(c => {
+              const dest = destById[c.id] || 'top';
+              return (
+                <div key={c.id} className="scry-card-item" onMouseEnter={() => onInspect(c)}>
+                  {c.img ? (
+                    <img className="scry-art" src={c.img} alt={c.name} />
+                  ) : (
+                    <div className="scry-art-fallback">
+                      <strong>{c.name}</strong>
+                      <span>{c.manaCost}</span>
+                      <span style={{ fontSize: 10, color: 'var(--muted)' }}>{c.typeLine}</span>
+                    </div>
+                  )}
+                  <div style={{ fontWeight: 700, fontSize: 12, textAlign: 'center' }}>{c.name}</div>
+                  <div className="lobby-row" style={{ justifyContent: 'center' }}>
+                    <button
+                      type="button"
+                      className={dest === 'top' ? 'primary' : ''}
+                      onClick={() => setDestById(prev => ({ ...prev, [c.id]: 'top' }))}
+                    >
+                      ⬆ Top
+                    </button>
+                    <button
+                      type="button"
+                      className={dest === 'bottom' ? 'warn' : ''}
+                      onClick={() => setDestById(prev => ({ ...prev, [c.id]: 'bottom' }))}
+                    >
+                      ⬇ Bottom
+                    </button>
+                    {isSurveil && (
+                      <button
+                        type="button"
+                        className={dest === 'graveyard' ? 'danger' : ''}
+                        onClick={() => setDestById(prev => ({ ...prev, [c.id]: 'graveyard' }))}
+                      >
+                        ☠ GY
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <div className="modal-foot">
+          <button type="button" className="success" onClick={confirm}>
+            Confirm {isSurveil ? 'Surveil' : 'Scry'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const TutorLibraryModal: React.FC<{
+  state: GameState;
+  prompt: Extract<EnginePrompt, { kind: 'TUTOR_LIBRARY' }>;
+  onDispatch: (a: GameAction) => void;
+  onInspect: (c: CardObject) => void;
+  onClose: () => void;
+}> = ({ state, prompt, onDispatch, onInspect, onClose }) => {
+  const [query, setQuery] = useState('');
+  const candidates = prompt.cardIds
+    .map(id => state.cards[id])
+    .filter(Boolean)
+    .filter(
+      c =>
+        !query.trim() ||
+        c.name.toLowerCase().includes(query.toLowerCase()) ||
+        c.typeLine.toLowerCase().includes(query.toLowerCase())
+    );
+
+  const pick = (choiceId: string) => {
+    onDispatch({
+      type: 'RESOLVE_PROMPT',
+      seatIdx: prompt.seatIdx,
+      promptId: prompt.id,
+      choice: choiceId
+    });
+    onClose();
+  };
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-card" style={{ maxWidth: 640 }} onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>🗺️ Search Library &mdash; {prompt.sourceName}</h3>
+          <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
+        </div>
+        <div className="lobby-row" style={{ justifyContent: 'space-between' }}>
+          <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+            Destination: <strong style={{ color: '#f8fafc' }}>{prompt.destination.toUpperCase()}</strong>
+            {prompt.tapped ? ' (tapped)' : ''}
+            {prompt.filterSubtypes?.length ? ` • Filter: ${prompt.filterSubtypes.join(' / ')}` : ''}
+          </span>
+          <span className="badge accent">{candidates.length} match(es)</span>
+        </div>
+        <input
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          placeholder="Filter matching library cards by name or type..."
+          autoFocus
+        />
+        <div className="modal-body">
+          {candidates.length === 0 ? (
+            <p style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'center' }}>
+              No matching cards found in library.
+            </p>
+          ) : (
+            candidates.map(c => (
+              <div
+                key={c.id}
+                className="lobby-row"
+                style={{ justifyContent: 'space-between', padding: '6px 10px', background: '#0b1220', borderRadius: 8 }}
+                onMouseEnter={() => onInspect(c)}
+              >
+                <div>
+                  <strong>{c.name}</strong>{' '}
+                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                    {c.manaCost} &bull; {c.typeLine}
+                  </span>
+                </div>
+                <button type="button" className="success" onClick={() => pick(c.id)}>
+                  Put to {prompt.destination === 'battlefield' ? 'Battlefield' : 'Hand'}
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+        <div className="modal-foot">
+          <button type="button" onClick={() => pick('NONE')}>
+            Fail to Find (Shuffle)
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const ModalSpellPickerModal: React.FC<{
+  state: GameState;
+  seatIdx: number;
+  card: CardObject;
+  options: ModalSpellOption[];
+  onPickMode: (modeIdx: number) => void;
+  onClose: () => void;
+}> = ({ state, seatIdx, card, options, onPickMode, onClose }) => {
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" style={{ maxWidth: 520 }} onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>✨ Choose Mode &mdash; {card.name} {card.manaCost}</h3>
+          <button type="button" onClick={onClose}>&times;</button>
+        </div>
+        <div className="modal-body">
+          {options.map(opt => {
+            const targets = opt.targetRequirement
+              ? getLegalTargetsForRequirement(state, seatIdx, opt.targetRequirement)
+              : null;
+            const hasTargets = targets === null || targets.length > 0;
+            return (
+              <button
+                key={opt.idx}
+                type="button"
+                className={hasTargets ? 'modal-option-btn' : 'modal-option-btn is-disabled'}
+                disabled={!hasTargets}
+                onClick={() => onPickMode(opt.idx)}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                  <strong>Mode {opt.idx + 1}</strong>
+                  {targets !== null && (
+                    <span className="badge">{targets.length} target{targets.length === 1 ? '' : 's'}</span>
+                  )}
+                </div>
+                <span style={{ fontSize: 12, color: '#e2e8f0', textAlign: 'left' }}>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="modal-foot">
+          <button type="button" onClick={onClose}>Cancel</button>
         </div>
       </div>
     </div>

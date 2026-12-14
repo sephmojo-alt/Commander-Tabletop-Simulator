@@ -11,6 +11,7 @@ export interface SbaEventRecord {
   seatIdx: number;
   cardId?: string;
   cardSnapshot?: CardObject;
+  attachedCardIds?: string[];
   destination?: 'graveyard' | 'exile';
   message: string;
 }
@@ -155,6 +156,13 @@ export function runSbaLoop(state: GameState): SbaLoopResult {
       const card = state.cards[item.cardId];
       if (!card || card.zone !== 'battlefield') continue;
       const snapshot = structuredClone(card);
+      // CR 603.10a: Capture Equipment/Auras attached to this permanent right before it leaves the battlefield!
+      const attachedCardIds: string[] = [];
+      for (const p of state.players) {
+        for (const bcid of p.zones.battlefield) {
+          if (state.cards[bcid]?.attachedTo === item.cardId) attachedCardIds.push(bcid);
+        }
+      }
 
       // Run CR 614 replacement pipeline (e.g. Rest in Peace exiles instead of graveyard!)
       const repRes = runReplacementPipeline(
@@ -201,6 +209,7 @@ export function runSbaLoop(state: GameState): SbaLoopResult {
         seatIdx: item.seatIdx,
         cardId: item.cardId,
         cardSnapshot: snapshot,
+        attachedCardIds,
         destination: finalDest,
         message: `${snapshot.name} (${item.reason}) -> ${finalDest}${finalDest === 'exile' ? ' (replaced)' : ''}.`
       });

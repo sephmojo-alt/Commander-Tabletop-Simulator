@@ -9,6 +9,7 @@ import type {
   CardObject,
   ContinuousEffectSpec,
   ManaType,
+  ModalSpellOption,
   QuickEffectSpec,
   ReplacementEffectSpec,
   SpellEffectSpec,
@@ -633,84 +634,33 @@ function parseReplacementEffects(cleanText: string): ReplacementEffectSpec[] {
   return reps;
 }
 
-function parseActivatedAbilities(cleanText: string, typeLine: string): ActivatedAbilitySpec[] {
-  const abilities: ActivatedAbilitySpec[] = [];
-  const lines = String(cleanText || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-
-  lines.forEach((line, idx) => {
-    const colonIdx = line.indexOf(':');
-    if (colonIdx <= 0) return;
-    const costText = line.slice(0, colonIdx).trim();
-    const effectText = line.slice(colonIdx + 1).trim();
-    if (/^(when|whenever|at the beginning)/i.test(costText)) return;
-
-    const tapCost = /\{T\}/i.test(costText);
-    const sacSelf = /sacrifice\s+(?:~|this\s+\w+)/i.test(costText);
-    const manaAddMatch = effectText.match(/^add\s+((?:\{[WUBRGC]\})+)/i);
-    const producesMana: ManaType[] = [];
-    if (manaAddMatch) {
-      const syms = manaAddMatch[1].match(/\{([WUBRGC])\}/gi) || [];
-      syms.forEach(s => {
-        const ch = s.slice(1, -1).toUpperCase() as ManaType;
-        producesMana.push(ch);
-      });
-    }
-    const isManaAbility = producesMana.length > 0 && !/target/i.test(effectText);
-    abilities.push({
-      actIdx: idx,
-      costText,
-      tapCost,
-      sacSelf,
-      isManaAbility,
-      producesMana: producesMana.length ? producesMana : undefined,
-      effectText
-    });
-  });
-
-  // Implicit basic land mana abilities (CR 305.6)
-  if (!abilities.some(a => a.isManaAbility)) {
-    const tl = String(typeLine || '');
-    const basicMap: Array<[RegExp, ManaType]> = [
-      [/\bPlains\b/i, 'W'],
-      [/\bIsland\b/i, 'U'],
-      [/\bSwamp\b/i, 'B'],
-      [/\bMountain\b/i, 'R'],
-      [/\bForest\b/i, 'G']
-    ];
-    basicMap.forEach(([re, mType], bIdx) => {
-      if (re.test(tl)) {
-        abilities.push({
-          actIdx: 100 + bIdx,
-          costText: '{T}',
-          tapCost: true,
-          sacSelf: false,
-          isManaAbility: true,
-          producesMana: [mType],
-          effectText: `Add {${mType}}.`
-        });
-      }
-    });
-  }
-
-  return abilities;
-}
-
-function parseSpellEffects(cleanText: string, typeLine: string): {
+function parseClauseSpellEffects(clause: string): {
   spellEffects: SpellEffectSpec[];
   targetRequirement?: TargetRequirementKind;
 } {
-  if (!/\b(instant|sorcery)\b/i.test(typeLine || '')) {
-    return { spellEffects: [] };
-  }
-
   const effects: SpellEffectSpec[] = [];
   let targetRequirement: TargetRequirementKind | undefined;
   const setTarget = (t: TargetRequirementKind) => {
     if (!targetRequirement) targetRequirement = t;
   };
 
-  const txt = String(cleanText || '').trim();
+  const txt = String(clause || '').trim();
   const low = txt.toLowerCase();
+
+  // 0. Scry / Surveil N (Opt, Preordain, Consider, Jace +2)
+  const scryMatch = txt.match(/\b(scry|surveil)\s+(\d+)\b/i);
+  if (scryMatch) {
+    effects.push({
+      kind: 'SCRY_SURVEIL',
+      scryMode: scryMatch[1].toLowerCase() === 'surveil' ? 'surveil' : 'scry',
+      count: parseInt(scryMatch[2], 10) || 1
+    });
+  }
+
+  // 0b. Library Tutor (Demonic Tutor, Diabolic Tutor, Mystical Tutor)
+  if (/search your library for a card, put that card into your hand/i.test(low)) {
+    effects.push({ kind: 'TUTOR_LIBRARY', tutorDest: 'hand' });
+  }
 
   // 1. Counter target spell / noncreature spell
   if (/\bcounter target noncreature spell\b/i.test(low)) {
@@ -748,6 +698,9 @@ function parseSpellEffects(cleanText: string, typeLine: string): {
   } else if (/\bdestroy target artifact or enchantment\b/i.test(low)) {
     setTarget('artifact_or_enchantment');
     effects.push({ kind: 'DESTROY', target: 'artifact_or_enchantment' });
+  } else if (/\bdestroy target artifact\b/i.test(low)) {
+    setTarget('artifact_or_enchantment');
+    effects.push({ kind: 'DESTROY', target: 'artifact_or_enchantment' });
   } else if (/\bdestroy target nonland permanent\b/i.test(low)) {
     setTarget('nonland_permanent');
     effects.push({ kind: 'DESTROY', target: 'nonland_permanent' });
@@ -756,7 +709,7 @@ function parseSpellEffects(cleanText: string, typeLine: string): {
     effects.push({ kind: 'DESTROY', target: 'permanent' });
   }
 
-  // 4. Bounce ("Return target creature / nonland permanent to its owner's hand")
+  // 4. Bounce
   if (/\breturn target creature to its owner's hand\b/i.test(low)) {
     setTarget('creature');
     effects.push({ kind: 'BOUNCE', target: 'creature' });
@@ -767,7 +720,7 @@ function parseSpellEffects(cleanText: string, typeLine: string): {
     effects.push({ kind: 'BOUNCE', target: 'all_creatures' });
   }
 
-  // 5. Direct Damage ("~ deals N damage to any target / target creature / each creature / each opponent")
+  // 5. Direct Damage
   const dmgAny = txt.match(/deals\s+(\d+)\s+damage\s+to\s+any\s+target/i);
   const dmgCpw = txt.match(/deals\s+(\d+)\s+damage\s+to\s+target\s+creature\s+or\s+planeswalker/i);
   const dmgCre = txt.match(/deals\s+(\d+)\s+damage\s+to\s+target\s+creature\b/i);
@@ -792,7 +745,7 @@ function parseSpellEffects(cleanText: string, typeLine: string): {
     effects.push({ kind: 'DEAL_DAMAGE', target: 'each_opponent', amount: parseInt(dmgEachOpp[1], 10) });
   }
 
-  // 6. Pump Until End of Turn ("Target creature gets +3/+3 until end of turn" / "Creatures you control get +3/+3 and gain trample")
+  // 6. Pump Until End of Turn
   const pumpTarget = txt.match(/target\s+creature\s+gets\s+([+-]\d+\/[+-]\d+)(?:[^.]*?\bgains?\s+([^.]+?))?\s+until\s+end\s+of\s+turn/i);
   const pumpTeam = txt.match(/creatures\s+you\s+control\s+get\s+([+-]\d+\/[+-]\d+)(?:[^.]*?\bgain\s+([^.]+?))?\s+until\s+end\s+of\s+turn/i);
   if (pumpTarget) {
@@ -818,7 +771,7 @@ function parseSpellEffects(cleanText: string, typeLine: string): {
     effects.push({ kind: 'RAMP_BASIC_LAND', count: 1, tapped: true, extraToHand: isCultivate });
   }
 
-  // 8. Draw cards / Life / Tokens on spell resolution
+  // 8. Draw / Life / Tokens
   const drawSpell = txt.match(/\b(?:you\s+|target\s+player\s+)?draws?\s+(a|an|one|two|three|four|five|six|seven|\d+)\s+cards?\b/i);
   if (drawSpell && !/\bif\b.*\bdraw\b/i.test(low)) {
     effects.push({ kind: 'DRAW', target: 'self', count: parseWordOrInt(drawSpell[1], 1) });
@@ -845,6 +798,248 @@ function parseSpellEffects(cleanText: string, typeLine: string): {
   }
 
   return { spellEffects: effects, targetRequirement };
+}
+
+function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: string): ActivatedAbilitySpec[] {
+  const abilities: ActivatedAbilitySpec[] = [];
+  const lines = String(cleanText || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const isPlaneswalker = /\bplaneswalker\b/i.test(typeLine || '');
+
+  lines.forEach((line, idx) => {
+    // 1. Equip {X}
+    const equipMatch = line.match(/^equip\s+((?:\{[^}]+\})+)/i);
+    if (equipMatch) {
+      abilities.push({
+        actIdx: idx,
+        kind: 'EQUIP',
+        label: `Equip ${equipMatch[1]}`,
+        costText: equipMatch[1],
+        manaCost: equipMatch[1],
+        tapCost: false,
+        sacSelf: false,
+        isManaAbility: false,
+        requiresTarget: 'creature',
+        effectText: `Attach ~ to target creature you control (${equipMatch[1]}).`
+      });
+      return;
+    }
+
+    // 2. Planeswalker Loyalty Abilities (+2: ..., 0: ..., −1: ..., -3: ...)
+    const loyMatch = isPlaneswalker ? line.match(/^([+−-]\d+|0)\s*:\s*(.+)$/) : null;
+    if (loyMatch) {
+      const rawDelta = loyMatch[1].replace('−', '-');
+      const loyaltyDelta = parseInt(rawDelta, 10) || 0;
+      const effectText = loyMatch[2].trim();
+      const parsedEff = parseClauseSpellEffects(effectText);
+      const signStr = loyaltyDelta > 0 ? `+${loyaltyDelta}` : `${loyaltyDelta}`;
+      abilities.push({
+        actIdx: idx,
+        kind: 'LOYALTY',
+        label: `[${signStr}] ${effectText.slice(0, 38)}${effectText.length > 38 ? '…' : ''}`,
+        costText: signStr,
+        tapCost: false,
+        sacSelf: false,
+        loyaltyDelta,
+        isManaAbility: false,
+        requiresTarget: parsedEff.targetRequirement,
+        spellEffects: parsedEff.spellEffects,
+        effectText
+      });
+      return;
+    }
+
+    const colonIdx = line.indexOf(':');
+    if (colonIdx <= 0) return;
+    const costText = line.slice(0, colonIdx).trim();
+    const effectText = line.slice(colonIdx + 1).trim();
+    if (/^(when|whenever|at the beginning)/i.test(costText)) return;
+
+    const tapCost = /\{T\}/i.test(costText);
+    const sacSelf = /sacrifice\s+(?:~|this\s+\w+)/i.test(costText);
+    const lifeMatch = costText.match(/pay\s+(\d+)\s+life/i);
+    const lifeCost = lifeMatch ? parseInt(lifeMatch[1], 10) : undefined;
+    const manaCostSyms = (costText.match(/\{(?:\d+|[WUBRGCX])\}/gi) || []).join('');
+
+    // 3. Fetchland ("{T}, Pay 1 life, Sacrifice ~: Search your library for an Island or Swamp card, put it onto the battlefield, then shuffle.")
+    const fetchMatch = effectText.match(/search your library for an?\s+(Plains|Island|Swamp|Mountain|Forest)(?:\s+or\s+(Plains|Island|Swamp|Mountain|Forest))?\s+card.*onto the battlefield/i);
+    if (sacSelf && fetchMatch) {
+      const subs = [fetchMatch[1], fetchMatch[2]].filter(Boolean) as string[];
+      abilities.push({
+        actIdx: idx,
+        kind: 'FETCH_LAND',
+        label: `Crack Fetch (${subs.join('/')})`,
+        costText,
+        manaCost: manaCostSyms || undefined,
+        tapCost,
+        sacSelf: true,
+        lifeCost,
+        isManaAbility: false,
+        fetchSubtypes: subs,
+        effectText
+      });
+      return;
+    }
+
+    // 4. Treasure / Any-Color Sacrifice Mana ("{T}, Sacrifice this artifact: Add one mana of any color")
+    if (sacSelf && /add one mana of any color/i.test(effectText)) {
+      abilities.push({
+        actIdx: idx,
+        kind: 'SAC_MANA',
+        label: 'Sacrifice for Any Mana',
+        costText,
+        tapCost,
+        sacSelf: true,
+        isManaAbility: true,
+        producesMana: ['C'],
+        effectText
+      });
+      return;
+    }
+
+    // 5. Clue / Food sacrifice abilities
+    if (sacSelf && /draw a card/i.test(effectText)) {
+      abilities.push({
+        actIdx: idx,
+        kind: 'SAC_DRAW',
+        label: `Sacrifice (${manaCostSyms || '0'}): Draw 1`,
+        costText,
+        manaCost: manaCostSyms || undefined,
+        tapCost,
+        sacSelf: true,
+        isManaAbility: false,
+        spellEffects: [{ kind: 'DRAW', count: 1 }],
+        effectText
+      });
+      return;
+    }
+    if (sacSelf && /gain (\d+) life/i.test(effectText)) {
+      const gAmt = parseInt(effectText.match(/gain (\d+) life/i)![1], 10) || 3;
+      abilities.push({
+        actIdx: idx,
+        kind: 'SAC_GAIN_LIFE',
+        label: `Sacrifice (${manaCostSyms || '0'}): +${gAmt} Life`,
+        costText,
+        manaCost: manaCostSyms || undefined,
+        tapCost,
+        sacSelf: true,
+        isManaAbility: false,
+        spellEffects: [{ kind: 'GAIN_LIFE', amount: gAmt }],
+        effectText
+      });
+      return;
+    }
+
+    // 6. Standard Mana Ability ("{T}: Add {G}" or "{T}: Add {C}{C}")
+    const manaAddMatch = effectText.match(/^add\s+((?:\{[WUBRGC]\})+)/i);
+    const producesMana: ManaType[] = [];
+    if (manaAddMatch) {
+      const syms = manaAddMatch[1].match(/\{([WUBRGC])\}/gi) || [];
+      syms.forEach(s => {
+        const ch = s.slice(1, -1).toUpperCase() as ManaType;
+        producesMana.push(ch);
+      });
+    }
+    const isManaAbility = producesMana.length > 0 && !/target/i.test(effectText);
+    const parsedGeneric = isManaAbility ? { spellEffects: [] } : parseClauseSpellEffects(effectText);
+    abilities.push({
+      actIdx: idx,
+      kind: isManaAbility ? 'MANA' : 'GENERIC',
+      label: isManaAbility ? `Add ${producesMana.map(m => `{${m}}`).join('')}` : `${costText}: ${effectText.slice(0, 36)}`,
+      costText,
+      manaCost: manaCostSyms || undefined,
+      tapCost,
+      sacSelf,
+      lifeCost,
+      isManaAbility,
+      producesMana: producesMana.length ? producesMana : undefined,
+      requiresTarget: parsedGeneric.targetRequirement,
+      spellEffects: parsedGeneric.spellEffects.length ? parsedGeneric.spellEffects : undefined,
+      effectText
+    });
+  });
+
+  // Implicit Treasure / Clue / Food token abilities when oracleText is empty
+  const lowName = String(cardName || '').trim().toLowerCase();
+  if (!abilities.length) {
+    if (lowName === 'treasure') {
+      abilities.push({
+        actIdx: 120, kind: 'SAC_MANA', label: 'Sacrifice Treasure (+1 Mana)',
+        costText: '{T}, Sacrifice Treasure', tapCost: true, sacSelf: true, isManaAbility: true, producesMana: ['C'], effectText: 'Add one mana of any color.'
+      });
+    } else if (lowName === 'clue') {
+      abilities.push({
+        actIdx: 121, kind: 'SAC_DRAW', label: 'Sacrifice Clue ({2}): Draw 1',
+        costText: '{2}, Sacrifice Clue', manaCost: '{2}', tapCost: false, sacSelf: true, isManaAbility: false, spellEffects: [{ kind: 'DRAW', count: 1 }], effectText: 'Draw a card.'
+      });
+    } else if (lowName === 'food') {
+      abilities.push({
+        actIdx: 122, kind: 'SAC_GAIN_LIFE', label: 'Sacrifice Food ({2}): +3 Life',
+        costText: '{2}, {T}, Sacrifice Food', manaCost: '{2}', tapCost: true, sacSelf: true, isManaAbility: false, spellEffects: [{ kind: 'GAIN_LIFE', amount: 3 }], effectText: 'You gain 3 life.'
+      });
+    }
+  }
+
+  // Implicit basic land mana abilities (CR 305.6)
+  if (!abilities.some(a => a.isManaAbility)) {
+    const tl = String(typeLine || '');
+    const basicMap: Array<[RegExp, ManaType]> = [
+      [/\bPlains\b/i, 'W'],
+      [/\bIsland\b/i, 'U'],
+      [/\bSwamp\b/i, 'B'],
+      [/\bMountain\b/i, 'R'],
+      [/\bForest\b/i, 'G']
+    ];
+    basicMap.forEach(([re, mType], bIdx) => {
+      if (re.test(tl)) {
+        abilities.push({
+          actIdx: 100 + bIdx,
+          kind: 'MANA',
+          label: `Tap for {${mType}}`,
+          costText: '{T}',
+          tapCost: true,
+          sacSelf: false,
+          isManaAbility: true,
+          producesMana: [mType],
+          effectText: `Add {${mType}}.`
+        });
+      }
+    });
+  }
+
+  return abilities;
+}
+
+function parseSpellEffects(cleanText: string, typeLine: string): {
+  spellEffects: SpellEffectSpec[];
+  modalOptions?: ModalSpellOption[];
+  targetRequirement?: TargetRequirementKind;
+} {
+  if (!/\b(instant|sorcery)\b/i.test(typeLine || '')) {
+    return { spellEffects: [] };
+  }
+
+  // Modal spells ("Choose one —\n• ...\n• ...") like Abrade, Boros Charm, Command cycles!
+  const lines = String(cleanText || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (/^choose one\b/i.test(lines[0] || '') && lines.some(l => l.startsWith('•'))) {
+    const modalOptions: ModalSpellOption[] = [];
+    lines.filter(l => l.startsWith('•')).forEach((bullet, idx) => {
+      const body = bullet.replace(/^•\s*/, '').trim();
+      const parsed = parseClauseSpellEffects(body);
+      if (parsed.spellEffects.length > 0) {
+        modalOptions.push({
+          idx,
+          label: body,
+          effect: parsed.spellEffects[0],
+          targetRequirement: parsed.targetRequirement
+        });
+      }
+    });
+    if (modalOptions.length >= 2) {
+      return { spellEffects: [], modalOptions };
+    }
+  }
+
+  return parseClauseSpellEffects(cleanText);
 }
 
 export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'oracleText' | 'keywords' | 'faces' | 'activeFaceIndex' | 'dsl'>): CardDSL {
@@ -928,7 +1123,7 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
     });
   }
 
-  const { spellEffects, targetRequirement } = parseSpellEffects(cleanText, activeType);
+  const { spellEffects, modalOptions, targetRequirement } = parseSpellEffects(cleanText, activeType);
 
   const dsl: CardDSL = {
     schemaVersion: 1,
@@ -938,8 +1133,9 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
     continuousEffects: parseStaticContinuousEffects(cleanText),
     replacementEffects: parseReplacementEffects(cleanText),
     triggers,
-    activatedAbilities: parseActivatedAbilities(cleanText, activeType),
+    activatedAbilities: parseActivatedAbilities(cleanText, activeType, activeName),
     spellEffects,
+    modalOptions,
     targetRequirement
   };
   dslCache.set(cacheKey, dsl);

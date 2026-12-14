@@ -1,14 +1,19 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  compileCardDSL,
   FORMAT_RULES,
+  getActivatableAbilities,
   getLegalAttackerIds,
   getLegalBlockerIds,
   getLegalTargetsForCard,
   getPlayableHandCardIds,
   TURN_STEPS,
+  type ActivatableAbilityStatus,
   type CardObject,
+  type Color,
   type GameFormat,
   type ManaType,
+  type ModalSpellOption,
   type StepId,
   type TargetRef,
   type ZoneId
@@ -19,11 +24,15 @@ import {
   BugReporterModal,
   DeckbuilderModal,
   LayersModal,
+  ModalSpellPickerModal,
   SandboxModal,
+  ScrySurveilModal,
+  TutorLibraryModal,
   ZoneDrawerModal
 } from './components/Modals.js';
 import { RightRail } from './components/RightRail.js';
 import { fetchScryfallCardByName } from './services/scryfall.js';
+import { isSoundEnabled, toggleSound } from './services/sound.js';
 import { useGameController } from './store/useGameController.js';
 
 const STEP_SHORT: Record<StepId, string> = {
@@ -57,12 +66,25 @@ export const App: React.FC = () => {
   const [hoveredStackId, setHoveredStackId] = useState<string | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; card: CardObject; seatIdx: number } | null>(null);
   const [modal, setModal] = useState<null | { kind: 'layers' | 'deck' | 'sandbox' | 'bug'; card?: CardObject } | { kind: 'zones'; seatIdx: number; tab: ZoneId }>(null);
-  const [pendingCast, setPendingCast] = useState<{ card: CardObject; targets: TargetRef[] } | null>(null);
+  const [pendingCast, setPendingCast] = useState<{ card: CardObject; targets: TargetRef[]; chosenModeIdx?: number } | null>(null);
+  const [pendingAbility, setPendingAbility] = useState<{ card: CardObject; abilityIdx: number; label: string; targets: TargetRef[] } | null>(null);
+  const [pendingModalSpell, setPendingModalSpell] = useState<{ card: CardObject; options: ModalSpellOption[] } | null>(null);
   const [pendingBlockerId, setPendingBlockerId] = useState<string | null>(null);
+  const [dismissedPromptIds, setDismissedPromptIds] = useState<Set<string>>(() => new Set());
+  const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [arrows, setArrows] = useState<ArrowLine[]>([]);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
 
   const state = ctrl.gameState;
+
+  // 1-second live countdown ticker for WS Turn Timers
+  useEffect(() => {
+    if (!ctrl.turnDeadlineMs) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [ctrl.turnDeadlineMs]);
 
   // Launch helper supporting 1-click Judge Ruling Sandbox presets
   const handleLaunchLocal = async (opts: {
@@ -94,6 +116,141 @@ export const App: React.FC = () => {
       await spawnPresetCard(0, 'Opalescence');
       await spawnPresetCard(0, 'Humility');
       ctrl.showToast('Loaded CR 613.6 Opalescence + Humility preset — inspect Humility!');
+    } else if (opts.preset === 'PLANESWALKER_EQUIP_FETCH') {
+      const mkFallback = (overrides: {
+        name: string;
+        typeLine: string;
+        manaCost?: string;
+        manaValue?: number;
+        oracleText?: string;
+        colors?: Color[];
+        basePower?: string;
+        baseToughness?: string;
+        baseLoyalty?: string;
+        counters?: Record<string, number>;
+        isToken?: boolean;
+      }) => ({
+        manaCost: '',
+        manaValue: 0,
+        oracleText: '',
+        colors: [] as Color[],
+        colorIdentity: [] as Color[],
+        basePower: '',
+        baseToughness: '',
+        baseLoyalty: '',
+        keywords: [] as string[],
+        img: '',
+        activeFaceIndex: 0,
+        isToken: false,
+        isCommander: false,
+        tapped: false,
+        summoningSick: false,
+        faceDown: false,
+        faceDownKind: '' as const,
+        counters: {} as Record<string, number>,
+        damage: 0,
+        attachedTo: null,
+        noUntap: false,
+        ptMod: '',
+        ...overrides
+      });
+      const spawnOrFallback = async (
+        seat: number,
+        zone: ZoneId,
+        fallback: ReturnType<typeof mkFallback>
+      ) => {
+        const fetched = fallback.isToken ? null : await fetchScryfallCardByName(fallback.name);
+        const tpl = fetched
+          ? {
+              ...fetched,
+              counters: fallback.counters && Object.keys(fallback.counters).length ? fallback.counters : fetched.counters
+            }
+          : fallback;
+        ctrl.dispatch({ type: 'SPAWN_SANDBOX_CARD', seatIdx: seat, targetSeat: seat, zone, card: tpl });
+      };
+
+      // Seat 0 Library (8 cards: enough for Skullclamp + Polluted Delta + Jace 0 + Consider!)
+      await spawnOrFallback(0, 'library', mkFallback({ name: 'Forest', typeLine: 'Basic Land — Forest', oracleText: '({T}: Add {G}.)' }));
+      await spawnOrFallback(0, 'library', mkFallback({ name: 'Mountain', typeLine: 'Basic Land — Mountain', oracleText: '({T}: Add {R}.)' }));
+      await spawnOrFallback(0, 'library', mkFallback({ name: 'Watery Grave', typeLine: 'Land — Island Swamp', oracleText: '({T}: Add {U} or {B}.)' }));
+      await spawnOrFallback(0, 'library', mkFallback({ name: 'Island', typeLine: 'Basic Land — Island', oracleText: '({T}: Add {U}.)' }));
+      await spawnOrFallback(0, 'library', mkFallback({ name: 'Counterspell', manaCost: '{U}{U}', manaValue: 2, typeLine: 'Instant', colors: ['U'], oracleText: 'Counter target spell.' }));
+      await spawnOrFallback(0, 'library', mkFallback({ name: 'Ponder', manaCost: '{U}', manaValue: 1, typeLine: 'Sorcery', colors: ['U'], oracleText: 'Look at the top three cards of your library, then put them back in any order. You may shuffle. Draw a card.' }));
+      await spawnOrFallback(0, 'library', mkFallback({ name: 'Brainstorm', manaCost: '{U}', manaValue: 1, typeLine: 'Instant', colors: ['U'], oracleText: 'Draw three cards, then put two cards from your hand on top of your library in any order.' }));
+      await spawnOrFallback(0, 'library', mkFallback({ name: 'Lightning Bolt', manaCost: '{R}', manaValue: 1, typeLine: 'Instant', colors: ['R'], oracleText: 'Lightning Bolt deals 3 damage to any target.' }));
+
+      // Seat 0 Battlefield: Jace, Skullclamp, 1/1 Soldier, Polluted Delta, Lands
+      await spawnOrFallback(0, 'battlefield', mkFallback({ name: 'Mountain', typeLine: 'Basic Land — Mountain', oracleText: '({T}: Add {R}.)' }));
+      await spawnOrFallback(0, 'battlefield', mkFallback({ name: 'Mountain', typeLine: 'Basic Land — Mountain', oracleText: '({T}: Add {R}.)' }));
+      await spawnOrFallback(0, 'battlefield', mkFallback({ name: 'Island', typeLine: 'Basic Land — Island', oracleText: '({T}: Add {U}.)' }));
+      await spawnOrFallback(0, 'battlefield', mkFallback({ name: 'Island', typeLine: 'Basic Land — Island', oracleText: '({T}: Add {U}.)' }));
+      await spawnOrFallback(0, 'battlefield', mkFallback({
+        name: 'Polluted Delta',
+        typeLine: 'Land',
+        oracleText: '{T}, Pay 1 life, Sacrifice Polluted Delta: Search your library for an Island or Swamp card, put it onto the battlefield, then shuffle.'
+      }));
+      await spawnOrFallback(0, 'battlefield', mkFallback({
+        name: 'Skullclamp',
+        manaCost: '{1}',
+        manaValue: 1,
+        typeLine: 'Artifact — Equipment',
+        oracleText: 'Equipped creature gets +1/-1.\nWhenever equipped creature dies, draw two cards.\nEquip {1}'
+      }));
+      await spawnOrFallback(0, 'battlefield', mkFallback({
+        name: 'Soldier',
+        typeLine: 'Token Creature — Soldier',
+        basePower: '1',
+        baseToughness: '1',
+        isToken: true
+      }));
+      await spawnOrFallback(0, 'battlefield', mkFallback({
+        name: 'Jace, the Mind Sculptor',
+        manaCost: '{2}{U}{U}',
+        manaValue: 4,
+        typeLine: 'Legendary Planeswalker — Jace',
+        colors: ['U'],
+        baseLoyalty: '3',
+        counters: { Loyalty: 3 },
+        oracleText: '+2: Look at the top card of target player\'s library.\n0: Draw three cards, then put two cards from your hand on top of your library in any order.\n−1: Return target creature to its owner\'s hand.\n−12: Exile all cards from target player\'s library.'
+      }));
+
+      // Seat 0 Hand: Modal Abrade + Surveil Consider
+      await spawnOrFallback(0, 'hand', mkFallback({
+        name: 'Abrade',
+        manaCost: '{1}{R}',
+        manaValue: 2,
+        typeLine: 'Instant',
+        colors: ['R'],
+        oracleText: 'Choose one —\n• Abrade deals 3 damage to target creature.\n• Destroy target artifact.'
+      }));
+      await spawnOrFallback(0, 'hand', mkFallback({
+        name: 'Consider',
+        manaCost: '{U}',
+        manaValue: 1,
+        typeLine: 'Instant',
+        colors: ['U'],
+        oracleText: 'Surveil 1.\nDraw a card.'
+      }));
+
+      // Seat 1 Battlefield: Hill Giant (3/3) + Sol Ring (targets for Abrade & Jace -1!)
+      await spawnOrFallback(1, 'battlefield', mkFallback({
+        name: 'Hill Giant',
+        manaCost: '{3}{R}',
+        manaValue: 4,
+        typeLine: 'Creature — Giant',
+        colors: ['R'],
+        basePower: '3',
+        baseToughness: '3'
+      }));
+      await spawnOrFallback(1, 'battlefield', mkFallback({
+        name: 'Sol Ring',
+        manaCost: '{1}',
+        manaValue: 1,
+        typeLine: 'Artifact',
+        oracleText: '{T}: Add {C}{C}.'
+      }));
+
+      ctrl.showToast('Loaded Planeswalker, Equip & Fetchland preset — inspect Skullclamp, Polluted Delta, or Jace, or cast Abrade / Consider!');
     }
   };
 
@@ -168,6 +325,8 @@ export const App: React.FC = () => {
         setCtxMenu(null);
         setModal(null);
         setPendingCast(null);
+        setPendingAbility(null);
+        setPendingModalSpell(null);
         setPendingBlockerId(null);
         return;
       }
@@ -292,6 +451,12 @@ export const App: React.FC = () => {
       else if (t.kind === 'player' && t.seatIdx !== undefined) validTargetPlayerSeats.add(t.seatIdx);
       else if (t.kind === 'stack' && t.id) validTargetStackIds.add(t.id);
     }
+  } else if (pendingAbility) {
+    for (const t of pendingAbility.targets) {
+      if (t.kind === 'card' && t.id) validTargetCardIds.add(t.id);
+      else if (t.kind === 'player' && t.seatIdx !== undefined) validTargetPlayerSeats.add(t.seatIdx);
+      else if (t.kind === 'stack' && t.id) validTargetStackIds.add(t.id);
+    }
   } else if (pendingBlockerId) {
     Object.values(state.combat.attackers)
       .filter(a => a.targetSeat === ctrl.activeControlSeat)
@@ -304,10 +469,21 @@ export const App: React.FC = () => {
         type: 'CAST_SPELL',
         seatIdx: ctrl.activeControlSeat,
         cardId: pendingCast.card.id,
+        chosenModeIdx: pendingCast.chosenModeIdx,
         targets: [target],
         autoTap: true
       });
       setPendingCast(null);
+    } else if (pendingAbility) {
+      ctrl.dispatch({
+        type: 'ACTIVATE_ABILITY',
+        seatIdx: ctrl.activeControlSeat,
+        cardId: pendingAbility.card.id,
+        abilityIdx: pendingAbility.abilityIdx,
+        targets: [target],
+        autoTap: true
+      });
+      setPendingAbility(null);
     } else if (pendingBlockerId && target.kind === 'card' && target.id) {
       ctrl.dispatch({
         type: 'DECLARE_BLOCKER',
@@ -319,11 +495,70 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleActivateAbility = (card: CardObject, status: ActivatableAbilityStatus) => {
+    setPendingCast(null);
+    setPendingAbility(null);
+    setPendingModalSpell(null);
+    setPendingBlockerId(null);
+    if (!status.canActivate) {
+      ctrl.showToast(status.reason || 'Cannot activate this ability right now.');
+      return;
+    }
+    const needsTarget = status.ability.kind === 'EQUIP' || Boolean(status.ability.requiresTarget);
+    if (needsTarget) {
+      if (status.legalTargets.length === 0) {
+        ctrl.showToast(`No legal targets for ${status.ability.label || card.name}.`);
+        return;
+      }
+      setPendingAbility({
+        card,
+        abilityIdx: status.ability.actIdx,
+        label: status.ability.label || status.ability.costText,
+        targets: status.legalTargets
+      });
+      return;
+    }
+    ctrl.dispatch({
+      type: 'ACTIVATE_ABILITY',
+      seatIdx: ctrl.activeControlSeat,
+      cardId: card.id,
+      abilityIdx: status.ability.actIdx,
+      autoTap: true
+    });
+  };
+
+  const handlePickModalMode = (card: CardObject, modeIdx: number) => {
+    setPendingModalSpell(null);
+    const { requiresTarget, targets } = getLegalTargetsForCard(state, ctrl.activeControlSeat, card.id, modeIdx);
+    if (requiresTarget) {
+      if (targets.length === 0) {
+        ctrl.showToast(`No legal targets for chosen mode of ${card.name}.`);
+        return;
+      }
+      setPendingCast({ card, targets, chosenModeIdx: modeIdx });
+      return;
+    }
+    ctrl.dispatch({
+      type: 'CAST_SPELL',
+      seatIdx: ctrl.activeControlSeat,
+      cardId: card.id,
+      chosenModeIdx: modeIdx,
+      autoTap: true
+    });
+  };
+
   const handleHandCardClick = (c: CardObject) => {
     setPendingCast(null);
+    setPendingAbility(null);
+    setPendingModalSpell(null);
     setPendingBlockerId(null);
     if (/\bland\b/i.test(c.typeLine)) {
       ctrl.dispatch({ type: 'PLAY_LAND', seatIdx: ctrl.activeControlSeat, cardId: c.id });
+      return;
+    }
+    const dsl = compileCardDSL(c);
+    if (dsl.modalOptions && dsl.modalOptions.length > 0) {
+      setPendingModalSpell({ card: c, options: dsl.modalOptions });
       return;
     }
     const { requiresTarget, targets } = getLegalTargetsForCard(state, ctrl.activeControlSeat, c.id);
@@ -337,6 +572,23 @@ export const App: React.FC = () => {
     }
     ctrl.dispatch({ type: 'CAST_SPELL', seatIdx: ctrl.activeControlSeat, cardId: c.id, autoTap: true });
   };
+
+  // Active interactive Scry/Surveil or Library Tutor prompt for the current player
+  const activeScryPrompt = state.prompts.find(
+    (p): p is Extract<typeof state.prompts[number], { kind: 'SCRY_SURVEIL' }> =>
+      p.kind === 'SCRY_SURVEIL' && p.seatIdx === ctrl.activeControlSeat && !dismissedPromptIds.has(p.id)
+  );
+  const activeTutorPrompt = state.prompts.find(
+    (p): p is Extract<typeof state.prompts[number], { kind: 'TUTOR_LIBRARY' }> =>
+      p.kind === 'TUTOR_LIBRARY' && p.seatIdx === ctrl.activeControlSeat && !dismissedPromptIds.has(p.id)
+  );
+
+  // Live formatted turn timer countdown
+  const remainingSec = ctrl.turnDeadlineMs ? Math.max(0, Math.ceil((ctrl.turnDeadlineMs - nowMs) / 1000)) : null;
+  const timerLabel =
+    remainingSec !== null
+      ? `${Math.floor(remainingSec / 60)}:${String(remainingSec % 60).padStart(2, '0')}`
+      : null;
 
   const handleBattlefieldCardClick = (card: CardObject, sIdx: number) => {
     // 1. Direct left-click attacking during DECLARE_ATTACKERS!
@@ -383,17 +635,45 @@ export const App: React.FC = () => {
           <span className="badge accent">{ctrl.mode === 'WS' ? `LIVE ${ctrl.roomId}` : 'LOCAL ENGINE'}</span>
           <span className="badge">{rules.label}</span>
           <span className="badge live">Turn {state.turnNumber} &bull; {STEP_SHORT[state.step]}</span>
+          {timerLabel !== null && (
+            <span className={`badge ${remainingSec !== null && remainingSec <= 20 ? 'warn' : 'accent'}`} title="Active Turn Timer">
+              ⏱ {timerLabel}
+            </span>
+          )}
+          {ctrl.isSpectator && (
+            <span className="badge warn">👁️ Spectating</span>
+          )}
           {state.winnerSeat !== null && (
             <span className="badge warn">🏆 Winner: {state.players[state.winnerSeat]?.name}</span>
           )}
         </div>
 
         <div className="topbar-group">
+          {ctrl.mode === 'WS' && (
+            <button type="button" className="primary" onClick={ctrl.copyInviteLink} title="Copy shareable room link (?room=...)">
+              🔗 Copy Invite
+            </button>
+          )}
+          {ctrl.isSpectator && ctrl.openSeats > 0 && (
+            <button type="button" className="success" onClick={ctrl.claimOpenSeat}>
+              🪑 Claim Seat ({ctrl.openSeats})
+            </button>
+          )}
           {state.players.length > 2 && (
             <button type="button" onClick={() => setFourPodMode(m => m === 'focus' ? 'grid' : 'focus')}>
               {fourPodMode === 'focus' ? '◫ Primary Focus' : '⊞ 2×2 Grid'}
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              const next = toggleSound();
+              setSoundOn(next);
+            }}
+            title={soundOn ? 'Mute sound cues' : 'Enable sound cues'}
+          >
+            {soundOn ? '🔊' : '🔇'}
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -419,14 +699,16 @@ export const App: React.FC = () => {
       {/* Main 2-Column Zero-Overlap Workspace */}
       <div ref={workspaceRef} className={`workspace ${railOpen ? '' : 'rail-collapsed'}`}>
         <div className="main-col">
-          {(pendingCast || pendingBlockerId) && (
+          {(pendingCast || pendingAbility || pendingBlockerId) && (
             <div className="action-mode-banner">
               <span>
                 {pendingCast
                   ? `🎯 Choose a glowing target for ${pendingCast.card.name} (Esc to cancel)`
+                  : pendingAbility
+                  ? `🎯 Choose a glowing target for ${pendingAbility.card.name}: ${pendingAbility.label} (Esc to cancel)`
                   : `🛡️ Choose which glowing attacker ${state.cards[pendingBlockerId!]?.name || 'blocker'} blocks (Esc to cancel)`}
               </span>
-              <button type="button" onClick={() => { setPendingCast(null); setPendingBlockerId(null); }}>
+              <button type="button" onClick={() => { setPendingCast(null); setPendingAbility(null); setPendingBlockerId(null); }}>
                 Cancel
               </button>
             </div>
@@ -621,6 +903,14 @@ export const App: React.FC = () => {
             hoveredStackId={hoveredStackId}
             validTargetStackIds={validTargetStackIds}
             onSelectTarget={handleSelectTarget}
+            onActivateAbility={handleActivateAbility}
+            onOpenPrompt={pid => {
+              setDismissedPromptIds(prev => {
+                const next = new Set(prev);
+                next.delete(pid);
+                return next;
+              });
+            }}
             onHoverStack={setHoveredStackId}
             onDispatch={ctrl.dispatch}
             onReportBug={card => setModal({ kind: 'bug', card })}
@@ -652,6 +942,20 @@ export const App: React.FC = () => {
           <div className="ctx-menu-title">{ctxMenu.card.name}</div>
           {ctxMenu.card.zone === 'battlefield' && (
             <>
+              {getActivatableAbilities(state, ctxMenu.seatIdx, ctxMenu.card.id).map(st => (
+                <button
+                  key={st.ability.actIdx}
+                  type="button"
+                  disabled={!st.canActivate}
+                  title={st.reason || st.ability.effectText}
+                  onClick={() => {
+                    handleActivateAbility(ctxMenu.card, st);
+                    setCtxMenu(null);
+                  }}
+                >
+                  ⚡ {st.ability.label || st.ability.costText}
+                </button>
+              ))}
               <button type="button" onClick={() => { ctrl.dispatch({ type: 'TAP_CARD', seatIdx: ctxMenu.seatIdx, cardId: ctxMenu.card.id }); setCtxMenu(null); }}>
                 {ctxMenu.card.tapped ? 'Untap' : 'Tap'}
               </button>
@@ -730,6 +1034,36 @@ export const App: React.FC = () => {
       )}
       {modal?.kind === 'bug' && (
         <BugReporterModal state={state} flaggedCard={modal.card} replayBundle={ctrl.exportReplayBundle()} onToast={ctrl.showToast} onClose={() => setModal(null)} />
+      )}
+      {pendingModalSpell && (
+        <ModalSpellPickerModal
+          state={state}
+          seatIdx={ctrl.activeControlSeat}
+          card={pendingModalSpell.card}
+          options={pendingModalSpell.options}
+          onPickMode={idx => handlePickModalMode(pendingModalSpell.card, idx)}
+          onClose={() => setPendingModalSpell(null)}
+        />
+      )}
+      {activeScryPrompt && (
+        <ScrySurveilModal
+          key={activeScryPrompt.id}
+          state={state}
+          prompt={activeScryPrompt}
+          onDispatch={ctrl.dispatch}
+          onInspect={setInspectedCard}
+          onClose={() => setDismissedPromptIds(prev => new Set(prev).add(activeScryPrompt.id))}
+        />
+      )}
+      {activeTutorPrompt && (
+        <TutorLibraryModal
+          key={activeTutorPrompt.id}
+          state={state}
+          prompt={activeTutorPrompt}
+          onDispatch={ctrl.dispatch}
+          onInspect={setInspectedCard}
+          onClose={() => setDismissedPromptIds(prev => new Set(prev).add(activeTutorPrompt.id))}
+        />
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { FORMAT_RULES, type GameFormat } from '@mind-sculptor/engine';
-import type { LobbyRoomSummary } from '../store/useGameController.js';
+import { getDefaultWsUrl, type LobbyRoomSummary } from '../store/useGameController.js';
 
 interface LobbyViewProps {
   onLaunchLocal: (opts: { format: GameFormat; players: Array<{ name: string; isAI?: boolean }>; preset?: string }) => void;
@@ -19,7 +19,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
 }) => {
   const [playerName, setPlayerName] = useState('Pilot 1');
   const [format, setFormat] = useState<GameFormat>('MODERN');
-  const [wsUrl, setWsUrl] = useState('ws://127.0.0.1:8787');
+  const [wsUrl, setWsUrl] = useState(() => getDefaultWsUrl());
   const [roomName, setRoomName] = useState('Casual Pod');
   const [bracket, setBracket] = useState('Bracket 3 (Upgraded)');
   const [turnTimerSec, setTurnTimerSec] = useState(120);
@@ -166,6 +166,19 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                 }
               >
                 Preset: Opalescence + Humility (CR 613.6)
+              </button>
+              <button
+                type="button"
+                className="primary"
+                onClick={() =>
+                  onLaunchLocal({
+                    format: 'LEGACY',
+                    players: [{ name: playerName || 'Seat 1' }, { name: 'Seat 2' }],
+                    preset: 'PLANESWALKER_EQUIP_FETCH'
+                  })
+                }
+              >
+                Preset: Planeswalker, Equip &amp; Fetchland
               </button>
             </div>
           </div>

@@ -68,9 +68,10 @@ function enqueueTriggersForEvent(
   type: TriggerEventType,
   seatIdx: number,
   card?: CardObject,
-  amount?: number
+  amount?: number,
+  previouslyAttachedIds?: string[]
 ): QueuedTrigger[] {
-  const detected = detectApnapTriggers(state, { type, seatIdx, card, amount });
+  const detected = detectApnapTriggers(state, { type, seatIdx, card, amount, previouslyAttachedIds });
   for (const tr of detected) {
     state.triggerQueue.push(tr);
     appendLog(state, tr.controllerSeat, 'trigger', `Trigger detected: ${tr.sourceName} (${tr.eventType}).`);
@@ -104,9 +105,9 @@ function runPostActionPipelines(
     // Fire DIES / LEAVES_BATTLEFIELD triggers for creatures that died during SBA!
     if (ev.kind === 'CREATURE_DIED' && ev.cardSnapshot) {
       if (ev.destination === 'graveyard') {
-        enqueueTriggersForEvent(state, 'DIES', ev.seatIdx, ev.cardSnapshot);
+        enqueueTriggersForEvent(state, 'DIES', ev.seatIdx, ev.cardSnapshot, undefined, ev.attachedCardIds);
       }
-      enqueueTriggersForEvent(state, 'LEAVES_BATTLEFIELD', ev.seatIdx, ev.cardSnapshot);
+      enqueueTriggersForEvent(state, 'LEAVES_BATTLEFIELD', ev.seatIdx, ev.cardSnapshot, undefined, ev.attachedCardIds);
     }
   }
 }
@@ -353,7 +354,7 @@ function executeAddCounters(
     events.push({ type: 'COUNTERS_ADDED', detail: { cardId, counterType, amount: finalAmt } });
   } else if (rawAmount < 0) {
     const next = Math.max(0, (card.counters[counterType] || 0) + rawAmount);
-    if (next === 0) delete card.counters[counterType];
+    if (next === 0 && counterType !== 'Loyalty') delete card.counters[counterType];
     else card.counters[counterType] = next;
     appendLog(state, seatIdx, 'action', `Removed ${Math.abs(rawAmount)} ${counterType} counter(s) from ${card.name}.`);
   }
@@ -378,6 +379,7 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
           const c = state.cards[cid];
           if (!c) continue;
           c.summoningSick = false;
+          c.loyaltyUsedThisTurn = false;
           if (!c.noUntap) c.tapped = false;
         }
       }
@@ -515,21 +517,20 @@ function applyNonCombatDamageInternal(
   events.push({ type: 'SPELL_DAMAGE', detail: { sourceSeat, targetKind, targetSeat, targetCardId, amount: dmg } });
 }
 
-function executeSpellEffectsInternal(
+function executeEffectListInternal(
   state: GameState,
   item: GameState['stack'][number],
-  card: CardObject,
+  effects: import('./types/index.js').SpellEffectSpec[],
+  targetReq: import('./types/index.js').TargetRequirementKind | undefined,
   events: ReduceResult['events']
 ): void {
-  const dsl = compileCardDSL(card);
-  const effects = dsl.spellEffects || [];
   if (!effects.length) return;
 
   const primaryTarget = item.targets[0];
   const ctrlSeat = item.controllerSeat;
 
-  // Validate primary target still exists if spell required one (CR 608.2b fizzle check!)
-  if (dsl.targetRequirement && primaryTarget) {
+  // Validate primary target still exists if effect required one (CR 608.2b fizzle check!)
+  if (targetReq && primaryTarget) {
     if (primaryTarget.kind === 'stack') {
       if (!state.stack.some(s => s.id === primaryTarget.id)) {
         appendLog(state, ctrlSeat, 'system', `${item.name} fizzled (target spell no longer on stack).`);
@@ -545,8 +546,55 @@ function executeSpellEffectsInternal(
     }
   }
 
+  let deferDrawsToScryPrompt = false;
+  let lastScryPrompt: Extract<GameState['prompts'][number], { kind: 'SCRY_SURVEIL' }> | null = null;
+
   for (const eff of effects) {
     switch (eff.kind) {
+      case 'SCRY_SURVEIL': {
+        const p = state.players[ctrlSeat];
+        if (!p || !p.zones.library.length) break;
+        const count = Math.min(eff.count || 1, p.zones.library.length);
+        // Top of library is the END of p.zones.library!
+        const topSlice = p.zones.library.slice(p.zones.library.length - count).reverse();
+        const prompt: Extract<GameState['prompts'][number], { kind: 'SCRY_SURVEIL' }> = {
+          id: `scry_${state.seq}_${state.nextTimestamp++}`,
+          kind: 'SCRY_SURVEIL',
+          seatIdx: ctrlSeat,
+          mode: eff.scryMode === 'surveil' ? 'surveil' : 'scry',
+          sourceName: item.name,
+          cardIds: topSlice
+        };
+        state.prompts.push(prompt);
+        lastScryPrompt = prompt;
+        deferDrawsToScryPrompt = true;
+        appendLog(state, ctrlSeat, 'action', `${p.name} looks at top ${count} card(s) to ${eff.scryMode || 'scry'} (${item.name}).`);
+        break;
+      }
+
+      case 'TUTOR_LIBRARY': {
+        const p = state.players[ctrlSeat];
+        if (!p) break;
+        const filterSubs = eff.tutorSubtypes;
+        const matchingIds = p.zones.library.filter(cid => {
+          const c = state.cards[cid];
+          if (!c) return false;
+          if (!filterSubs || !filterSubs.length) return true;
+          return filterSubs.some(sub => new RegExp(`\\b${sub}\\b`, 'i').test(c.typeLine));
+        });
+        state.prompts.push({
+          id: `tutor_${state.seq}_${state.nextTimestamp++}`,
+          kind: 'TUTOR_LIBRARY',
+          seatIdx: ctrlSeat,
+          sourceName: item.name,
+          destination: eff.tutorDest || 'hand',
+          tapped: eff.tapped,
+          filterSubtypes: filterSubs,
+          cardIds: matchingIds
+        });
+        appendLog(state, ctrlSeat, 'action', `${p.name} searches library (${matchingIds.length} match(es)) for ${item.name}.`);
+        break;
+      }
       case 'COUNTER_SPELL': {
         if (primaryTarget && primaryTarget.kind === 'stack' && primaryTarget.id) {
           const stIdx = state.stack.findIndex(s => s.id === primaryTarget.id);
@@ -770,7 +818,11 @@ function executeSpellEffectsInternal(
       }
 
       case 'DRAW':
-        executeDrawCard(state, ctrlSeat, eff.count || 1, events);
+        if (deferDrawsToScryPrompt && lastScryPrompt) {
+          lastScryPrompt.thenDraw = (lastScryPrompt.thenDraw || 0) + (eff.count || 1);
+        } else {
+          executeDrawCard(state, ctrlSeat, eff.count || 1, events);
+        }
         break;
 
       case 'GAIN_LIFE':
@@ -814,6 +866,21 @@ function executeSpellEffectsInternal(
   }
 }
 
+function executeSpellEffectsInternal(
+  state: GameState,
+  item: GameState['stack'][number],
+  card: CardObject,
+  events: ReduceResult['events']
+): void {
+  const dsl = compileCardDSL(card);
+  if (item.chosenModeIdx !== undefined && dsl.modalOptions?.[item.chosenModeIdx]) {
+    const mode = dsl.modalOptions[item.chosenModeIdx];
+    executeEffectListInternal(state, item, [mode.effect], mode.targetRequirement, events);
+    return;
+  }
+  executeEffectListInternal(state, item, dsl.spellEffects || [], dsl.targetRequirement, events);
+}
+
 function resolveTopOfStackInternal(state: GameState, events: ReduceResult['events']): void {
   const item = state.stack.pop();
   if (!item) return;
@@ -829,6 +896,9 @@ function resolveTopOfStackInternal(state: GameState, events: ReduceResult['event
         executeMoveCardWithReplacement(state, card, 'battlefield', events);
       }
     }
+  } else if (item.kind === 'ability' && item.abilityEffects?.length) {
+    const req = item.targets.length > 0 ? 'permanent' : undefined;
+    executeEffectListInternal(state, item, item.abilityEffects, req, events);
   } else if (item.kind === 'trigger' && !item.optional && item.quickEffects.length > 0) {
     // Auto-execute deterministic mandatory trigger effects (e.g., Phyrexian Arena, Skullclamp Draw 2, Prowess!)
     const ctrlSeat = item.controllerSeat;
@@ -1007,6 +1077,185 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       break;
     }
 
+    case 'ACTIVATE_ABILITY': {
+      const player = state.players[action.seatIdx];
+      const card = state.cards[action.cardId];
+      if (!player || !card || card.zone !== 'battlefield') break;
+      const d = state.derived.byCardId[card.id];
+      if (d?.abilitiesRemoved) {
+        warnings.push(`${card.name} has lost all abilities.`);
+        break;
+      }
+      const dsl = compileCardDSL(card);
+      const ab = dsl.activatedAbilities.find(a => a.actIdx === action.abilityIdx);
+      if (!ab) {
+        warnings.push(`Ability #${action.abilityIdx} not found on ${card.name}.`);
+        break;
+      }
+
+      // Check tap cost
+      if (ab.tapCost && card.tapped) {
+        warnings.push(`${card.name} is already tapped.`);
+        break;
+      }
+
+      // Check Planeswalker 1/turn loyalty rules (CR 606.3)
+      if (ab.kind === 'LOYALTY') {
+        if (card.loyaltyUsedThisTurn) {
+          warnings.push(`${card.name} already activated a loyalty ability this turn.`);
+          break;
+        }
+        const curLoy = card.counters.Loyalty ?? d?.loyalty ?? 0;
+        const delta = ab.loyaltyDelta || 0;
+        if (curLoy + delta < 0) {
+          warnings.push(`Not enough loyalty on ${card.name} (${curLoy} < ${Math.abs(delta)}).`);
+          break;
+        }
+      }
+
+      // Pay mana cost (supports autoTap!)
+      if (ab.manaCost) {
+        const parsedCost = parseManaCost(ab.manaCost);
+        if (action.autoTap !== false) {
+          const tapIds = computeAutoTapPlan(state, action.seatIdx, parsedCost);
+          if (tapIds === null) {
+            warnings.push(`Not enough mana to activate ${ab.label || ab.costText}.`);
+            break;
+          }
+          const sources = getUntappedManaSources(state, action.seatIdx);
+          for (const srcId of tapIds) {
+            const sc = state.cards[srcId];
+            const sm = sources.find(s => s.cardId === srcId);
+            if (sc && sm) {
+              sc.tapped = true;
+              for (const m of sm.produces) player.manaPool[m] += 1;
+            }
+          }
+        }
+        const paidPool = payManaCostFromPool(player.manaPool, parsedCost);
+        if (!paidPool) {
+          warnings.push(`Insufficient mana in pool for ${ab.label || ab.costText}.`);
+          break;
+        }
+        player.manaPool = paidPool;
+      }
+
+      // Pay life cost
+      if (ab.lifeCost && ab.lifeCost > 0) {
+        player.life -= ab.lifeCost;
+        enqueueTriggersForEvent(state, 'LIFE_LOST', action.seatIdx, undefined, ab.lifeCost);
+      }
+
+      // Pay tap cost
+      if (ab.tapCost) card.tapped = true;
+
+      // Pay loyalty cost immediately (CR 606.4)
+      if (ab.kind === 'LOYALTY') {
+        const curLoy = card.counters.Loyalty ?? d?.loyalty ?? 0;
+        card.counters.Loyalty = Math.max(0, curLoy + (ab.loyaltyDelta || 0));
+        card.loyaltyUsedThisTurn = true;
+      }
+
+      // Pay sacrifice cost
+      if (ab.sacSelf) {
+        executeMoveCardWithReplacement(state, card, 'graveyard', events);
+      }
+
+      // Execute ability type!
+      if (ab.kind === 'SAC_MANA') {
+        player.manaPool.C += 1;
+        appendLog(state, action.seatIdx, 'action', `${player.name} sacrificed ${card.name} for mana.`);
+      } else if (ab.kind === 'EQUIP') {
+        const tgt = action.targets?.[0];
+        if (tgt && tgt.kind === 'card' && tgt.id && state.cards[tgt.id]?.zone === 'battlefield') {
+          card.attachedTo = tgt.id;
+          appendLog(state, action.seatIdx, 'action', `${player.name} equipped ${card.name} to ${state.cards[tgt.id].name}.`);
+        } else {
+          warnings.push(`Choose a creature you control to equip ${card.name} to.`);
+        }
+      } else if (ab.kind === 'FETCH_LAND') {
+        const subs = ab.fetchSubtypes || [];
+        const matches = player.zones.library.filter(cid => {
+          const c = state.cards[cid];
+          return Boolean(c && subs.some(sub => new RegExp(`\\b${sub}\\b`, 'i').test(c.typeLine)));
+        });
+        state.prompts.push({
+          id: `tutor_${state.seq}_${state.nextTimestamp++}`,
+          kind: 'TUTOR_LIBRARY',
+          seatIdx: action.seatIdx,
+          sourceName: card.name,
+          destination: 'battlefield',
+          tapped: false,
+          filterSubtypes: subs,
+          cardIds: matches
+        });
+        appendLog(state, action.seatIdx, 'action', `${player.name} cracked ${card.name} (${matches.length} fetchable land(s)).`);
+      } else {
+        // Put non-mana activated ability (Loyalty / Clue / Food / Generic) onto The Stack!
+        state.stack.push({
+          id: `ab_${state.seq}_${card.id}_${ab.actIdx}`,
+          kind: 'ability',
+          name: `${card.name}: ${ab.label || ab.costText}`,
+          img: card.img,
+          controllerSeat: action.seatIdx,
+          ownerSeat: card.ownerSeat,
+          sourceCardId: card.id,
+          oracleText: ab.effectText,
+          optional: false,
+          targets: action.targets ? [...action.targets] : [],
+          abilityEffects: ab.spellEffects,
+          quickEffects: []
+        });
+        state.priority.holderSeat = action.seatIdx;
+        state.priority.passedSeats = [];
+        appendLog(state, action.seatIdx, 'action', `${player.name} activated ${card.name} (${ab.costText}).`);
+      }
+      break;
+    }
+
+    case 'RESOLVE_SCRY_SURVEIL': {
+      const pIdx = state.prompts.findIndex(p => p.id === action.promptId && p.kind === 'SCRY_SURVEIL');
+      if (pIdx === -1) break;
+      const [prompt] = state.prompts.splice(pIdx, 1);
+      if (prompt.kind !== 'SCRY_SURVEIL') break;
+      const player = state.players[prompt.seatIdx];
+      if (!player) break;
+
+      const handled = new Set(prompt.cardIds);
+      player.zones.library = player.zones.library.filter(id => !handled.has(id));
+
+      // Graveyard (Surveil)
+      for (const cid of action.graveyardIds || []) {
+        const c = state.cards[cid];
+        if (c) executeMoveCardWithReplacement(state, c, 'graveyard', events);
+      }
+      // Bottom of library
+      for (const cid of action.bottomIds || []) {
+        if (state.cards[cid]) {
+          state.cards[cid].zone = 'library';
+          player.zones.library.unshift(cid);
+        }
+      }
+      // Top of library (topIds[0] = very top = last element of array)
+      const topOrdered = [...(action.topIds || [])].reverse();
+      for (const cid of topOrdered) {
+        if (state.cards[cid]) {
+          state.cards[cid].zone = 'library';
+          player.zones.library.push(cid);
+        }
+      }
+      appendLog(
+        state,
+        prompt.seatIdx,
+        'action',
+        `${player.name} finished ${prompt.mode}: ${action.topIds.length} top, ${action.bottomIds.length} bottom, ${action.graveyardIds.length} graveyard.`
+      );
+      if (prompt.thenDraw && prompt.thenDraw > 0) {
+        executeDrawCard(state, prompt.seatIdx, prompt.thenDraw, events);
+      }
+      break;
+    }
+
     case 'ADD_MANA': {
       const player = state.players[action.seatIdx];
       if (!player) break;
@@ -1071,6 +1320,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         controllerSeat: action.seatIdx,
         ownerSeat: card.ownerSeat,
         cardId: card.id,
+        chosenModeIdx: action.chosenModeIdx,
         oracleText: card.oracleText,
         optional: false,
         targets: action.targets ? [...action.targets] : [],
@@ -1473,6 +1723,24 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           }
         }
         appendLog(state, prompt.seatIdx, 'sba', `Legend Rule resolved: kept ${state.cards[keepId]?.name || keepId}.`);
+      } else if (prompt.kind === 'TUTOR_LIBRARY') {
+        const player = state.players[prompt.seatIdx];
+        if (player) {
+          if (action.choice !== 'DECLINE' && prompt.cardIds.includes(action.choice) && state.cards[action.choice]) {
+            const found = state.cards[action.choice];
+            executeMoveCardWithReplacement(state, found, prompt.destination, events);
+            if (prompt.destination === 'battlefield' && prompt.tapped) {
+              found.tapped = true;
+            }
+            appendLog(state, prompt.seatIdx, 'action', `${player.name} tutored ${found.name} to ${prompt.destination}.`);
+          } else {
+            appendLog(state, prompt.seatIdx, 'action', `${player.name} failed to find / declined tutor (${prompt.sourceName}).`);
+          }
+          // Deterministic shuffle after searching library!
+          const shuffled = deterministicShuffle(player.zones.library, state.rngSeed);
+          player.zones.library = shuffled.items;
+          state.rngSeed = shuffled.seed;
+        }
       } else if (prompt.kind === 'REPLACEMENT_CHOICE') {
         const ev = prompt.eventPayload;
         if (ev.kind === 'ADD_COUNTERS' && ev.cardId && ev.counterType && ev.amount !== undefined) {

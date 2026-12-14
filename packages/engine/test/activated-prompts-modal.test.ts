@@ -1,0 +1,520 @@
+import { describe, expect, it } from 'vitest';
+import {
+  compileCardDSL,
+  createInitialGameState,
+  getActivatableAbilities,
+  getLegalTargetsForCard,
+  getPlayableHandCardIds,
+  reduce,
+  sanitizeStateForViewer
+} from '../src/index.js';
+import type { Color, GameState } from '../src/index.js';
+
+const base = {
+  manaCost: '',
+  manaValue: 0,
+  oracleText: '',
+  colors: [] as Color[],
+  colorIdentity: [] as Color[],
+  basePower: '',
+  baseToughness: '',
+  baseLoyalty: '',
+  keywords: [] as string[],
+  img: '',
+  activeFaceIndex: 0,
+  isToken: false,
+  isCommander: false,
+  tapped: false,
+  summoningSick: false,
+  faceDown: false,
+  faceDownKind: '' as const,
+  counters: {} as Record<string, number>,
+  damage: 0,
+  attachedTo: null,
+  noUntap: false,
+  ptMod: ''
+};
+
+function makeCard(overrides: Partial<typeof base> & { name: string; typeLine: string }) {
+  return { ...base, ...overrides };
+}
+
+function apply(state: GameState, action: Parameters<typeof reduce>[1]) {
+  return reduce(state, action);
+}
+
+describe('Upgrade 1: Activated Abilities, Planeswalkers, Fetchlands, Modal Spells & Prompts', () => {
+  it('Equip (Skullclamp): auto-taps {1}, equips 1/1 -> 2/0 dies to SBA -> draws 2 cards!', () => {
+    let state = createInitialGameState({
+      format: 'COMMANDER_4',
+      players: [{ name: 'Alice' }, { name: 'Bob' }],
+      seed: 101
+    });
+    // Put cards into Alice's library so Skullclamp can draw 2
+    state = apply(state, {
+      type: 'LOAD_DECK',
+      seatIdx: 0,
+      shuffle: false,
+      cards: [
+        makeCard({ name: 'Card A', typeLine: 'Instant' }),
+        makeCard({ name: 'Card B', typeLine: 'Instant' }),
+        makeCard({ name: 'Card C', typeLine: 'Instant' })
+      ]
+    }).state;
+
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'battlefield',
+      card: makeCard({ name: 'Mountain', typeLine: 'Basic Land — Mountain', oracleText: '({T}: Add {R}.)' })
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'battlefield',
+      card: makeCard({
+        name: 'Skullclamp',
+        manaCost: '{1}',
+        manaValue: 1,
+        typeLine: 'Artifact — Equipment',
+        oracleText: 'Equipped creature gets +1/-1.\nWhenever equipped creature dies, draw two cards.\nEquip {1}'
+      })
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'battlefield',
+      card: makeCard({
+        name: 'Soldier',
+        typeLine: 'Token Creature — Soldier',
+        basePower: '1',
+        baseToughness: '1',
+        isToken: true
+      })
+    }).state;
+
+    const clampId = state.players[0].zones.battlefield.find(id => state.cards[id].name === 'Skullclamp')!;
+    const soldierId = state.players[0].zones.battlefield.find(id => state.cards[id].name === 'Soldier')!;
+
+    const abilities = getActivatableAbilities(state, 0, clampId);
+    const equipStatus = abilities.find(a => a.ability.kind === 'EQUIP');
+    expect(equipStatus).toBeDefined();
+    expect(equipStatus!.canActivate).toBe(true);
+    expect(equipStatus!.legalTargets.some(t => t.id === soldierId)).toBe(true);
+
+    // Activate Equip {1} targeting Soldier!
+    state = apply(state, {
+      type: 'ACTIVATE_ABILITY',
+      seatIdx: 0,
+      cardId: clampId,
+      abilityIdx: equipStatus!.ability.actIdx,
+      targets: [{ kind: 'card', id: soldierId, seatIdx: 0, label: 'Soldier' }],
+      autoTap: true
+    }).state;
+
+    // Mountain auto-tapped, Soldier died to 0 toughness SBA (CR 704.5f), Skullclamp trigger queued!
+    expect(state.players[0].zones.battlefield.includes(soldierId)).toBe(false);
+    expect(state.triggerQueue.some(t => t.sourceName === 'Skullclamp')).toBe(true);
+
+    // Stack & resolve Skullclamp trigger -> Alice draws 2 cards!
+    state = apply(state, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    expect(state.stack.some(s => s.kind === 'trigger' && s.name.includes('Skullclamp'))).toBe(true);
+    state = apply(state, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
+    expect(state.players[0].zones.hand.length).toBe(2);
+  });
+
+  it('Fetchland (Polluted Delta): pays 1 life, sacs, filters dual/shocklands & sanitizes prompt from opponents', () => {
+    let state = createInitialGameState({
+      format: 'COMMANDER_4',
+      players: [{ name: 'Alice' }, { name: 'Bob' }],
+      seed: 202
+    });
+    state = apply(state, {
+      type: 'LOAD_DECK',
+      seatIdx: 0,
+      shuffle: false,
+      cards: [
+        makeCard({ name: 'Forest', typeLine: 'Basic Land — Forest', oracleText: '({T}: Add {G}.)' }),
+        makeCard({ name: 'Watery Grave', typeLine: 'Land — Island Swamp', oracleText: '({T}: Add {U} or {B}.)' }),
+        makeCard({ name: 'Island', typeLine: 'Basic Land — Island', oracleText: '({T}: Add {U}.)' })
+      ]
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'battlefield',
+      card: makeCard({
+        name: 'Polluted Delta',
+        typeLine: 'Land',
+        oracleText: '{T}, Pay 1 life, Sacrifice Polluted Delta: Search your library for an Island or Swamp card, put it onto the battlefield, then shuffle.'
+      })
+    }).state;
+
+    const deltaId = state.players[0].zones.battlefield[0];
+    const abs = getActivatableAbilities(state, 0, deltaId);
+    const fetchAb = abs.find(a => a.ability.kind === 'FETCH_LAND');
+    expect(fetchAb).toBeDefined();
+    expect(fetchAb!.canActivate).toBe(true);
+    expect(fetchAb!.ability.fetchSubtypes).toEqual(expect.arrayContaining(['Island', 'Swamp']));
+
+    // Crack Polluted Delta!
+    state = apply(state, {
+      type: 'ACTIVATE_ABILITY',
+      seatIdx: 0,
+      cardId: deltaId,
+      abilityIdx: fetchAb!.ability.actIdx
+    }).state;
+
+    expect(state.players[0].life).toBe(39);
+    expect(state.cards[deltaId].zone).toBe('graveyard');
+    const prompt = state.prompts.find(p => p.kind === 'TUTOR_LIBRARY');
+    expect(prompt).toBeDefined();
+    if (prompt?.kind !== 'TUTOR_LIBRARY') throw new Error('expected tutor prompt');
+
+    const matchNames = prompt.cardIds.map(id => state.cards[id].name);
+    expect(matchNames).toContain('Watery Grave');
+    expect(matchNames).toContain('Island');
+    expect(matchNames).not.toContain('Forest');
+
+    // Verify anti-cheat sanitizer: Seat 0 can see Watery Grave in prompt; Seat 1 CANNOT!
+    const viewSeat0 = sanitizeStateForViewer(state, 0);
+    const viewSeat1 = sanitizeStateForViewer(state, 1);
+    const wgId = prompt.cardIds.find(id => state.cards[id].name === 'Watery Grave')!;
+    expect(viewSeat0.cards[wgId].name).toBe('Watery Grave');
+    expect(viewSeat1.cards[wgId].name).toBe('Hidden Library Card');
+    const pForSeat1 = viewSeat1.prompts.find(p => p.kind === 'TUTOR_LIBRARY');
+    expect(pForSeat1?.kind === 'TUTOR_LIBRARY' ? pForSeat1.cardIds.length : -1).toBe(0);
+
+    // Resolve prompt: pick Watery Grave -> enters battlefield!
+    state = apply(state, {
+      type: 'RESOLVE_PROMPT',
+      promptId: prompt.id,
+      seatIdx: 0,
+      choice: wgId
+    }).state;
+
+    expect(state.prompts.length).toBe(0);
+    expect(state.cards[wgId].zone).toBe('battlefield');
+  });
+
+  it('Planeswalker Loyalty (Jace, the Mind Sculptor): enforces 1/turn, draws 3, bounces creature, and dies at 0 loyalty', () => {
+    let state = createInitialGameState({
+      format: 'COMMANDER_4',
+      players: [{ name: 'Alice' }, { name: 'Bob' }],
+      seed: 303
+    });
+    state = apply(state, {
+      type: 'LOAD_DECK',
+      seatIdx: 0,
+      shuffle: false,
+      cards: [
+        makeCard({ name: 'Island 1', typeLine: 'Basic Land — Island' }),
+        makeCard({ name: 'Island 2', typeLine: 'Basic Land — Island' }),
+        makeCard({ name: 'Island 3', typeLine: 'Basic Land — Island' }),
+        makeCard({ name: 'Island 4', typeLine: 'Basic Land — Island' })
+      ]
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'battlefield',
+      card: makeCard({
+        name: 'Jace, the Mind Sculptor',
+        manaCost: '{2}{U}{U}',
+        manaValue: 4,
+        typeLine: 'Legendary Planeswalker — Jace',
+        baseLoyalty: '3',
+        counters: { Loyalty: 3 },
+        oracleText: '+2: Look at the top card of target player\'s library.\n0: Draw three cards, then put two cards from your hand on top of your library in any order.\n−1: Return target creature to its owner\'s hand.\n−12: Exile all cards from target player\'s library.'
+      })
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 1,
+      targetSeat: 1,
+      zone: 'battlefield',
+      card: makeCard({
+        name: 'Grizzly Bears',
+        typeLine: 'Creature — Bear',
+        basePower: '2',
+        baseToughness: '2'
+      })
+    }).state;
+
+    const jaceId = state.players[0].zones.battlefield[0];
+    const bearId = state.players[1].zones.battlefield[0];
+    const abs = getActivatableAbilities(state, 0, jaceId);
+    const drawZero = abs.find(a => a.ability.kind === 'LOYALTY' && a.ability.loyaltyDelta === 0)!;
+    const bounceMinusOne = abs.find(a => a.ability.kind === 'LOYALTY' && a.ability.loyaltyDelta === -1)!;
+    expect(drawZero).toBeDefined();
+    expect(bounceMinusOne).toBeDefined();
+    expect(bounceMinusOne.ability.requiresTarget).toBe('creature');
+
+    // Activate [0]: Draw three cards
+    state = apply(state, {
+      type: 'ACTIVATE_ABILITY',
+      seatIdx: 0,
+      cardId: jaceId,
+      abilityIdx: drawZero.ability.actIdx
+    }).state;
+    expect(state.cards[jaceId].loyaltyUsedThisTurn).toBe(true);
+    state = apply(state, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
+    expect(state.players[0].zones.hand.length).toBe(3);
+
+    // Second activation in the same turn is rejected!
+    const secondTry = apply(state, {
+      type: 'ACTIVATE_ABILITY',
+      seatIdx: 0,
+      cardId: jaceId,
+      abilityIdx: bounceMinusOne.ability.actIdx,
+      targets: [{ kind: 'card', id: bearId, seatIdx: 1, label: 'Grizzly Bears' }]
+    });
+    expect(secondTry.warnings.some(w => /already activated/i.test(w))).toBe(true);
+
+    // Cycle back to Alice's next turn (PASS_TURN x2 -> Alice's UNTAP resets loyaltyUsedThisTurn!)
+    state = apply(state, { type: 'PASS_TURN', seatIdx: 0 }).state;
+    state = apply(state, { type: 'PASS_TURN', seatIdx: 1 }).state;
+    // Advance from UNTAP/UPKEEP/DRAW into MAIN_1 if needed
+    while (state.step !== 'MAIN_1') {
+      state = apply(state, { type: 'ADVANCE_STEP', seatIdx: 0 }).state;
+    }
+    expect(state.cards[jaceId].loyaltyUsedThisTurn).toBe(false);
+
+    // Activate [-1]: Return Grizzly Bears to Bob's hand!
+    state = apply(state, {
+      type: 'ACTIVATE_ABILITY',
+      seatIdx: 0,
+      cardId: jaceId,
+      abilityIdx: bounceMinusOne.ability.actIdx,
+      targets: [{ kind: 'card', id: bearId, seatIdx: 1, label: 'Grizzly Bears' }]
+    }).state;
+    expect(state.cards[jaceId].counters.Loyalty).toBe(2);
+    state = apply(state, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
+    expect(state.cards[bearId].zone).toBe('hand');
+
+    // Dropping Jace to 0 loyalty moves him to graveyard via CR 704.5i SBA!
+    state = apply(state, { type: 'ADD_COUNTERS', seatIdx: 0, cardId: jaceId, counterType: 'Loyalty', amount: -2 }).state;
+    expect(state.cards[jaceId].zone).toBe('graveyard');
+  });
+
+  it('Surveil + Draw (Consider): prompts Surveil BEFORE drawing, then draws the next card!', () => {
+    let state = createInitialGameState({
+      format: 'COMMANDER_4',
+      players: [{ name: 'Alice' }, { name: 'Bob' }],
+      seed: 404
+    });
+    // Library array: bottom -> top (last index is top!)
+    state = apply(state, {
+      type: 'LOAD_DECK',
+      seatIdx: 0,
+      shuffle: false,
+      cards: [
+        makeCard({ name: 'Bottom Card', typeLine: 'Artifact' }),
+        makeCard({ name: 'Second From Top', typeLine: 'Instant' }),
+        makeCard({ name: 'Top Card To Bin', typeLine: 'Creature' })
+      ]
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'battlefield',
+      card: makeCard({ name: 'Island', typeLine: 'Basic Land — Island', oracleText: '({T}: Add {U}.)' })
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'hand',
+      card: makeCard({
+        name: 'Consider',
+        manaCost: '{U}',
+        manaValue: 1,
+        typeLine: 'Instant',
+        oracleText: 'Surveil 1.\nDraw a card.'
+      })
+    }).state;
+
+    const considerId = state.players[0].zones.hand[0];
+    state = apply(state, {
+      type: 'CAST_SPELL',
+      seatIdx: 0,
+      cardId: considerId,
+      autoTap: true
+    }).state;
+    state = apply(state, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
+
+    // Prompt open for Surveil 1, hand still empty because draw is deferred until surveil completes!
+    expect(state.players[0].zones.hand.length).toBe(0);
+    const prompt = state.prompts.find(p => p.kind === 'SCRY_SURVEIL');
+    expect(prompt).toBeDefined();
+    if (prompt?.kind !== 'SCRY_SURVEIL') throw new Error('expected scry/surveil prompt');
+    expect(prompt.mode).toBe('surveil');
+    expect(prompt.thenDraw).toBe(1);
+    const topCardId = prompt.cardIds[0];
+    expect(state.cards[topCardId].name).toBe('Top Card To Bin');
+
+    // Surveil it into graveyard -> Alice immediately draws "Second From Top"!
+    state = apply(state, {
+      type: 'RESOLVE_SCRY_SURVEIL',
+      promptId: prompt.id,
+      seatIdx: 0,
+      topIds: [],
+      bottomIds: [],
+      graveyardIds: [topCardId]
+    }).state;
+
+    expect(state.cards[topCardId].zone).toBe('graveyard');
+    expect(state.players[0].zones.hand.length).toBe(1);
+    expect(state.cards[state.players[0].zones.hand[0]].name).toBe('Second From Top');
+  });
+
+  it('Modal Spell (Abrade): Mode 0 kills a 3/3 creature; Mode 1 destroys Sol Ring', () => {
+    let state = createInitialGameState({
+      format: 'COMMANDER_4',
+      players: [{ name: 'Alice' }, { name: 'Bob' }],
+      seed: 505
+    });
+    for (let i = 0; i < 4; i++) {
+      state = apply(state, {
+        type: 'SPAWN_SANDBOX_CARD',
+        seatIdx: 0,
+        targetSeat: 0,
+        zone: 'battlefield',
+        card: makeCard({ name: 'Mountain', typeLine: 'Basic Land — Mountain', oracleText: '({T}: Add {R}.)' })
+      }).state;
+    }
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 1,
+      targetSeat: 1,
+      zone: 'battlefield',
+      card: makeCard({ name: 'Hill Giant', typeLine: 'Creature — Giant', basePower: '3', baseToughness: '3' })
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 1,
+      targetSeat: 1,
+      zone: 'battlefield',
+      card: makeCard({ name: 'Sol Ring', typeLine: 'Artifact', oracleText: '{T}: Add {C}{C}.' })
+    }).state;
+
+    const abradeDef = makeCard({
+      name: 'Abrade',
+      manaCost: '{1}{R}',
+      manaValue: 2,
+      typeLine: 'Instant',
+      oracleText: 'Choose one —\n• Abrade deals 3 damage to target creature.\n• Destroy target artifact.'
+    });
+    state = apply(state, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand', card: abradeDef }).state;
+    state = apply(state, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand', card: abradeDef }).state;
+
+    const [abrade1, abrade2] = state.players[0].zones.hand;
+    const dsl = compileCardDSL(state.cards[abrade1]);
+    expect(dsl.modalOptions?.length).toBe(2);
+    expect(getPlayableHandCardIds(state, 0)).toContain(abrade1);
+
+    const giantId = state.players[1].zones.battlefield.find(id => state.cards[id].name === 'Hill Giant')!;
+    const ringId = state.players[1].zones.battlefield.find(id => state.cards[id].name === 'Sol Ring')!;
+
+    // Mode 0 legal targets should include Hill Giant
+    expect(getLegalTargetsForCard(state, 0, abrade1, 0).targets.some(t => t.id === giantId)).toBe(true);
+    // Mode 1 legal targets should include Sol Ring
+    expect(getLegalTargetsForCard(state, 0, abrade2, 1).targets.some(t => t.id === ringId)).toBe(true);
+
+    // Cast Mode 0 -> kills Hill Giant!
+    state = apply(state, {
+      type: 'CAST_SPELL',
+      seatIdx: 0,
+      cardId: abrade1,
+      chosenModeIdx: 0,
+      targets: [{ kind: 'card', id: giantId, seatIdx: 1, label: 'Hill Giant' }],
+      autoTap: true
+    }).state;
+    state = apply(state, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
+    expect(state.cards[giantId].zone).toBe('graveyard');
+
+    // Cast Mode 1 -> destroys Sol Ring!
+    state = apply(state, {
+      type: 'CAST_SPELL',
+      seatIdx: 0,
+      cardId: abrade2,
+      chosenModeIdx: 1,
+      targets: [{ kind: 'card', id: ringId, seatIdx: 1, label: 'Sol Ring' }],
+      autoTap: true
+    }).state;
+    state = apply(state, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
+    expect(state.cards[ringId].zone).toBe('graveyard');
+  });
+
+  it('Treasure, Clue & Food tokens sacrifice cleanly to add mana, draw, and gain 3 life', () => {
+    let state = createInitialGameState({
+      format: 'COMMANDER_4',
+      players: [{ name: 'Alice' }, { name: 'Bob' }],
+      seed: 606
+    });
+    state = apply(state, {
+      type: 'LOAD_DECK',
+      seatIdx: 0,
+      shuffle: false,
+      cards: [makeCard({ name: 'Drawn Card', typeLine: 'Instant' })]
+    }).state;
+    for (let i = 0; i < 4; i++) {
+      state = apply(state, {
+        type: 'SPAWN_SANDBOX_CARD',
+        seatIdx: 0,
+        targetSeat: 0,
+        zone: 'battlefield',
+        card: makeCard({ name: 'Plains', typeLine: 'Basic Land — Plains', oracleText: '({T}: Add {W}.)' })
+      }).state;
+    }
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'battlefield',
+      card: makeCard({ name: 'Treasure', typeLine: 'Token Artifact — Treasure', isToken: true })
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'battlefield',
+      card: makeCard({ name: 'Clue', typeLine: 'Token Artifact — Clue', isToken: true })
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'battlefield',
+      card: makeCard({ name: 'Food', typeLine: 'Token Artifact — Food', isToken: true })
+    }).state;
+
+    const treasureId = state.players[0].zones.battlefield.find(id => state.cards[id].name === 'Treasure')!;
+    const clueId = state.players[0].zones.battlefield.find(id => state.cards[id].name === 'Clue')!;
+    const foodId = state.players[0].zones.battlefield.find(id => state.cards[id].name === 'Food')!;
+
+    // Treasure -> +1 mana immediately (mana ability!)
+    const tAb = getActivatableAbilities(state, 0, treasureId).find(a => a.ability.kind === 'SAC_MANA')!;
+    state = apply(state, { type: 'ACTIVATE_ABILITY', seatIdx: 0, cardId: treasureId, abilityIdx: tAb.ability.actIdx }).state;
+    expect(state.players[0].manaPool.C).toBe(1);
+    expect(state.players[0].zones.battlefield.includes(treasureId)).toBe(false);
+
+    // Clue -> pays {2}, sacs, resolves to draw 1 card
+    const cAb = getActivatableAbilities(state, 0, clueId).find(a => a.ability.kind === 'SAC_DRAW')!;
+    state = apply(state, { type: 'ACTIVATE_ABILITY', seatIdx: 0, cardId: clueId, abilityIdx: cAb.ability.actIdx, autoTap: true }).state;
+    state = apply(state, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
+    expect(state.players[0].zones.hand.length).toBe(1);
+
+    // Food -> pays {2}, sacs, resolves to gain 3 life
+    const fAb = getActivatableAbilities(state, 0, foodId).find(a => a.ability.kind === 'SAC_GAIN_LIFE')!;
+    state = apply(state, { type: 'ACTIVATE_ABILITY', seatIdx: 0, cardId: foodId, abilityIdx: fAb.ability.actIdx, autoTap: true }).state;
+    state = apply(state, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
+    expect(state.players[0].life).toBe(43);
+  });
+});

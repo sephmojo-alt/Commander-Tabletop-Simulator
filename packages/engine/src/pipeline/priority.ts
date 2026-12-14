@@ -16,6 +16,7 @@ export interface GameTriggerEvent {
   seatIdx: number;
   card?: CardObject;
   amount?: number;
+  previouslyAttachedIds?: string[];
 }
 
 /**
@@ -81,7 +82,9 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
           break;
         case 'DIES':
           if (trig.scope === 'self') fires = Boolean(evCard && evCard.id === card.id);
-          else if (trig.scope === 'attached_host') fires = Boolean(evCard && card.attachedTo === evCard.id);
+          else if (trig.scope === 'attached_host') {
+            fires = Boolean(evCard && (card.attachedTo === evCard.id || event.previouslyAttachedIds?.includes(card.id)));
+          }
           else if (trig.scope === 'your_creature') fires = evIsCreature && event.seatIdx === controllerSeat;
           else if (trig.scope === 'other_your_creature') fires = evIsCreature && event.seatIdx === controllerSeat && evCard?.id !== card.id;
           else if (trig.scope === 'opponent_creature') fires = evIsCreature && event.seatIdx !== controllerSeat;
