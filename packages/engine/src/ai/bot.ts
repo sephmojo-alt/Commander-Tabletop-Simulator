@@ -1,0 +1,236 @@
+// ============================================================================
+// @xmage/engine — Plug-In Heuristic AI Opponent (Forge-Style Decision Engine)
+// Runs cleanly offline (Solo vs AI) or server-side (fill empty seats / drop-in).
+// ============================================================================
+
+import { compileCardDSL } from '../dsl/compiler.js';
+import { checkAttackLegality, checkBlockLegality } from '../combat.js';
+import { canPayManaCost, createEmptyManaPool, parseManaCost } from '../state.js';
+import type { GameAction, GameState, ManaPool } from '../types/index.js';
+
+function getPotentialManaPool(state: GameState, seatIdx: number): { pool: ManaPool; untappedSources: Array<{ cardId: string; produces: Array<'W' | 'U' | 'B' | 'R' | 'G' | 'C'> }> } {
+  const player = state.players[seatIdx];
+  const pool: ManaPool = player ? { ...player.manaPool } : createEmptyManaPool();
+  const untappedSources: Array<{ cardId: string; produces: Array<'W' | 'U' | 'B' | 'R' | 'G' | 'C'> }> = [];
+  if (!player) return { pool, untappedSources };
+
+  for (const cid of player.zones.battlefield) {
+    const card = state.cards[cid];
+    if (!card || card.tapped) continue;
+    const d = state.derived.byCardId[cid];
+    if (d?.isCreature && card.summoningSick && !d.keywords.includes('Haste')) continue;
+
+    if (d?.abilitiesRemoved) {
+      const tl = d.typeLine;
+      const basic =
+        /\bMountain\b/i.test(tl) ? 'R' :
+        /\bSwamp\b/i.test(tl) ? 'B' :
+        /\bIsland\b/i.test(tl) ? 'U' :
+        /\bPlains\b/i.test(tl) ? 'W' :
+        /\bForest\b/i.test(tl) ? 'G' : null;
+      if (basic) {
+        pool[basic] += 1;
+        untappedSources.push({ cardId: cid, produces: [basic] });
+      }
+      continue;
+    }
+
+    const dsl = compileCardDSL(card);
+    const manaAb = dsl.activatedAbilities.find(a => a.isManaAbility && a.producesMana?.length);
+    if (manaAb && manaAb.producesMana) {
+      for (const m of manaAb.producesMana) pool[m] += 1;
+      untappedSources.push({ cardId: cid, produces: manaAb.producesMana });
+    }
+  }
+
+  return { pool, untappedSources };
+}
+
+/**
+ * Pure heuristic AI step: inspects `state` and returns the next best legal `GameAction`
+ * for `seatIdx`, or `null` if it is not `seatIdx`'s turn/priority to act.
+ */
+export function decideNextAiAction(state: GameState, seatIdx: number): GameAction | null {
+  const player = state.players[seatIdx];
+  if (!player || player.lost || state.winnerSeat !== null) return null;
+
+  // 1. Always resolve any pending prompt addressed to this seat first!
+  const myPrompt = state.prompts.find(p =>
+    (p.kind === 'LEGEND_RULE' && p.seatIdx === seatIdx) ||
+    (p.kind === 'REPLACEMENT_CHOICE' && p.seatIdx === seatIdx) ||
+    (p.kind === 'ROLLBACK_VOTE' && p.requiredSeats.includes(seatIdx) && !p.approvals.includes(seatIdx))
+  );
+  if (myPrompt) {
+    if (myPrompt.kind === 'LEGEND_RULE') {
+      // Keep the legendary copy with the highest power+toughness or fewest damage
+      const bestId = [...myPrompt.cardIds].sort((a, b) => {
+        const da = state.derived.byCardId[a];
+        const db = state.derived.byCardId[b];
+        const scoreA = ((da?.power || 0) + (da?.toughness || 0)) - (da?.damage || 0);
+        const scoreB = ((db?.power || 0) + (db?.toughness || 0)) - (db?.damage || 0);
+        return scoreB - scoreA;
+      })[0];
+      return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice: bestId };
+    }
+    if (myPrompt.kind === 'REPLACEMENT_CHOICE') {
+      // Prefer ADD_ONE before DOUBLE (maximizes counters/damage!)
+      const addOne = myPrompt.candidateEffectIds.find(id => id.includes('scales'));
+      return {
+        type: 'RESOLVE_PROMPT',
+        seatIdx,
+        promptId: myPrompt.id,
+        choice: addOne || myPrompt.candidateEffectIds[0]
+      };
+    }
+    if (myPrompt.kind === 'ROLLBACK_VOTE') {
+      return { type: 'VOTE_ROLLBACK', seatIdx, promptId: myPrompt.id, approve: true };
+    }
+  }
+
+  // 2. Stack pending APNAP triggers if active player or owning triggers
+  if (state.triggerQueue.length > 0 && state.triggerQueue.some(t => t.controllerSeat === seatIdx)) {
+    return { type: 'STACK_ALL_TRIGGERS', seatIdx };
+  }
+
+  // 3. Only act when holding priority (or declaring blockers as defender!)
+  const isMyTurn = state.activeSeat === seatIdx;
+  const incomingAttackers = Object.values(state.combat.attackers).filter(a => a.targetSeat === seatIdx);
+
+  // Declare Blockers heuristic (when defending!)
+  if (state.step === 'DECLARE_BLOCKERS' && incomingAttackers.length > 0) {
+    const alreadyBlocking = new Set(Object.keys(state.combat.blockers));
+    const availableBlockers = player.zones.battlefield
+      .filter(cid => !alreadyBlocking.has(cid))
+      .map(cid => ({ card: state.cards[cid], derived: state.derived.byCardId[cid] }))
+      .filter(x => x.card && !x.card.tapped && x.derived?.isCreature && x.derived.hasPT);
+
+    if (availableBlockers.length > 0) {
+      // Sort incoming attackers by threat (highest power first)
+      const unblockedThreats = incomingAttackers
+        .filter(a => !Object.values(state.combat.blockers).some(b => b.attackerId === a.attackerId))
+        .sort((a, b) => (state.derived.byCardId[b.attackerId]?.power || 0) - (state.derived.byCardId[a.attackerId]?.power || 0));
+
+      for (const atk of unblockedThreats) {
+        const atkD = state.derived.byCardId[atk.attackerId];
+        if (!atkD) continue;
+        // Find a profitable blocker (kills attacker & survives, or trades up, or prevents lethal)
+        const legalBlks = availableBlockers.filter(b => checkBlockLegality(atkD, b.derived, false).legal);
+        const profitable = legalBlks.find(b => {
+          const killsAtk = (b.derived.power || 0) >= (atkD.toughness || 0) || b.derived.keywords.includes('Deathtouch');
+          const survives = (atkD.power || 0) < (b.derived.toughness || 0) && !atkD.keywords.includes('Deathtouch');
+          const isLethalIncoming = (atkD.power || 0) >= player.life;
+          return (killsAtk && survives) || isLethalIncoming || (killsAtk && (atkD.power || 0) >= (b.derived.power || 0));
+        });
+        if (profitable) {
+          return {
+            type: 'DECLARE_BLOCKER',
+            seatIdx,
+            blockerId: profitable.card.id,
+            attackerId: atk.attackerId
+          };
+        }
+      }
+    }
+  }
+
+  // Must hold priority for everything else
+  if (state.priority.holderSeat !== seatIdx) return null;
+
+  // 4. Sorcery-speed Main Phase plays (Empty stack, own turn)
+  if (isMyTurn && (state.step === 'MAIN_1' || state.step === 'MAIN_2') && state.stack.length === 0) {
+    // 4a. Play a land if available
+    if (player.landsPlayedThisTurn < player.maxLandsPerTurn) {
+      const landInHand = player.zones.hand.find(cid => /\bland\b/i.test(state.cards[cid]?.typeLine || ''));
+      if (landInHand) {
+        return { type: 'PLAY_LAND', seatIdx, cardId: landInHand };
+      }
+    }
+
+    // 4b. Cast highest mana-value playable permanent / spell on curve!
+    const { pool: maxPool, untappedSources } = getPotentialManaPool(state, seatIdx);
+    const castableIds = [...player.zones.hand, ...player.zones.command]
+      .filter(cid => {
+        const c = state.cards[cid];
+        if (!c || /\bland\b/i.test(c.typeLine)) return false;
+        // Skip instants/counterspells in Main 1 unless creature/permanent
+        if (/\binstant\b/i.test(c.typeLine) && !/\bcreature\b/i.test(c.typeLine)) return false;
+        const cost = parseManaCost(c.manaCost);
+        if (c.zone === 'command' && c.isCommander) cost.generic += player.commanderTax;
+        return canPayManaCost(maxPool, cost);
+      })
+      .sort((a, b) => (state.cards[b]?.manaValue || 0) - (state.cards[a]?.manaValue || 0));
+
+    if (castableIds.length > 0) {
+      const targetSpellId = castableIds[0];
+      const spell = state.cards[targetSpellId];
+      const cost = parseManaCost(spell.manaCost);
+      if (spell.zone === 'command' && spell.isCommander) cost.generic += player.commanderTax;
+
+      // If current floating mana can already pay for it, cast it!
+      if (canPayManaCost(player.manaPool, cost)) {
+        return { type: 'CAST_SPELL', seatIdx, cardId: targetSpellId, payMana: true };
+      }
+      // Otherwise tap the next untapped mana source that helps pay the cost
+      if (untappedSources.length > 0) {
+        const neededColor = (['W', 'U', 'B', 'R', 'G', 'C'] as const).find(col => player.manaPool[col] < cost[col]);
+        const bestSrc =
+          (neededColor && untappedSources.find(s => s.produces.includes(neededColor))) ||
+          untappedSources[0];
+        return { type: 'ACTIVATE_MANA_ABILITY', seatIdx, cardId: bestSrc.cardId };
+      }
+    }
+  }
+
+  // 5. Declare Attackers heuristic (own turn, DECLARE_ATTACKERS)
+  if (isMyTurn && state.step === 'DECLARE_ATTACKERS' && state.stack.length === 0) {
+    // Pick weakest living opponent
+    const opponents = state.players
+      .filter(p => p.seatIdx !== seatIdx && !p.lost)
+      .sort((a, b) => a.life - b.life);
+
+    if (opponents.length > 0) {
+      const targetOpp = opponents[0];
+      const oppBlockers = targetOpp.zones.battlefield
+        .map(cid => ({ card: state.cards[cid], d: state.derived.byCardId[cid] }))
+        .filter(x => x.card && !x.card.tapped && x.d?.isCreature && x.d.hasPT);
+      const maxOppPower = oppBlockers.reduce((m, b) => Math.max(m, b.d.power || 0), 0);
+      const maxOppToughness = oppBlockers.reduce((m, b) => Math.max(m, b.d.toughness || 0), 0);
+
+      const myReadyAttackers = player.zones.battlefield.filter(cid => {
+        const c = state.cards[cid];
+        const d = state.derived.byCardId[cid];
+        return Boolean(c && !c.tapped && d?.isCreature && d.hasPT && (!c.summoningSick || d.keywords.includes('Haste')) && (d.power || 0) > 0 && checkAttackLegality(d).legal);
+      });
+
+      for (const cid of player.zones.battlefield) {
+        if (state.combat.attackers[cid]) continue;
+        const card = state.cards[cid];
+        const d = state.derived.byCardId[cid];
+        if (!card || card.tapped || !d || !d.isCreature || !d.hasPT) continue;
+        if (card.summoningSick && !d.keywords.includes('Haste')) continue;
+        if (!checkAttackLegality(d).legal) continue;
+        if ((d.power || 0) <= 0) continue;
+
+        const hasEvasion =
+          d.cantBeBlocked ||
+          (d.keywords.includes('Flying') && !oppBlockers.some(b => b.d.keywords.includes('Flying') || b.d.keywords.includes('Reach')));
+        const survivesBestBlocker = oppBlockers.length === 0 || (d.toughness || 0) > maxOppPower || d.keywords.includes('Indestructible') || d.keywords.includes('First strike');
+        const outnumbersBlockers = myReadyAttackers.length > oppBlockers.length;
+        const goodVigilanceOrTrade = (d.keywords.includes('Vigilance') || myReadyAttackers.length >= oppBlockers.length) && (d.power || 0) >= maxOppToughness;
+
+        if (hasEvasion || survivesBestBlocker || outnumbersBlockers || goodVigilanceOrTrade) {
+          return {
+            type: 'DECLARE_ATTACKER',
+            seatIdx,
+            cardId: cid,
+            targetKind: 'player',
+            targetSeat: targetOpp.seatIdx
+          };
+        }
+      }
+    }
+  }
+
+  // 6. Default: Pass Priority cleanly!
+  return { type: 'PASS_PRIORITY', seatIdx };
+}

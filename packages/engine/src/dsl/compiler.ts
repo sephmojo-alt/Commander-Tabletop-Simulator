@@ -2,6 +2,7 @@
 // @xmage/engine — Declarative Card DSL Compiler (Scryfall Oracle -> CardDSL)
 // ============================================================================
 
+import { getRegisteredCardDSL } from './registry.js';
 import type {
   ActivatedAbilitySpec,
   CardDSL,
@@ -698,6 +699,8 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
   }
   const face = card.faces && card.faces[card.activeFaceIndex || 0];
   const activeName = face ? face.name : card.name;
+  const registered = getRegisteredCardDSL(activeName);
+  if (registered) return registered;
   const activeType = face ? face.typeLine : card.typeLine;
   const activeOracle = face ? face.oracleText : card.oracleText;
   const rawKws = Array.isArray(card.keywords) ? card.keywords : [];
