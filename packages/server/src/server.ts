@@ -47,7 +47,8 @@ const STRICT_BLOCKED_WS_ACTIONS = new Set<GameAction['type']>([
   'MILL_CARDS',
   'MANUAL_SCRY_SURVEIL',
   'DEAL_DAMAGE',
-  'TAP_CARD'
+  'TAP_CARD',
+  'ADD_MANA'
 ]);
 import { createDraftPod, projectDraftForSeat, submitDraftPick, type DraftPod } from './draft.js';
 
@@ -544,15 +545,20 @@ export function createAuthoritativeServer(port = 8787, opts: AuthoritativeServer
           }
           const action = msg.action as GameAction;
           if (!action || typeof action.type !== 'string') return;
-          if (room.timeline.getState().rulesMode === 'STRICT' && STRICT_BLOCKED_WS_ACTIONS.has(action.type)) {
+          const isStrictRoom = room.timeline.getState().rulesMode === 'STRICT';
+          if (isStrictRoom && STRICT_BLOCKED_WS_ACTIONS.has(action.type)) {
             send(ws, {
               type: 'NOTICE',
               message: `Action "${action.type}" is disabled in Strict Rules multiplayer rooms.`
             });
             return;
           }
-          // Enforce authoritative seat identity on every action!
-          const authoritativeAction = { ...action, seatIdx: session.seatIdx } as GameAction;
+          // Enforce authoritative seat identity (and mandatory mana payment on spells in STRICT rooms)!
+          const authoritativeAction = (
+            isStrictRoom && action.type === 'CAST_SPELL'
+              ? { ...action, seatIdx: session.seatIdx, payMana: true }
+              : { ...action, seatIdx: session.seatIdx }
+          ) as GameAction;
           const res = room.timeline.dispatch(authoritativeAction);
           if (res.warnings.length) {
             send(ws, { type: 'NOTICE', message: res.warnings[0] });

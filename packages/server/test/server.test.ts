@@ -260,9 +260,18 @@ describe('Authoritative WebSocket Server — Anti-Cheat Sanitization, Reconnect,
     const notice2 = await p1.nextMsg(m => m.type === 'NOTICE');
     expect(notice2.message).toContain('disabled in Strict Rules');
 
+    p1.send({
+      type: 'GAME_ACTION',
+      roomId: joined.roomId,
+      action: { type: 'ADD_MANA', seatIdx: 0, manaType: 'U', amount: 10 }
+    });
+    const notice3 = await p1.nextMsg(m => m.type === 'NOTICE');
+    expect(notice3.message).toContain('disabled in Strict Rules');
+
     // Canonical server state remains untouched!
     const room = srv.rooms.get(joined.roomId)!;
     expect(room.timeline.getState().players[0].life).toBe(30);
+    expect(room.timeline.getState().players[0].manaPool.U).toBe(0);
     expect(room.timeline.getState().rulesMode).toBe('STRICT');
 
     p1.ws.close();

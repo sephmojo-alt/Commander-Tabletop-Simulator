@@ -1410,6 +1410,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       if (pIdx === -1) break;
       const prompt = state.prompts[pIdx];
       if (prompt.kind !== 'MULLIGAN_DECISION') break;
+      if (isStrict && prompt.seatIdx !== action.seatIdx) {
+        warnings.push(`Only Seat ${prompt.seatIdx + 1} can decide their mulligan.`);
+        return { state: prevState, events, warnings };
+      }
       const player = state.players[prompt.seatIdx];
       if (!player) break;
 
@@ -1460,6 +1464,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       if (pIdx === -1) break;
       const prompt = state.prompts[pIdx];
       if (prompt.kind !== 'MULLIGAN_DECISION') break;
+      if (isStrict && prompt.seatIdx !== action.seatIdx) {
+        warnings.push(`Only Seat ${prompt.seatIdx + 1} can keep their opening hand.`);
+        return { state: prevState, events, warnings };
+      }
       const player = state.players[prompt.seatIdx];
       if (!player) break;
 
@@ -1605,6 +1613,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       const player = state.players[action.seatIdx];
       const card = state.cards[action.cardId];
       if (!player || !card || card.zone !== 'battlefield') break;
+      if (isStrict && card.controllerSeat !== action.seatIdx) {
+        warnings.push(`You do not control ${card.name}.`);
+        return { state: prevState, events, warnings };
+      }
       const d = state.derived.byCardId[card.id];
       if (d?.abilitiesRemoved) {
         // Basic land subtype granted in Layer 4 (like Blood Moon -> Mountain) still grants its basic mana ability!
@@ -1840,6 +1852,12 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
     case 'RESOLVE_SCRY_SURVEIL': {
       const pIdx = state.prompts.findIndex(p => p.id === action.promptId && p.kind === 'SCRY_SURVEIL');
       if (pIdx === -1) break;
+      const candidatePrompt = state.prompts[pIdx];
+      if (candidatePrompt.kind !== 'SCRY_SURVEIL') break;
+      if (isStrict && candidatePrompt.seatIdx !== action.seatIdx) {
+        warnings.push(`Only Seat ${candidatePrompt.seatIdx + 1} can resolve this Scry/Surveil prompt.`);
+        return { state: prevState, events, warnings };
+      }
       const [prompt] = state.prompts.splice(pIdx, 1);
       if (prompt.kind !== 'SCRY_SURVEIL') break;
       const libSeat = prompt.targetLibrarySeat ?? prompt.seatIdx;
@@ -1894,6 +1912,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       if (pIdx === -1) break;
       const prompt = state.prompts[pIdx];
       if (prompt.kind !== 'HAND_CHOICE') break;
+      if (isStrict && prompt.seatIdx !== action.seatIdx) {
+        warnings.push(`Only Seat ${prompt.seatIdx + 1} can resolve this hand choice.`);
+        return { state: prevState, events, warnings };
+      }
       const player = state.players[prompt.seatIdx];
       if (!player) break;
 
@@ -2552,6 +2574,11 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
     case 'RESOLVE_PROMPT': {
       const pIdx = state.prompts.findIndex(p => p.id === action.promptId);
       if (pIdx === -1) break;
+      const candidate = state.prompts[pIdx];
+      if (isStrict && 'seatIdx' in candidate && candidate.seatIdx !== action.seatIdx) {
+        warnings.push(`Only Seat ${candidate.seatIdx + 1} can resolve this prompt.`);
+        return { state: prevState, events, warnings };
+      }
       const [prompt] = state.prompts.splice(pIdx, 1);
 
       if (prompt.kind === 'LEGEND_RULE') {
