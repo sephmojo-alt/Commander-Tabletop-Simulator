@@ -268,7 +268,11 @@ export interface SpellEffectSpec {
     | 'OPPONENTS_LOSE_LIFE'
     | 'ADD_COUNTERS'
     | 'SCRY_SURVEIL'
-    | 'TUTOR_LIBRARY';
+    | 'TUTOR_LIBRARY'
+    | 'PUT_FROM_HAND_TO_LIBRARY'
+    | 'DISCARD_CARDS'
+    | 'FATESEAL_LOOK_TOP'
+    | 'EXILE_LIBRARY';
   target?: TargetRequirementKind | 'all_creatures' | 'your_creatures' | 'each_opponent' | 'self';
   amount?: number;
   count?: number;
@@ -284,6 +288,9 @@ export interface SpellEffectSpec {
   grantControllerLifePower?: boolean; // Swords to Plowshares
   grantControllerBasicLand?: boolean; // Path to Exile
   scryMode?: 'scry' | 'surveil';
+  allowShuffle?: boolean; // Ponder
+  libraryPosition?: 'top' | 'bottom'; // Brainstorm / Jace 0
+  shuffleHandIntoLibrary?: boolean; // Jace -12
   tutorDest?: 'hand' | 'battlefield';
   tutorSubtypes?: string[];
 }
@@ -534,10 +541,20 @@ export type EnginePrompt =
       id: string;
       kind: 'SCRY_SURVEIL';
       seatIdx: number;
+      targetLibrarySeat?: number;
       mode: 'scry' | 'surveil';
       sourceName: string;
       cardIds: string[];
       thenDraw?: number;
+      allowShuffle?: boolean;
+    }
+  | {
+      id: string;
+      kind: 'HAND_CHOICE';
+      seatIdx: number;
+      sourceName: string;
+      actionKind: 'put_top' | 'put_bottom' | 'discard' | 'exile';
+      count: number;
     }
   | {
       id: string;
@@ -620,7 +637,8 @@ export type GameAction =
   | { type: 'CAST_SPELL'; seatIdx: number; cardId: string; targets?: TargetRef[]; payMana?: boolean; autoTap?: boolean; chosenModeIdx?: number }
   | { type: 'ACTIVATE_MANA_ABILITY'; seatIdx: number; cardId: string; manaType?: ManaType }
   | { type: 'ACTIVATE_ABILITY'; seatIdx: number; cardId: string; abilityIdx: number; targets?: TargetRef[]; autoTap?: boolean }
-  | { type: 'RESOLVE_SCRY_SURVEIL'; seatIdx: number; promptId: string; topIds: string[]; bottomIds: string[]; graveyardIds: string[] }
+  | { type: 'RESOLVE_SCRY_SURVEIL'; seatIdx: number; promptId: string; topIds: string[]; bottomIds: string[]; graveyardIds: string[]; shuffleAfter?: boolean }
+  | { type: 'RESOLVE_HAND_CHOICE'; seatIdx: number; promptId: string; cardIds: string[] }
   | { type: 'ADD_MANA'; seatIdx: number; manaType: ManaType; amount: number }
   | { type: 'EMPTY_MANA_POOL'; seatIdx: number }
   | { type: 'PASS_PRIORITY'; seatIdx: number }

@@ -561,14 +561,69 @@ function executeEffectListInternal(
           id: `scry_${state.seq}_${state.nextTimestamp++}`,
           kind: 'SCRY_SURVEIL',
           seatIdx: ctrlSeat,
+          targetLibrarySeat: ctrlSeat,
           mode: eff.scryMode === 'surveil' ? 'surveil' : 'scry',
           sourceName: item.name,
-          cardIds: topSlice
+          cardIds: topSlice,
+          allowShuffle: eff.allowShuffle
         };
         state.prompts.push(prompt);
         lastScryPrompt = prompt;
         deferDrawsToScryPrompt = true;
         appendLog(state, ctrlSeat, 'action', `${p.name} looks at top ${count} card(s) to ${eff.scryMode || 'scry'} (${item.name}).`);
+        break;
+      }
+
+      case 'FATESEAL_LOOK_TOP': {
+        const tgtSeat =
+          eff.target === 'player' && primaryTarget?.kind === 'player' && primaryTarget.seatIdx !== undefined
+            ? primaryTarget.seatIdx
+            : ctrlSeat;
+        const tgtPlayer = state.players[tgtSeat];
+        if (!tgtPlayer || !tgtPlayer.zones.library.length) break;
+        const count = Math.min(eff.count || 1, tgtPlayer.zones.library.length);
+        const topSlice = tgtPlayer.zones.library.slice(tgtPlayer.zones.library.length - count).reverse();
+        state.prompts.push({
+          id: `scry_${state.seq}_${state.nextTimestamp++}`,
+          kind: 'SCRY_SURVEIL',
+          seatIdx: ctrlSeat,
+          targetLibrarySeat: tgtSeat,
+          mode: 'scry',
+          sourceName: `${item.name} (${tgtPlayer.name}'s library)`,
+          cardIds: topSlice
+        });
+        appendLog(state, ctrlSeat, 'action', `${state.players[ctrlSeat]?.name} looks at top ${count} card(s) of ${tgtPlayer.name}'s library (${item.name}).`);
+        break;
+      }
+
+      case 'EXILE_LIBRARY': {
+        const tgtSeat =
+          eff.target === 'player' && primaryTarget?.kind === 'player' && primaryTarget.seatIdx !== undefined
+            ? primaryTarget.seatIdx
+            : ctrlSeat;
+        const tgtPlayer = state.players[tgtSeat];
+        if (!tgtPlayer) break;
+        const exiledCount = tgtPlayer.zones.library.length;
+        for (const cid of [...tgtPlayer.zones.library]) {
+          const c = state.cards[cid];
+          if (c) executeMoveCardWithReplacement(state, c, 'exile', events);
+        }
+        appendLog(state, ctrlSeat, 'action', `${item.name} exiled all ${exiledCount} card(s) from ${tgtPlayer.name}'s library!`);
+        if (eff.shuffleHandIntoLibrary && tgtPlayer.zones.hand.length > 0) {
+          const handCount = tgtPlayer.zones.hand.length;
+          for (const cid of [...tgtPlayer.zones.hand]) {
+            const c = state.cards[cid];
+            if (c) {
+              c.zone = 'library';
+              tgtPlayer.zones.library.push(cid);
+            }
+          }
+          tgtPlayer.zones.hand = [];
+          const shuffled = deterministicShuffle(tgtPlayer.zones.library, state.rngSeed);
+          tgtPlayer.zones.library = shuffled.items;
+          state.rngSeed = shuffled.seed;
+          appendLog(state, tgtSeat, 'action', `${tgtPlayer.name} shuffled their ${handCount}-card hand into their library.`);
+        }
         break;
       }
 
@@ -825,6 +880,42 @@ function executeEffectListInternal(
         }
         break;
 
+      case 'PUT_FROM_HAND_TO_LIBRARY': {
+        const p = state.players[ctrlSeat];
+        if (!p || p.zones.hand.length === 0) break;
+        const need = Math.min(p.zones.hand.length, eff.count || 1);
+        state.prompts.push({
+          id: `handch_${state.seq}_${state.nextTimestamp++}`,
+          kind: 'HAND_CHOICE',
+          seatIdx: ctrlSeat,
+          sourceName: item.name,
+          actionKind: eff.libraryPosition === 'bottom' ? 'put_bottom' : 'put_top',
+          count: need
+        });
+        appendLog(state, ctrlSeat, 'action', `${p.name} must put ${need} card(s) from hand on ${eff.libraryPosition === 'bottom' ? 'bottom' : 'top'} of library (${item.name}).`);
+        break;
+      }
+
+      case 'DISCARD_CARDS': {
+        const tgtSeat =
+          eff.target === 'player' && primaryTarget?.kind === 'player' && primaryTarget.seatIdx !== undefined
+            ? primaryTarget.seatIdx
+            : ctrlSeat;
+        const p = state.players[tgtSeat];
+        if (!p || p.zones.hand.length === 0) break;
+        const need = Math.min(p.zones.hand.length, eff.count || 1);
+        state.prompts.push({
+          id: `handch_${state.seq}_${state.nextTimestamp++}`,
+          kind: 'HAND_CHOICE',
+          seatIdx: tgtSeat,
+          sourceName: item.name,
+          actionKind: 'discard',
+          count: need
+        });
+        appendLog(state, tgtSeat, 'action', `${p.name} must discard ${need} card(s) (${item.name}).`);
+        break;
+      }
+
       case 'GAIN_LIFE':
         if (state.players[ctrlSeat]) {
           state.players[ctrlSeat].life += eff.amount || 1;
@@ -988,6 +1079,34 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
 
   // Ensure derived board is always warm before processing the action
   state.derived = evaluateLayers(state);
+
+  // Strictly enforce resolving mandatory prompts (e.g. Brainstorm/Jace put-back, Discard, Scry, Tutor, Mulligan)
+  // before advancing turns, passing priority, or casting new spells!
+  const BLOCKED_WHILE_PROMPTING = new Set<GameAction['type']>([
+    'PASS_PRIORITY',
+    'ADVANCE_STEP',
+    'PASS_TURN',
+    'CAST_SPELL',
+    'ACTIVATE_ABILITY',
+    'PLAY_LAND',
+    'DECLARE_ATTACKER',
+    'DECLARE_BLOCKER',
+    'RESOLVE_TOP_STACK'
+  ]);
+  if (BLOCKED_WHILE_PROMPTING.has(action.type) && state.prompts.length > 0) {
+    const blocking = state.prompts.find(p => p.kind !== 'ROLLBACK_VOTE');
+    if (blocking) {
+      const label =
+        blocking.kind === 'HAND_CHOICE' ? `${blocking.sourceName} (choose ${blocking.count} card(s) from hand)` :
+        blocking.kind === 'SCRY_SURVEIL' ? `${blocking.sourceName} (${blocking.mode})` :
+        blocking.kind === 'TUTOR_LIBRARY' ? `${blocking.sourceName} (library search)` :
+        blocking.kind === 'MULLIGAN_DECISION' ? `Opening Hand Mulligan (Seat ${blocking.seatIdx + 1})` :
+        blocking.kind === 'LEGEND_RULE' ? `Legend Rule (${blocking.legendName})` :
+        blocking.kind === 'REPLACEMENT_CHOICE' ? `CR 616.1 Replacement Choice` : 'pending prompt';
+      warnings.push(`Resolve ${label} before continuing!`);
+      return { state: prevState, events, warnings };
+    }
+  }
 
   switch (action.type) {
     case 'LOAD_DECK': {
@@ -1445,11 +1564,13 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       if (pIdx === -1) break;
       const [prompt] = state.prompts.splice(pIdx, 1);
       if (prompt.kind !== 'SCRY_SURVEIL') break;
-      const player = state.players[prompt.seatIdx];
-      if (!player) break;
+      const libSeat = prompt.targetLibrarySeat ?? prompt.seatIdx;
+      const libPlayer = state.players[libSeat];
+      const actor = state.players[prompt.seatIdx];
+      if (!libPlayer || !actor) break;
 
       const handled = new Set(prompt.cardIds);
-      player.zones.library = player.zones.library.filter(id => !handled.has(id));
+      libPlayer.zones.library = libPlayer.zones.library.filter(id => !handled.has(id));
 
       // Graveyard (Surveil)
       for (const cid of action.graveyardIds || []) {
@@ -1460,7 +1581,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       for (const cid of action.bottomIds || []) {
         if (state.cards[cid]) {
           state.cards[cid].zone = 'library';
-          player.zones.library.unshift(cid);
+          libPlayer.zones.library.unshift(cid);
         }
       }
       // Top of library (topIds[0] = very top = last element of array)
@@ -1468,17 +1589,86 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       for (const cid of topOrdered) {
         if (state.cards[cid]) {
           state.cards[cid].zone = 'library';
-          player.zones.library.push(cid);
+          libPlayer.zones.library.push(cid);
         }
       }
-      appendLog(
-        state,
-        prompt.seatIdx,
-        'action',
-        `${player.name} finished ${prompt.mode}: ${action.topIds.length} top, ${action.bottomIds.length} bottom, ${action.graveyardIds.length} graveyard.`
-      );
+      if (action.shuffleAfter && prompt.allowShuffle) {
+        const shuffled = deterministicShuffle(libPlayer.zones.library, state.rngSeed);
+        libPlayer.zones.library = shuffled.items;
+        state.rngSeed = shuffled.seed;
+        appendLog(state, prompt.seatIdx, 'action', `${actor.name} shuffled ${libPlayer.name}'s library (${prompt.sourceName}).`);
+      } else {
+        appendLog(
+          state,
+          prompt.seatIdx,
+          'action',
+          `${actor.name} finished ${prompt.mode}: ${action.topIds.length} top, ${action.bottomIds.length} bottom, ${action.graveyardIds.length} graveyard.`
+        );
+      }
       if (prompt.thenDraw && prompt.thenDraw > 0) {
         executeDrawCard(state, prompt.seatIdx, prompt.thenDraw, events);
+      }
+      break;
+    }
+
+    case 'RESOLVE_HAND_CHOICE': {
+      const pIdx = state.prompts.findIndex(p => p.id === action.promptId && p.kind === 'HAND_CHOICE');
+      if (pIdx === -1) break;
+      const prompt = state.prompts[pIdx];
+      if (prompt.kind !== 'HAND_CHOICE') break;
+      const player = state.players[prompt.seatIdx];
+      if (!player) break;
+
+      const required = Math.min(player.zones.hand.length, prompt.count);
+      const chosen = Array.from(new Set(action.cardIds || [])).filter(id => player.zones.hand.includes(id));
+      if (chosen.length !== required) {
+        warnings.push(`Select exactly ${required} card(s) from your hand for ${prompt.sourceName}.`);
+        break;
+      }
+
+      state.prompts.splice(pIdx, 1);
+
+      if (prompt.actionKind === 'put_top') {
+        // chosen[0] = very top (last element of library array), chosen[1] = 2nd from top
+        for (const cid of [...chosen].reverse()) {
+          player.zones.hand = player.zones.hand.filter(id => id !== cid);
+          const c = state.cards[cid];
+          if (c) {
+            c.zone = 'library';
+            player.zones.library.push(cid);
+          }
+        }
+        appendLog(state, prompt.seatIdx, 'action', `${player.name} put ${chosen.length} card(s) from hand on top of library (${prompt.sourceName}).`);
+      } else if (prompt.actionKind === 'put_bottom') {
+        for (const cid of chosen) {
+          player.zones.hand = player.zones.hand.filter(id => id !== cid);
+          const c = state.cards[cid];
+          if (c) {
+            c.zone = 'library';
+            player.zones.library.unshift(cid);
+          }
+        }
+        appendLog(state, prompt.seatIdx, 'action', `${player.name} put ${chosen.length} card(s) from hand on bottom of library (${prompt.sourceName}).`);
+      } else if (prompt.actionKind === 'discard') {
+        const names: string[] = [];
+        for (const cid of chosen) {
+          const c = state.cards[cid];
+          if (c) {
+            names.push(c.name);
+            executeMoveCardWithReplacement(state, c, 'graveyard', events);
+          }
+        }
+        appendLog(state, prompt.seatIdx, 'action', `${player.name} discarded ${names.join(', ')} (${prompt.sourceName}).`);
+      } else if (prompt.actionKind === 'exile') {
+        const names: string[] = [];
+        for (const cid of chosen) {
+          const c = state.cards[cid];
+          if (c) {
+            names.push(c.name);
+            executeMoveCardWithReplacement(state, c, 'exile', events);
+          }
+        }
+        appendLog(state, prompt.seatIdx, 'action', `${player.name} exiled ${names.join(', ')} from hand (${prompt.sourceName}).`);
       }
       break;
     }

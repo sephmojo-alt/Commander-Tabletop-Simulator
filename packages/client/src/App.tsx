@@ -24,6 +24,7 @@ import { LobbyView } from './components/LobbyView.js';
 import {
   BugReporterModal,
   DeckbuilderModal,
+  HandChoiceModal,
   LayersModal,
   ModalSpellPickerModal,
   OpeningHandModal,
@@ -374,7 +375,9 @@ export const App: React.FC = () => {
         oracleText: 'Surveil 1.\nDraw a card.'
       }));
 
-      // Seat 1 Battlefield: Hill Giant (3/3) + Sol Ring (targets for Abrade & Jace -1!)
+      // Seat 1 Library + Battlefield: Hill Giant (3/3) + Sol Ring (targets for Abrade, Jace +2, Jace -1!)
+      await spawnOrFallback(1, 'library', mkFallback({ name: 'Forest', typeLine: 'Basic Land — Forest', oracleText: '({T}: Add {G}.)' }));
+      await spawnOrFallback(1, 'library', mkFallback({ name: 'Llanowar Elves', manaCost: '{G}', manaValue: 1, typeLine: 'Creature — Elf Druid', colors: ['G'], basePower: '1', baseToughness: '1', oracleText: '{T}: Add {G}.' }));
       await spawnOrFallback(1, 'battlefield', mkFallback({
         name: 'Hill Giant',
         manaCost: '{3}{R}',
@@ -961,6 +964,10 @@ export const App: React.FC = () => {
   const activeMulliganPrompt = state.prompts.find(
     (p): p is Extract<typeof state.prompts[number], { kind: 'MULLIGAN_DECISION' }> =>
       p.kind === 'MULLIGAN_DECISION' && p.seatIdx === ctrl.activeControlSeat && !dismissedPromptIds.has(p.id)
+  );
+  const activeHandChoicePrompt = state.prompts.find(
+    (p): p is Extract<typeof state.prompts[number], { kind: 'HAND_CHOICE' }> =>
+      p.kind === 'HAND_CHOICE' && p.seatIdx === ctrl.activeControlSeat && !dismissedPromptIds.has(p.id)
   );
   const activeScryPrompt = state.prompts.find(
     (p): p is Extract<typeof state.prompts[number], { kind: 'SCRY_SURVEIL' }> =>
@@ -1972,6 +1979,16 @@ export const App: React.FC = () => {
           onDispatch={ctrl.dispatch}
           onInspect={setInspectedCard}
           onClose={() => setDismissedPromptIds(prev => new Set(prev).add(activeMulliganPrompt.id))}
+        />
+      )}
+      {activeHandChoicePrompt && (
+        <HandChoiceModal
+          key={activeHandChoicePrompt.id}
+          state={state}
+          prompt={activeHandChoicePrompt}
+          onDispatch={ctrl.dispatch}
+          onInspect={setInspectedCard}
+          onClose={() => setDismissedPromptIds(prev => new Set(prev).add(activeHandChoicePrompt.id))}
         />
       )}
       {activeScryPrompt && (

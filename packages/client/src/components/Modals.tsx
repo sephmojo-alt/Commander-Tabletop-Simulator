@@ -451,7 +451,7 @@ export const ScrySurveilModal: React.FC<{
   const isSurveil = prompt.mode === 'surveil';
   const cards = prompt.cardIds.map(id => state.cards[id]).filter(Boolean);
 
-  const confirm = () => {
+  const confirm = (shuffleAfter = false) => {
     const topIds: string[] = [];
     const bottomIds: string[] = [];
     const graveyardIds: string[] = [];
@@ -467,9 +467,9 @@ export const ScrySurveilModal: React.FC<{
       promptId: prompt.id,
       topIds,
       bottomIds,
-      graveyardIds
+      graveyardIds,
+      shuffleAfter
     });
-    onClose();
   };
 
   return (
@@ -529,7 +529,12 @@ export const ScrySurveilModal: React.FC<{
           </div>
         </div>
         <div className="modal-foot">
-          <button type="button" className="success" onClick={confirm}>
+          {prompt.allowShuffle && (
+            <button type="button" className="warn" onClick={() => confirm(true)}>
+              🔀 Shuffle Library{prompt.thenDraw ? ` & Draw ${prompt.thenDraw}` : ''}
+            </button>
+          )}
+          <button type="button" className="success" onClick={() => confirm(false)}>
             Confirm {isSurveil ? 'Surveil' : 'Scry'}
           </button>
         </div>
@@ -563,7 +568,6 @@ export const TutorLibraryModal: React.FC<{
       promptId: prompt.id,
       choice: choiceId
     });
-    onClose();
   };
 
   return (
@@ -1081,6 +1085,120 @@ export const OpeningHandModal: React.FC<{
               </button>
             </>
           )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const HandChoiceModal: React.FC<{
+  state: GameState;
+  prompt: Extract<EnginePrompt, { kind: 'HAND_CHOICE' }>;
+  onDispatch: (a: GameAction) => void;
+  onInspect: (c: CardObject) => void;
+  onClose: () => void;
+}> = ({ state, prompt, onDispatch, onInspect, onClose }) => {
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const player = state.players[prompt.seatIdx];
+  const handCards = (player?.zones.hand || []).map(id => state.cards[id]).filter(Boolean);
+  const required = Math.min(handCards.length, prompt.count);
+
+  const meta =
+    prompt.actionKind === 'put_top'
+      ? {
+          icon: '📚',
+          title: `Put ${required} Card${required === 1 ? '' : 's'} on Top of Library`,
+          hint: 'Click cards in order — #1 will be on the very top (your next draw), #2 right underneath.',
+          badge: (n: number) => `⬆ Top #${n}`,
+          btn: `Put ${selectedIds.length}/${required} on Top`
+        }
+      : prompt.actionKind === 'put_bottom'
+      ? {
+          icon: '⬇️',
+          title: `Put ${required} Card${required === 1 ? '' : 's'} on Bottom of Library`,
+          hint: 'Select cards from your hand to place on the bottom of your library.',
+          badge: (n: number) => `⬇ Bottom #${n}`,
+          btn: `Put ${selectedIds.length}/${required} on Bottom`
+        }
+      : prompt.actionKind === 'discard'
+      ? {
+          icon: '☠️',
+          title: `Discard ${required} Card${required === 1 ? '' : 's'}`,
+          hint: 'Select cards from your hand to discard to your graveyard.',
+          badge: (n: number) => `☠ Discard #${n}`,
+          btn: `Discard ${selectedIds.length}/${required}`
+        }
+      : {
+          icon: '🚫',
+          title: `Exile ${required} Card${required === 1 ? '' : 's'} from Hand`,
+          hint: 'Select cards from your hand to exile.',
+          badge: (n: number) => `🚫 Exile #${n}`,
+          btn: `Exile ${selectedIds.length}/${required}`
+        };
+
+  const toggleCard = (cid: string) => {
+    setSelectedIds(prev => {
+      if (prev.includes(cid)) return prev.filter(id => id !== cid);
+      if (prev.length >= required) return [...prev.slice(1), cid];
+      return [...prev, cid];
+    });
+  };
+
+  const confirm = () => {
+    if (selectedIds.length !== required) return;
+    onDispatch({
+      type: 'RESOLVE_HAND_CHOICE',
+      seatIdx: prompt.seatIdx,
+      promptId: prompt.id,
+      cardIds: selectedIds
+    });
+  };
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-card" style={{ maxWidth: 860 }} onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>{meta.icon} {meta.title} &mdash; {prompt.sourceName}</h3>
+          <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
+        </div>
+        <div className="opening-rule-banner">
+          <div style={{ fontSize: 12, color: '#fde68a', fontWeight: 700 }}>
+            {meta.hint} ({selectedIds.length}/{required} selected)
+          </div>
+        </div>
+        <div className="modal-body">
+          <div className="opening-hand-grid">
+            {handCards.map(c => {
+              const selIdx = selectedIds.indexOf(c.id);
+              const isSel = selIdx !== -1;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`opening-hand-card is-pickable ${isSel ? 'is-selected-bottom' : ''}`}
+                  onMouseEnter={() => onInspect(c)}
+                  onClick={() => toggleCard(c.id)}
+                >
+                  {isSel && <span className="opening-bottom-badge">{meta.badge(selIdx + 1)}</span>}
+                  {c.img ? (
+                    <img src={c.img} alt={c.name} />
+                  ) : (
+                    <div className="opening-hand-fallback">
+                      <strong>{c.name}</strong>
+                      <span>{c.manaCost}</span>
+                      <span style={{ fontSize: 9.5, color: 'var(--muted)' }}>{c.typeLine}</span>
+                    </div>
+                  )}
+                  <div className="opening-hand-name">{c.name}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="modal-foot">
+          <button type="button" className="success" disabled={selectedIds.length !== required} onClick={confirm}>
+            ✅ Confirm {meta.btn}
+          </button>
         </div>
       </div>
     </div>

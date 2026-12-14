@@ -255,7 +255,7 @@ describe('Upgrade 1: Activated Abilities, Planeswalkers, Fetchlands, Modal Spell
     expect(bounceMinusOne).toBeDefined();
     expect(bounceMinusOne.ability.requiresTarget).toBe('creature');
 
-    // Activate [0]: Draw three cards
+    // Activate [0]: Draw three cards, then MUST put two cards back on top of library!
     state = apply(state, {
       type: 'ACTIVATE_ABILITY',
       seatIdx: 0,
@@ -265,6 +265,31 @@ describe('Upgrade 1: Activated Abilities, Planeswalkers, Fetchlands, Modal Spell
     expect(state.cards[jaceId].loyaltyUsedThisTurn).toBe(true);
     state = apply(state, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
     expect(state.players[0].zones.hand.length).toBe(3);
+
+    // Must have an active HAND_CHOICE prompt requiring 2 cards put back on top!
+    const handPrompt = state.prompts.find(p => p.kind === 'HAND_CHOICE');
+    expect(handPrompt).toBeDefined();
+    if (handPrompt?.kind !== 'HAND_CHOICE') throw new Error('expected HAND_CHOICE prompt');
+    expect(handPrompt.actionKind).toBe('put_top');
+    expect(handPrompt.count).toBe(2);
+
+    // Strictly enforced: trying to PASS_TURN before putting 2 cards back is blocked!
+    const blockedPass = apply(state, { type: 'PASS_TURN', seatIdx: 0 });
+    expect(blockedPass.warnings.length).toBeGreaterThan(0);
+    expect(blockedPass.state.activeSeat).toBe(0);
+
+    // Put 2 chosen cards back on top in exact order (put1 = very top, put2 = 2nd from top!)
+    const [put1, put2, keepCard] = state.players[0].zones.hand;
+    state = apply(state, {
+      type: 'RESOLVE_HAND_CHOICE',
+      seatIdx: 0,
+      promptId: handPrompt.id,
+      cardIds: [put1, put2]
+    }).state;
+    expect(state.prompts.length).toBe(0);
+    expect(state.players[0].zones.hand).toEqual([keepCard]);
+    expect(state.players[0].zones.library[state.players[0].zones.library.length - 1]).toBe(put1);
+    expect(state.players[0].zones.library[state.players[0].zones.library.length - 2]).toBe(put2);
 
     // Second activation in the same turn is rejected!
     const secondTry = apply(state, {
@@ -516,5 +541,122 @@ describe('Upgrade 1: Activated Abilities, Planeswalkers, Fetchlands, Modal Spell
     state = apply(state, { type: 'ACTIVATE_ABILITY', seatIdx: 0, cardId: foodId, abilityIdx: fAb.ability.actIdx, autoTap: true }).state;
     state = apply(state, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
     expect(state.players[0].life).toBe(43);
+  });
+
+  it('Jace +2 (Fateseal) looks at opponent top card securely, and Faithless Looting enforces Draw 2 + Discard 2', () => {
+    let state = createInitialGameState({
+      format: 'MODERN',
+      players: [{ name: 'Alice' }, { name: 'Bob' }],
+      seed: 707
+    });
+    state = apply(state, {
+      type: 'LOAD_DECK',
+      seatIdx: 0,
+      shuffle: false,
+      cards: [
+        makeCard({ name: 'Mountain 1', typeLine: 'Basic Land — Mountain' }),
+        makeCard({ name: 'Mountain 2', typeLine: 'Basic Land — Mountain' }),
+        makeCard({ name: 'Mountain 3', typeLine: 'Basic Land — Mountain' })
+      ]
+    }).state;
+    state = apply(state, {
+      type: 'LOAD_DECK',
+      seatIdx: 1,
+      shuffle: false,
+      cards: [
+        makeCard({ name: 'Bob Bottom', typeLine: 'Artifact' }),
+        makeCard({ name: 'Bob Secret Top', typeLine: 'Creature' })
+      ]
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'battlefield',
+      card: makeCard({ name: 'Mountain', typeLine: 'Basic Land — Mountain', oracleText: '({T}: Add {R}.)' })
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'battlefield',
+      card: makeCard({
+        name: 'Jace, the Mind Sculptor',
+        typeLine: 'Legendary Planeswalker — Jace',
+        baseLoyalty: '3',
+        counters: { Loyalty: 3 },
+        oracleText: '+2: Look at the top card of target player\'s library. You may put that card on the bottom of that player\'s library.\n0: Draw three cards, then put two cards from your hand on top of your library in any order.\n−1: Return target creature to its owner\'s hand.\n−12: Exile all cards from target player\'s library, then that player shuffles their hand into their library.'
+      })
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'hand',
+      card: makeCard({
+        name: 'Faithless Looting',
+        manaCost: '{R}',
+        manaValue: 1,
+        typeLine: 'Sorcery',
+        oracleText: 'Draw two cards, then discard two cards.'
+      })
+    }).state;
+
+    // 1. Activate Jace +2 targeting Bob (Seat 1)
+    const jaceId = state.players[0].zones.battlefield.find(id => state.cards[id].name === 'Jace, the Mind Sculptor')!;
+    const plusTwo = getActivatableAbilities(state, 0, jaceId).find(a => a.ability.loyaltyDelta === 2)!;
+    expect(plusTwo.ability.requiresTarget).toBe('player');
+
+    state = apply(state, {
+      type: 'ACTIVATE_ABILITY',
+      seatIdx: 0,
+      cardId: jaceId,
+      abilityIdx: plusTwo.ability.actIdx,
+      targets: [{ kind: 'player', seatIdx: 1, label: 'Bob' }]
+    }).state;
+    state = apply(state, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
+
+    const fateseal = state.prompts.find(p => p.kind === 'SCRY_SURVEIL');
+    expect(fateseal).toBeDefined();
+    if (fateseal?.kind !== 'SCRY_SURVEIL') throw new Error('expected fateseal prompt');
+    expect(fateseal.targetLibrarySeat).toBe(1);
+    const bobTopId = fateseal.cardIds[0];
+
+    // Sanitizer check: Alice sees Bob's top card; Bob does NOT!
+    expect(sanitizeStateForViewer(state, 0).cards[bobTopId].name).toBe('Bob Secret Top');
+    expect(sanitizeStateForViewer(state, 1).cards[bobTopId].name).toBe('Hidden Library Card');
+
+    // Alice puts Bob's top card on the bottom of Bob's library!
+    state = apply(state, {
+      type: 'RESOLVE_SCRY_SURVEIL',
+      seatIdx: 0,
+      promptId: fateseal.id,
+      topIds: [],
+      bottomIds: [bobTopId],
+      graveyardIds: []
+    }).state;
+    expect(state.players[1].zones.library[0]).toBe(bobTopId);
+
+    // 2. Cast Faithless Looting -> Draw 2 -> MUST discard 2!
+    const lootingId = state.players[0].zones.hand[0];
+    state = apply(state, { type: 'CAST_SPELL', seatIdx: 0, cardId: lootingId, autoTap: true }).state;
+    state = apply(state, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
+
+    expect(state.players[0].zones.hand.length).toBe(2);
+    const discPrompt = state.prompts.find(p => p.kind === 'HAND_CHOICE');
+    expect(discPrompt).toBeDefined();
+    if (discPrompt?.kind !== 'HAND_CHOICE') throw new Error('expected discard prompt');
+    expect(discPrompt.actionKind).toBe('discard');
+    expect(discPrompt.count).toBe(2);
+
+    const toDiscard = [...state.players[0].zones.hand];
+    state = apply(state, {
+      type: 'RESOLVE_HAND_CHOICE',
+      seatIdx: 0,
+      promptId: discPrompt.id,
+      cardIds: toDiscard
+    }).state;
+    expect(state.players[0].zones.hand.length).toBe(0);
+    expect(state.players[0].zones.graveyard).toEqual(expect.arrayContaining(toDiscard));
   });
 });

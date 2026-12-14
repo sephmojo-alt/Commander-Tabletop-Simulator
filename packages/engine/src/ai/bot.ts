@@ -58,11 +58,34 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
   // 1. Always resolve any pending prompt addressed to this seat first!
   const myPrompt = state.prompts.find(p =>
     (p.kind === 'MULLIGAN_DECISION' && p.seatIdx === seatIdx) ||
+    (p.kind === 'HAND_CHOICE' && p.seatIdx === seatIdx) ||
+    (p.kind === 'SCRY_SURVEIL' && p.seatIdx === seatIdx) ||
     (p.kind === 'LEGEND_RULE' && p.seatIdx === seatIdx) ||
     (p.kind === 'REPLACEMENT_CHOICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'ROLLBACK_VOTE' && p.requiredSeats.includes(seatIdx) && !p.approvals.includes(seatIdx))
   );
   if (myPrompt) {
+    if (myPrompt.kind === 'HAND_CHOICE') {
+      const handCards = player.zones.hand.map(id => state.cards[id]).filter(Boolean);
+      const ranked = [...handCards].sort((a, b) => b.manaValue - a.manaValue);
+      const need = Math.min(ranked.length, myPrompt.count);
+      return {
+        type: 'RESOLVE_HAND_CHOICE',
+        seatIdx,
+        promptId: myPrompt.id,
+        cardIds: ranked.slice(0, need).map(c => c.id)
+      };
+    }
+    if (myPrompt.kind === 'SCRY_SURVEIL') {
+      return {
+        type: 'RESOLVE_SCRY_SURVEIL',
+        seatIdx,
+        promptId: myPrompt.id,
+        topIds: [...myPrompt.cardIds],
+        bottomIds: [],
+        graveyardIds: []
+      };
+    }
     if (myPrompt.kind === 'MULLIGAN_DECISION') {
       const handCards = player.zones.hand.map(id => state.cards[id]).filter(Boolean);
       const lands = handCards.filter(c => /\bland\b/i.test(c.typeLine));

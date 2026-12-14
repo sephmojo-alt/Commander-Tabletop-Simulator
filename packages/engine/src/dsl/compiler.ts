@@ -657,6 +657,27 @@ function parseClauseSpellEffects(clause: string): {
     });
   }
 
+  // 0a. Fateseal / Look at top of target player's library (Jace +2) & Ponder-style look/reorder
+  const fatesealMatch = txt.match(/look\s+at\s+the\s+top\s+(?:(a|an|one|two|three|four|five|\d+)\s+)?cards?\s+of\s+target\s+player'?s\s+library/i);
+  if (fatesealMatch) {
+    setTarget('player');
+    effects.push({
+      kind: 'FATESEAL_LOOK_TOP',
+      target: 'player',
+      count: fatesealMatch[1] ? parseWordOrInt(fatesealMatch[1], 1) : 1
+    });
+  } else {
+    const ponderMatch = txt.match(/look\s+at\s+the\s+top\s+(a|an|one|two|three|four|five|\d+)\s+cards?\s+of\s+your\s+library.*put\s+them\s+back\s+in\s+any\s+order/i);
+    if (ponderMatch) {
+      effects.push({
+        kind: 'SCRY_SURVEIL',
+        scryMode: 'scry',
+        count: parseWordOrInt(ponderMatch[1], 3),
+        allowShuffle: /you\s+may\s+shuffle/i.test(low)
+      });
+    }
+  }
+
   // 0b. Library Tutor (Demonic Tutor, Diabolic Tutor, Mystical Tutor)
   if (/search your library for a card, put that card into your hand/i.test(low)) {
     effects.push({ kind: 'TUTOR_LIBRARY', tutorDest: 'hand' });
@@ -687,6 +708,13 @@ function parseClauseSpellEffects(clause: string): {
     effects.push({ kind: 'EXILE', target: 'nonland_permanent' });
   } else if (/\bexile all creatures\b/i.test(low)) {
     effects.push({ kind: 'EXILE', target: 'all_creatures' });
+  } else if (/exile\s+all\s+cards\s+from\s+target\s+player'?s\s+library/i.test(low)) {
+    setTarget('player');
+    effects.push({
+      kind: 'EXILE_LIBRARY',
+      target: 'player',
+      shuffleHandIntoLibrary: /shuffles?\s+(?:their|his or her)\s+hand\s+into\s+(?:their|his or her)\s+library/i.test(low)
+    });
   }
 
   // 3. Destroy (Board Wipes & Targeted Removal)
@@ -771,10 +799,41 @@ function parseClauseSpellEffects(clause: string): {
     effects.push({ kind: 'RAMP_BASIC_LAND', count: 1, tapped: true, extraToHand: isCultivate });
   }
 
-  // 8. Draw / Life / Tokens
+  // 8. Draw / Put Back / Discard / Life / Tokens
   const drawSpell = txt.match(/\b(?:you\s+|target\s+player\s+)?draws?\s+(a|an|one|two|three|four|five|six|seven|\d+)\s+cards?\b/i);
   if (drawSpell && !/\bif\b.*\bdraw\b/i.test(low)) {
     effects.push({ kind: 'DRAW', target: 'self', count: parseWordOrInt(drawSpell[1], 1) });
+  }
+
+  // 8b. Put cards from hand onto top/bottom of library (Brainstorm, Jace 0, etc.)
+  const putBackMatch = txt.match(/put\s+(a|an|one|two|three|four|five|\d+)\s+cards?\s+from\s+your\s+hand\s+on\s+(top|the\s+bottom)\s+of\s+your\s+library/i);
+  if (putBackMatch) {
+    effects.push({
+      kind: 'PUT_FROM_HAND_TO_LIBRARY',
+      target: 'self',
+      count: parseWordOrInt(putBackMatch[1], 1),
+      libraryPosition: /bottom/i.test(putBackMatch[2]) ? 'bottom' : 'top'
+    });
+  }
+
+  // 8c. Discard cards (Faithless Looting, Careful Study, Mind Rot, etc.)
+  const oppDiscardMatch = txt.match(/target\s+(?:player|opponent)\s+discards?\s+(a|an|one|two|three|four|five|\d+)\s+cards?/i);
+  const selfDiscardMatch = !oppDiscardMatch
+    ? txt.match(/\bdiscards?\s+(a|an|one|two|three|four|five|\d+)\s+cards?\b/i)
+    : null;
+  if (oppDiscardMatch) {
+    setTarget('player');
+    effects.push({
+      kind: 'DISCARD_CARDS',
+      target: 'player',
+      count: parseWordOrInt(oppDiscardMatch[1], 1)
+    });
+  } else if (selfDiscardMatch) {
+    effects.push({
+      kind: 'DISCARD_CARDS',
+      target: 'self',
+      count: parseWordOrInt(selfDiscardMatch[1], 1)
+    });
   }
   const selfLose = txt.match(/\byou\s+lose\s+(\d+)\s+life\b/i);
   if (selfLose) {

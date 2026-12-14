@@ -312,6 +312,21 @@ export const RightRail: React.FC<RightRailProps> = ({
                     )}
                   </>
                 )}
+                {pr.kind === 'HAND_CHOICE' && (
+                  <>
+                    <strong>✋ Hand Choice Required ({pr.sourceName})</strong>
+                    <div className="stack-oracle">
+                      Seat {pr.seatIdx + 1} must choose {pr.count} card(s) ({pr.actionKind.replace('_', ' ')}).
+                    </div>
+                    {pr.seatIdx === activeControlSeat && onOpenPrompt && (
+                      <div className="row-actions">
+                        <button type="button" className="primary" onClick={() => onOpenPrompt(pr.id)}>
+                          Open Card Picker
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             ))}
           </div>
