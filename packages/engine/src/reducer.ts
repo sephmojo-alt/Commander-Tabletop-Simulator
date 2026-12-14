@@ -100,6 +100,46 @@ function resetPriorityToActivePlayer(state: GameState): void {
   state.priority.passedSeats = [];
 }
 
+function hasSplitSecondOnStack(state: GameState): boolean {
+  return state.stack.some(item => {
+    if (item.kind !== 'spell' || !item.cardId) return false;
+    const c = state.cards[item.cardId];
+    if (!c) return false;
+    return c.keywords.includes('Split second') || /\bsplit second\b/i.test(c.oracleText || '');
+  });
+}
+
+/**
+ * CR 117.3c + MTGO Hold Priority:
+ * - If the caster/activator has Hold Priority active (or triggers are waiting, or solo Fishbowl),
+ *   they retain priority so they can respond to their own spell/ability.
+ * - Otherwise, priority automatically passes to the next opponent so every opponent gets a chance
+ *   to respond or pass before the stack item resolves!
+ */
+function applyPostStackPriority(
+  state: GameState,
+  actorSeat: number,
+  holdPriority: boolean | undefined,
+  events: ReduceResult['events']
+): boolean {
+  const alive = getAliveSeats(state);
+  const holding = Boolean(holdPriority || state.priority.holdPrioritySeats.includes(actorSeat));
+  if (holding || state.triggerQueue.length > 0 || alive.length <= 1) {
+    state.priority.holderSeat = actorSeat;
+    state.priority.passedSeats = [];
+    if (holding && alive.length > 1) {
+      const p = state.players[actorSeat];
+      appendLog(state, actorSeat, 'system', `${p?.name || `Seat ${actorSeat + 1}`} is holding priority.`);
+    }
+    return false;
+  }
+  state.priority.passedSeats = [actorSeat];
+  state.priority.holderSeat = getNextAliveSeat(state, actorSeat);
+  runPostActionPipelines(state, events);
+  processSmartAutoPass(state, events);
+  return true;
+}
+
 function shouldIncrementTurnNumber(state: GameState, nextSeat: number): boolean {
   const n = state.players.length;
   if (n <= 1) return true;
@@ -1944,6 +1984,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       }
 
       if (isStrict) {
+        if (ab.kind !== 'SAC_MANA' && hasSplitSecondOnStack(state)) {
+          warnings.push(`Cannot activate non-mana abilities while a spell with Split Second is on The Stack (CR 702.61a).`);
+          return { state: prevState, events, warnings };
+        }
         if (ab.kind !== 'SAC_MANA' && state.priority.holderSeat !== action.seatIdx) {
           warnings.push(`You do not hold priority to activate ${card.name}.`);
           return { state: prevState, events, warnings };
@@ -2073,9 +2117,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           targetRequirement: 'creature',
           quickEffects: []
         });
-        state.priority.holderSeat = action.seatIdx;
-        state.priority.passedSeats = [];
         appendLog(state, action.seatIdx, 'action', `${player.name} put Equip (${card.name} -> ${hostName}) on The Stack.`);
+        if (applyPostStackPriority(state, action.seatIdx, action.holdPriority, events)) {
+          return { state, events, warnings };
+        }
       } else if (ab.kind === 'FETCH_LAND') {
         state.stack.push({
           id: `ab_${state.seq}_${card.id}_${ab.actIdx}`,
@@ -2092,9 +2137,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           targets: [],
           quickEffects: []
         });
-        state.priority.holderSeat = action.seatIdx;
-        state.priority.passedSeats = [];
         appendLog(state, action.seatIdx, 'action', `${player.name} activated ${card.name} (Fetch ability on The Stack).`);
+        if (applyPostStackPriority(state, action.seatIdx, action.holdPriority, events)) {
+          return { state, events, warnings };
+        }
       } else {
         // Put non-mana activated ability (Loyalty / Clue / Food / Generic) onto The Stack!
         state.stack.push({
@@ -2113,9 +2159,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           abilityEffects: ab.spellEffects,
           quickEffects: []
         });
-        state.priority.holderSeat = action.seatIdx;
-        state.priority.passedSeats = [];
         appendLog(state, action.seatIdx, 'action', `${player.name} activated ${card.name} (${ab.costText}).`);
+        if (applyPostStackPriority(state, action.seatIdx, action.holdPriority, events)) {
+          return { state, events, warnings };
+        }
       }
       break;
     }
@@ -2263,6 +2310,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       if (!player || !card) break;
 
       if (isStrict) {
+        if (hasSplitSecondOnStack(state)) {
+          warnings.push(`Cannot cast ${card.name} while a spell with Split Second is on The Stack (CR 702.61a).`);
+          return { state: prevState, events, warnings };
+        }
         if (/\bland\b/i.test(card.typeLine)) {
           warnings.push(`${card.name} is a land and cannot be cast as a spell.`);
           return { state: prevState, events, warnings };
@@ -2351,11 +2402,12 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         quickEffects: []
       });
 
-      state.priority.holderSeat = action.seatIdx;
-      state.priority.passedSeats = [];
       appendLog(state, action.seatIdx, 'action', `${player.name} cast ${card.name}.`);
       enqueueTriggersForEvent(state, 'SPELL_CAST', action.seatIdx, card);
       events.push({ type: 'SPELL_CAST', detail: { seatIdx: action.seatIdx, cardId: card.id } });
+      if (applyPostStackPriority(state, action.seatIdx, action.holdPriority, events)) {
+        return { state, events, warnings };
+      }
       break;
     }
 
@@ -2444,6 +2496,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
     }
 
     case 'COUNTER_STACK_ITEM': {
+      if (isStrict) {
+        warnings.push('Spells can only be countered by card abilities or game rules in Strict mode.');
+        return { state: prevState, events, warnings };
+      }
       const idx = state.stack.findIndex(s => s.id === action.stackId);
       if (idx === -1) break;
       const [item] = state.stack.splice(idx, 1);
@@ -2484,6 +2540,19 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       runPostActionPipelines(state, events);
       processSmartAutoPass(state, events);
       return { state, events, warnings };
+    }
+
+    case 'TOGGLE_HOLD_PRIORITY': {
+      const list = state.priority.holdPrioritySeats;
+      const idx = list.indexOf(action.seatIdx);
+      if (idx !== -1) {
+        list.splice(idx, 1);
+        appendLog(state, action.seatIdx, 'system', `${state.players[action.seatIdx]?.name || `Seat ${action.seatIdx + 1}`} disabled Hold Priority.`);
+      } else {
+        list.push(action.seatIdx);
+        appendLog(state, action.seatIdx, 'system', `${state.players[action.seatIdx]?.name || `Seat ${action.seatIdx + 1}`} enabled Hold Priority (retains priority after casting/activating).`);
+      }
+      break;
     }
 
     case 'TOGGLE_YIELD_TURN': {

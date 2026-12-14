@@ -59,7 +59,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           <div>
             <h1 className="lobby-title">Mind Sculptor</h1>
             <p className="lobby-sub">
-              Deterministic 4-Pipeline MTG Rules Engine (CR 614 / 613 / 704 / APNAP) &bull; Zero-Install Browser Client &bull; Authoritative Server
+              Deterministic 4-Pipeline MTG Rules Engine (CR 614 / 613 / 704 / APNAP) &bull; Zero-Install Browser Client
             </p>
           </div>
           <div className="lobby-row">
@@ -135,9 +135,9 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
         </div>
 
         <div className="lobby-grid">
-          {/* Box 1: Solo, Goldfish & AI Match */}
+          {/* Box 1: Solo, Fishbowl & AI Match */}
           <div className="lobby-box">
-            <h3>1. Solo, Goldfish &amp; AI Match</h3>
+            <h3>1. Solo, Fishbowl &amp; AI Match</h3>
             <p>
               Launch immediately in-browser using the selected format and match structure above—zero server required. Supports Best-of-3 matches with draws, play/draw choices, and sideboarding between games.
             </p>
@@ -163,6 +163,19 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               </button>
               <button
                 type="button"
+                className="success"
+                onClick={() =>
+                  onLaunchLocal({
+                    format,
+                    bestOf: 1,
+                    players: [{ name: playerName || 'Pilot 1', isAI: false }]
+                  })
+                }
+              >
+                🐟 Fishbowl (Solo Test &mdash; {rules.label})
+              </button>
+              <button
+                type="button"
                 onClick={() =>
                   onLaunchLocal({
                     format,
@@ -174,16 +187,16 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   })
                 }
               >
-                Local Goldfish / Multi-Seat ({rules.label}, {rules.maxSeats} seats)
+                Local Multi-Seat Table ({rules.label}, {rules.maxSeats} seats)
               </button>
             </div>
           </div>
 
-          {/* Box 2: Authoritative WebSocket Multiplayer & Draft/Sealed */}
+          {/* Box 2: Multiplayer Lobbies & Draft/Sealed */}
           <div className="lobby-box">
             <h3>2. Multiplayer Lobbies &amp; Draft Pods</h3>
             <p>
-              Connect to the Authoritative WebSocket Server for strict hidden-information security, Best-of-3 matches, reconnection tokens, AI drop-in takeover, and native Cube/Set Drafting.
+              Connect to the game server for hidden-information security, Best-of-3 matches, reconnection tokens, AI drop-in takeover, and native Cube/Set Drafting.
             </p>
             <div className="lobby-row">
               <input
@@ -263,7 +276,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
         {wsConnected && (
           <div className="lobby-box">
             <div className="lobby-row" style={{ justifyContent: 'space-between' }}>
-              <h3>Open Authoritative Lobbies ({filteredRooms.length})</h3>
+              <h3>Open Lobbies ({filteredRooms.length})</h3>
               <div className="lobby-row">
                 <select value={filterFmt} onChange={e => setFilterFmt(e.target.value)}>
                   <option value="ALL">All Formats</option>

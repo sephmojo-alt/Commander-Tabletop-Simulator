@@ -424,4 +424,91 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     s = reduce(s, { type: 'PASS_TURN', seatIdx: 0 }).state;
     expect(s.activeSeat).toBe(1);
   });
+
+  it('auto-passes priority to opponents after cast, supports Hold Priority (CR 117.3c), enforces Split Second (CR 702.61a), blocks manual Counter, and supports 1-player Fishbowl', () => {
+    let s = createInitialGameState({
+      format: 'LEGACY',
+      players: [{ name: 'Alice' }, { name: 'Bob' }]
+    });
+
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Lightning Bolt', manaCost: '{R}', manaValue: 1, typeLine: 'Instant', oracleText: 'Lightning Bolt deals 3 damage to any target.' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Lightning Bolt', manaCost: '{R}', manaValue: 1, typeLine: 'Instant', oracleText: 'Lightning Bolt deals 3 damage to any target.' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Krosan Grip', manaCost: '{2}{G}', manaValue: 3, typeLine: 'Instant', keywords: ['Split second'], oracleText: 'Split second\nDestroy target artifact or enchantment.' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield',
+      card: makeCard({ name: 'Sol Ring', manaCost: '{1}', manaValue: 1, typeLine: 'Artifact', oracleText: '{T}: Add {C}{C}.' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'hand',
+      card: makeCard({ name: 'Counterspell', manaCost: '{U}{U}', manaValue: 2, typeLine: 'Instant', oracleText: 'Counter target spell.' })
+    }).state;
+
+    const [bolt1, bolt2, gripId] = s.players[0].zones.hand;
+    const solRingId = s.players[1].zones.battlefield[0];
+    const csId = s.players[1].zones.hand[0];
+
+    // 1. Hold Priority ON -> Alice casts Bolt 1 and RETAINS priority to cast Bolt 2 in response!
+    s = reduce(s, { type: 'TOGGLE_HOLD_PRIORITY', seatIdx: 0 }).state;
+    expect(s.priority.holdPrioritySeats).toContain(0);
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: bolt1, targets: [{ kind: 'player', seatIdx: 1, label: 'Bob' }] }).state;
+    expect(s.priority.holderSeat).toBe(0);
+    expect(s.stack.length).toBe(1);
+
+    // Disable Hold Priority -> Alice casts Bolt 2 in response -> priority auto-passes to Bob!
+    s = reduce(s, { type: 'TOGGLE_HOLD_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: bolt2, targets: [{ kind: 'player', seatIdx: 1, label: 'Bob' }] }).state;
+    expect(s.stack.length).toBe(2);
+    expect(s.priority.holderSeat).toBe(1);
+
+    // Manual COUNTER_STACK_ITEM is blocked in STRICT mode!
+    const illegalManualCounter = reduce(s, { type: 'COUNTER_STACK_ITEM', seatIdx: 1, stackId: s.stack[1].id });
+    expect(illegalManualCounter.warnings.length).toBeGreaterThan(0);
+    expect(illegalManualCounter.state.stack.length).toBe(2);
+
+    // Bob passes -> Bolt 2 resolves (20 -> 17); Alice passes, Bob passes -> Bolt 1 resolves (17 -> 14)!
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(s.players[1].life).toBe(17);
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(s.players[1].life).toBe(14);
+    expect(s.stack.length).toBe(0);
+
+    // 2. Split Second (CR 702.61a): Alice casts Krosan Grip -> priority passes to Bob, who CANNOT cast Counterspell!
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: gripId, targets: [{ kind: 'card', id: solRingId, seatIdx: 1, label: 'Sol Ring' }] }).state;
+    expect(s.priority.holderSeat).toBe(1);
+    const blockedCs = reduce(s, { type: 'CAST_SPELL', seatIdx: 1, cardId: csId, targets: [{ kind: 'stack', id: s.stack[0].id, seatIdx: 0, label: 'Krosan Grip' }] });
+    expect(blockedCs.warnings.some(w => w.includes('Split Second'))).toBe(true);
+    // Bob passes -> Krosan Grip resolves & destroys Sol Ring!
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(s.cards[solRingId].zone).toBe('graveyard');
+
+    // 3. 1-Player Fishbowl works cleanly (pass priority resolves stack immediately, pass turn increments turn)!
+    let solo = createInitialGameState({ format: 'MODERN', bestOf: 1, players: [{ name: 'Fishbowler' }] });
+    solo = reduce(solo, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Opt', manaCost: '{U}', manaValue: 1, typeLine: 'Instant', oracleText: 'Draw a card.' })
+    }).state;
+    solo = reduce(solo, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'library',
+      card: makeCard({ name: 'Island', typeLine: 'Basic Land — Island' })
+    }).state;
+    const soloOpt = solo.players[0].zones.hand[0];
+    solo = reduce(solo, { type: 'CAST_SPELL', seatIdx: 0, cardId: soloOpt }).state;
+    expect(solo.priority.holderSeat).toBe(0);
+    solo = reduce(solo, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    expect(solo.stack.length).toBe(0);
+    expect(solo.players[0].zones.hand.length).toBe(1);
+    solo = reduce(solo, { type: 'PASS_TURN', seatIdx: 0 }).state;
+    expect(solo.turnNumber).toBe(2);
+    expect(solo.winnerSeat).toBeNull();
+  });
 });

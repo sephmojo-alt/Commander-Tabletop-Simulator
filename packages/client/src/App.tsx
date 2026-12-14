@@ -338,8 +338,12 @@ export const App: React.FC = () => {
         ctrl.dispatch({ type: 'TOGGLE_YIELD_TURN', seatIdx: ctrl.activeControlSeat });
       } else if (e.key === ' ' && tag !== 'BUTTON') {
         e.preventDefault();
-        if (state.stack.length > 0) ctrl.dispatch({ type: 'RESOLVE_TOP_STACK', seatIdx: ctrl.activeControlSeat });
-        else ctrl.dispatch({ type: 'ADVANCE_STEP', seatIdx: ctrl.activeControlSeat });
+        if (state.stack.length > 0) {
+          if (state.rulesMode === 'STRICT') ctrl.dispatch({ type: 'PASS_PRIORITY', seatIdx: ctrl.activeControlSeat });
+          else ctrl.dispatch({ type: 'RESOLVE_TOP_STACK', seatIdx: ctrl.activeControlSeat });
+        } else {
+          ctrl.dispatch({ type: 'ADVANCE_STEP', seatIdx: ctrl.activeControlSeat });
+        }
       } else if (e.key === ']') {
         e.preventDefault();
         setRailOpen(v => !v);
@@ -1201,6 +1205,14 @@ export const App: React.FC = () => {
               </button>
               <button
                 type="button"
+                className={state.priority.holdPrioritySeats.includes(ctrl.activeControlSeat) ? 'warn' : ''}
+                title="Hold Priority: retain priority after casting spells or activating abilities so you can respond to your own stack items (CR 117.3c)"
+                onClick={() => ctrl.dispatch({ type: 'TOGGLE_HOLD_PRIORITY', seatIdx: ctrl.activeControlSeat })}
+              >
+                {state.priority.holdPrioritySeats.includes(ctrl.activeControlSeat) ? '✋ Holding' : '✋ Hold Prio'}
+              </button>
+              <button
+                type="button"
                 className={isYielded ? 'warn' : ''}
                 onClick={() => ctrl.dispatch({ type: 'TOGGLE_YIELD_TURN', seatIdx: ctrl.activeControlSeat })}
               >
@@ -1826,15 +1838,27 @@ export const App: React.FC = () => {
           {ctxMenu.kind === 'stack' && (
             <>
               <div className="ctx-menu-title">Stack: {ctxMenu.item.name}</div>
-              <button type="button" onClick={() => { ctrl.dispatch({ type: 'RESOLVE_TOP_STACK', seatIdx: ctrl.activeControlSeat }); setCtxMenu(null); }}>
-                ✅ Resolve Top of Stack
-              </button>
-              <button type="button" onClick={() => { ctrl.dispatch({ type: 'COUNTER_STACK_ITEM', seatIdx: ctrl.activeControlSeat, stackId: ctxMenu.item.id }); setCtxMenu(null); }}>
-                🚫 Counter (to Graveyard)
-              </button>
-              <button type="button" onClick={() => { ctrl.dispatch({ type: 'COUNTER_STACK_ITEM', seatIdx: ctrl.activeControlSeat, stackId: ctxMenu.item.id, toExile: true }); setCtxMenu(null); }}>
-                ✨ Counter &amp; Exile
-              </button>
+              {state.rulesMode === 'STRICT' ? (
+                <button
+                  type="button"
+                  disabled={state.priority.holderSeat !== ctrl.activeControlSeat}
+                  onClick={() => { ctrl.dispatch({ type: 'PASS_PRIORITY', seatIdx: ctrl.activeControlSeat }); setCtxMenu(null); }}
+                >
+                  ✅ Pass Priority (F2)
+                </button>
+              ) : (
+                <>
+                  <button type="button" onClick={() => { ctrl.dispatch({ type: 'RESOLVE_TOP_STACK', seatIdx: ctrl.activeControlSeat }); setCtxMenu(null); }}>
+                    ✅ Resolve Top of Stack
+                  </button>
+                  <button type="button" onClick={() => { ctrl.dispatch({ type: 'COUNTER_STACK_ITEM', seatIdx: ctrl.activeControlSeat, stackId: ctxMenu.item.id }); setCtxMenu(null); }}>
+                    🚫 Counter (to Graveyard)
+                  </button>
+                  <button type="button" onClick={() => { ctrl.dispatch({ type: 'COUNTER_STACK_ITEM', seatIdx: ctrl.activeControlSeat, stackId: ctxMenu.item.id, toExile: true }); setCtxMenu(null); }}>
+                    ✨ Counter &amp; Exile
+                  </button>
+                </>
+              )}
               {ctxMenu.item.triggerKey && (
                 <button type="button" onClick={() => { ctrl.dispatch({ type: 'TOGGLE_YIELD_TRIGGER', seatIdx: ctrl.activeControlSeat, triggerKey: ctxMenu.item.triggerKey! }); setCtxMenu(null); }}>
                   ⏭️ Toggle Always Yield

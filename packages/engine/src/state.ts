@@ -348,6 +348,7 @@ export function createInitialGameState(opts: CreateGameOptions = {}): GameState 
     priority: {
       holderSeat: startingSeat,
       passedSeats: [],
+      holdPrioritySeats: [],
       yieldedUntilEotSeats: [],
       yieldedTriggerKeys,
       stops

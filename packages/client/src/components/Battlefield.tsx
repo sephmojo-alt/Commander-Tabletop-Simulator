@@ -118,10 +118,13 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
   onDispatch
 }) => {
   const seatCount = state.players.length;
+  const isSolo = seatCount === 1;
   const is1v1 = seatCount === 2;
-  const stageClass = is1v1
-    ? 'battlefield-stage layout-1v1'
-    : (fourPodMode === 'focus' ? 'battlefield-stage layout-4pod-focus' : 'battlefield-stage layout-4pod-grid');
+  const stageClass = isSolo
+    ? 'battlefield-stage layout-solo'
+    : is1v1
+      ? 'battlefield-stage layout-1v1'
+      : (fourPodMode === 'focus' ? 'battlefield-stage layout-4pod-focus' : 'battlefield-stage layout-4pod-grid');
 
   // Order seats so opponents appear on top and `primarySeat` appears on bottom!
   const orderedSeats: PlayerState[] = [];
@@ -243,20 +246,23 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                     className="card-group"
                     style={extraCount > 0 && !top.tapped ? { paddingRight: extraCount * 8 } : undefined}
                   >
-                    {!top.tapped &&
-                      Array.from({ length: extraCount }, (_, idx) => {
-                        const under = group.cards[idx + 1] || top;
-                        return (
-                          <div
-                            key={`stack_${idx}`}
-                            className="card-stack-layer"
-                            style={{ left: (idx + 1) * 8, zIndex: 1 - idx }}
-                            aria-hidden="true"
-                          >
-                            {under.img && <img src={under.img} alt="" />}
-                          </div>
-                        );
-                      })}
+                    {Array.from({ length: extraCount }, (_, idx) => {
+                      const under = group.cards[idx + 1] || top;
+                      return (
+                        <div
+                          key={`stack_${under.id}_${idx}`}
+                          className={`card-stack-layer ${top.tapped ? 'is-tapped' : ''}`}
+                          style={{ left: (idx + 1) * 10, zIndex: 2 - idx, pointerEvents: 'auto', cursor: 'pointer' }}
+                          title={`Click to ${under.tapped ? 'untap' : 'tap'} 1 ${d?.name || under.name} (${group.cards.length} in stack)`}
+                          onClick={e => {
+                            e.stopPropagation();
+                            onCardClick(under, player.seatIdx);
+                          }}
+                        >
+                          {under.img && <img src={under.img} alt="" draggable={false} />}
+                        </div>
+                      );
+                    })}
                     <div
                       data-card-id={top.id}
                       draggable={player.seatIdx === primarySeat}
@@ -316,7 +322,11 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                         e.stopPropagation();
                         onCardContext(e, top, player.seatIdx);
                       }}
-                      title={`${d?.name || top.name} — Click to tap/act, Drag to move/equip/attack, Right-click for menu`}
+                      title={
+                        group.cards.length > 1 && (d?.isLand || /\bland\b/i.test(top.typeLine))
+                          ? `${d?.name || top.name} (×${group.cards.length}) — Click to ${top.tapped ? 'untap' : 'tap'} 1 individual land • Right-click for menu`
+                          : `${d?.name || top.name} — Click to tap/act, Drag to move/equip/attack, Right-click for menu`
+                      }
                     >
                       {top.img ? (
                         <img src={top.img} alt={d?.name || top.name} draggable={false} />

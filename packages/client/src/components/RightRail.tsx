@@ -470,14 +470,34 @@ export const RightRail: React.FC<RightRailProps> = ({
       >
         <div className="rail-header">
           <span>The Stack ({state.stack.length})</span>
-          <button
-            type="button"
-            className="success"
-            disabled={state.stack.length === 0}
-            onClick={() => onDispatch({ type: 'RESOLVE_TOP_STACK', seatIdx: activeControlSeat })}
-          >
-            Resolve (Space)
-          </button>
+          {state.rulesMode === 'STRICT' ? (
+            <button
+              type="button"
+              className="success"
+              disabled={state.stack.length === 0 || state.priority.holderSeat !== activeControlSeat}
+              title={
+                state.priority.holderSeat === activeControlSeat
+                  ? 'Pass priority to let opponents respond or resolve top of stack (F2)'
+                  : `Waiting for ${state.players[state.priority.holderSeat]?.name || `Seat ${state.priority.holderSeat + 1}`} to respond or pass`
+              }
+              onClick={() => onDispatch({ type: 'PASS_PRIORITY', seatIdx: activeControlSeat })}
+            >
+              {state.stack.length === 0
+                ? 'OK (F2)'
+                : state.priority.holderSeat === activeControlSeat
+                  ? 'OK / Pass (F2)'
+                  : `Waiting S${state.priority.holderSeat + 1}...`}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="success"
+              disabled={state.stack.length === 0}
+              onClick={() => onDispatch({ type: 'RESOLVE_TOP_STACK', seatIdx: activeControlSeat })}
+            >
+              Resolve (Space)
+            </button>
+          )}
         </div>
         <div className="rail-list">
           {state.stack.length === 0 ? (
@@ -544,11 +564,19 @@ export const RightRail: React.FC<RightRailProps> = ({
                   {item.oracleText && <div className="stack-oracle">{item.oracleText}</div>}
                   <div className="row-actions">
                     {idx === 0 && (
-                      <button type="button" className="success" onClick={() => onDispatch({ type: 'RESOLVE_TOP_STACK', seatIdx: activeControlSeat })}>
-                        Resolve
-                      </button>
+                      state.rulesMode === 'STRICT' ? (
+                        state.priority.holderSeat === activeControlSeat && (
+                          <button type="button" className="success" onClick={() => onDispatch({ type: 'PASS_PRIORITY', seatIdx: activeControlSeat })}>
+                            OK / Pass Priority
+                          </button>
+                        )
+                      ) : (
+                        <button type="button" className="success" onClick={() => onDispatch({ type: 'RESOLVE_TOP_STACK', seatIdx: activeControlSeat })}>
+                          Resolve
+                        </button>
+                      )
                     )}
-                    {item.quickEffects.map((qe, qi) => (
+                    {state.rulesMode === 'SANDBOX' && item.quickEffects.map((qe, qi) => (
                       <button key={qi} type="button" className="active-pill" onClick={() => runQuickEffect(item.controllerSeat, qe)}>
                         ⚡ {qe.label}
                       </button>
@@ -562,9 +590,11 @@ export const RightRail: React.FC<RightRailProps> = ({
                         {isYielded ? '✓ Yield' : 'Yield'}
                       </button>
                     )}
-                    <button type="button" className="danger" onClick={() => onDispatch({ type: 'COUNTER_STACK_ITEM', seatIdx: activeControlSeat, stackId: item.id })}>
-                      Counter
-                    </button>
+                    {state.rulesMode === 'SANDBOX' && (
+                      <button type="button" className="danger" onClick={() => onDispatch({ type: 'COUNTER_STACK_ITEM', seatIdx: activeControlSeat, stackId: item.id })}>
+                        Counter
+                      </button>
+                    )}
                   </div>
                 </div>
               );

@@ -502,6 +502,7 @@ export interface StepStopConfig {
 export interface PriorityState {
   holderSeat: number;
   passedSeats: number[];
+  holdPrioritySeats: number[];
   yieldedUntilEotSeats: number[];
   yieldedTriggerKeys: Record<number, string[]>; // seatIdx -> triggerKey[]
   stops: Record<number, Partial<Record<StepId, StepStopConfig>>>;
@@ -714,14 +715,15 @@ export type GameAction =
   | { type: 'KEEP_OPENING_HAND'; seatIdx: number; promptId: string; bottomCardIds?: string[] }
   | { type: 'DRAW_CARD'; seatIdx: number; count?: number }
   | { type: 'PLAY_LAND'; seatIdx: number; cardId: string }
-  | { type: 'CAST_SPELL'; seatIdx: number; cardId: string; targets?: TargetRef[]; payMana?: boolean; autoTap?: boolean; chosenModeIdx?: number }
+  | { type: 'CAST_SPELL'; seatIdx: number; cardId: string; targets?: TargetRef[]; payMana?: boolean; autoTap?: boolean; chosenModeIdx?: number; holdPriority?: boolean }
   | { type: 'ACTIVATE_MANA_ABILITY'; seatIdx: number; cardId: string; manaType?: ManaType }
-  | { type: 'ACTIVATE_ABILITY'; seatIdx: number; cardId: string; abilityIdx: number; targets?: TargetRef[]; autoTap?: boolean }
+  | { type: 'ACTIVATE_ABILITY'; seatIdx: number; cardId: string; abilityIdx: number; targets?: TargetRef[]; autoTap?: boolean; holdPriority?: boolean }
   | { type: 'RESOLVE_SCRY_SURVEIL'; seatIdx: number; promptId: string; topIds: string[]; bottomIds: string[]; graveyardIds: string[]; shuffleAfter?: boolean }
   | { type: 'RESOLVE_HAND_CHOICE'; seatIdx: number; promptId: string; cardIds: string[] }
   | { type: 'ADD_MANA'; seatIdx: number; manaType: ManaType; amount: number }
   | { type: 'EMPTY_MANA_POOL'; seatIdx: number }
   | { type: 'PASS_PRIORITY'; seatIdx: number }
+  | { type: 'TOGGLE_HOLD_PRIORITY'; seatIdx: number }
   | { type: 'TOGGLE_YIELD_TURN'; seatIdx: number }
   | { type: 'TOGGLE_YIELD_TRIGGER'; seatIdx: number; triggerKey: string }
   | { type: 'SET_STEP_STOP'; seatIdx: number; step: StepId; ownTurn?: boolean; oppTurn?: boolean }

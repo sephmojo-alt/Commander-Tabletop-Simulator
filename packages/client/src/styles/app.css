@@ -183,6 +183,10 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   display: grid;
   gap: 6px;
 }
+.battlefield-stage.layout-solo {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr;
+}
 .battlefield-stage.layout-1v1 {
   grid-template-columns: 1fr;
   grid-template-rows: minmax(0, 48fr) minmax(0, 52fr);

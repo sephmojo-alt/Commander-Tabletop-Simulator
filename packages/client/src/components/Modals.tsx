@@ -23,6 +23,7 @@ import {
   searchScryfallTokens,
   type ScryfallTokenResult
 } from '../services/scryfall.js';
+import { getMetaDecksForFormat } from '../data/metaDecks.js';
 
 export const LayersModal: React.FC<{
   state: GameState;
@@ -223,8 +224,11 @@ export const DeckbuilderModal: React.FC<{
   onToast: (msg: string) => void;
   onClose: () => void;
 }> = ({ state, defaultSeat, onDispatch, onToast, onClose }) => {
+  const formatDecks = getMetaDecksForFormat(state.format);
+  const rules = FORMAT_RULES[state.format];
   const [seatIdx, setSeatIdx] = useState(defaultSeat);
-  const [text, setText] = useState(SAMPLE_DECKS.MODERN_ANGELS);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(formatDecks[0]?.id || '');
+  const [text, setText] = useState<string>(() => formatDecks[0]?.decklist || SAMPLE_DECKS.MODERN_ANGELS);
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<LegalityReport | null>(null);
 
@@ -247,22 +251,54 @@ export const DeckbuilderModal: React.FC<{
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={e => e.stopPropagation()}>
+      <div className="modal-card" style={{ maxWidth: 740 }} onClick={e => e.stopPropagation()}>
         <div className="modal-head">
-          <h3>📚 Built-In Deckbuilder &amp; Format Legality Importer</h3>
+          <h3>📚 Deckbuilder &amp; Top {rules.label} Meta Decks</h3>
           <button type="button" onClick={onClose}>&times;</button>
         </div>
-        <div className="lobby-row">
+        <div className="lobby-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <select value={seatIdx} onChange={e => setSeatIdx(Number(e.target.value))}>
             {state.players.map(p => (
               <option key={p.seatIdx} value={p.seatIdx}>Load into S{p.seatIdx + 1}: {p.name}</option>
             ))}
           </select>
-          <button type="button" onClick={() => setText(SAMPLE_DECKS.MODERN_ANGELS)}>Preset: Angels/Anthems</button>
-          <button type="button" onClick={() => setText(SAMPLE_DECKS.MODERN_CONTROL)}>Preset: Control/Layers</button>
-          <button type="button" onClick={() => setText(SAMPLE_DECKS.EDH_SAMPLE)}>Preset: Commander 100</button>
+          <span className="badge accent">
+            {rules.label} &bull; {rules.exactDeckSize ? `${rules.exactDeckSize} cards` : `${rules.minDeckSize}+ cards`}
+          </span>
         </div>
-        <textarea rows={10} value={text} onChange={e => setText(e.target.value)} />
+
+        {/* 5 Curated Top Meta Decklists for the Active Format */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>
+            Top 5 {rules.label} Decklists
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {formatDecks.map(deck => (
+              <button
+                key={deck.id}
+                type="button"
+                className={selectedPresetId === deck.id ? 'active-pill' : ''}
+                title={`${deck.name} — ${deck.archetype} (${deck.colors})`}
+                onClick={() => {
+                  setSelectedPresetId(deck.id);
+                  setText(deck.decklist);
+                  setReport(null);
+                }}
+              >
+                {deck.name} <span style={{ opacity: 0.72, fontSize: 10 }}>({deck.colors})</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <textarea
+          rows={11}
+          value={text}
+          onChange={e => {
+            setText(e.target.value);
+            setSelectedPresetId('');
+          }}
+        />
         {report && (
           <div style={{ padding: 8, borderRadius: 8, background: report.valid ? 'rgba(6,78,59,0.45)' : 'rgba(127,29,29,0.45)', fontSize: 11.5 }}>
             <strong>{report.valid ? '✓ Legal' : '⚠️ Legality Warnings'}</strong> ({report.mainCount} main, {report.commanderCount} cmd)
