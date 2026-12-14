@@ -1,0 +1,19 @@
+{
+  "name": "@mind-sculptor/cloudflare",
+  "version": "1.0.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "dry-run": "wrangler deploy --dry-run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mind-sculptor/engine": "1.0.0-alpha.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250408.0",
+    "wrangler": "^4.10.0"
+  }
+}

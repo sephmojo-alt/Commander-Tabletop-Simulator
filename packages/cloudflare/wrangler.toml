@@ -1,0 +1,18 @@
+name = "mind-sculptor"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+
+[assets]
+directory = "../client/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = true
+
+[[durable_objects.bindings]]
+name = "MIND_SCULPTOR_HUB"
+class_name = "MindSculptorHub"
+
+# SQLite-backed Durable Objects work on the Cloudflare Workers FREE plan!
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MindSculptorHub"]
