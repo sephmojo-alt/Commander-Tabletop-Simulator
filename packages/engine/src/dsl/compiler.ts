@@ -800,7 +800,7 @@ function parseClauseSpellEffects(clause: string): {
   }
 
   // 8. Draw / Put Back / Discard / Life / Tokens
-  const drawSpell = txt.match(/\b(?:you\s+|target\s+player\s+)?draws?\s+(a|an|one|two|three|four|five|six|seven|\d+)\s+cards?\b/i);
+  const drawSpell = txt.match(/\b(?:you\s+(?:may\s+)?|target\s+player\s+)?draws?\s+(a|an|one|two|three|four|five|six|seven|\d+)\s+cards?\b/i);
   if (drawSpell && !/\bif\b.*\bdraw\b/i.test(low)) {
     effects.push({ kind: 'DRAW', target: 'self', count: parseWordOrInt(drawSpell[1], 1) });
   }
@@ -844,6 +844,7 @@ function parseClauseSpellEffects(clause: string): {
     effects.push({ kind: 'GAIN_LIFE', target: 'self', amount: parseInt(selfGain[1], 10) });
   }
   const tokCre = txt.match(/\bcreate\s+(a|an|one|two|three|four|five|\d+)\s+(\d+\/\d+)\s+[^.,;]*?\b(Soldier|Goblin|Zombie|Spirit|Saproling|Elf|Angel|Dragon|Beast|Bird|Knight|Human|Wizard|Thopter|Servo)\b/i);
+  const tokArt = !tokCre ? txt.match(/\bcreate\s+(a|an|one|two|three|four|five|\d+)\s+(Treasure|Clue|Food|Blood|Map)\s+tokens?\b/i) : null;
   if (tokCre) {
     const [pw, tg] = tokCre[2].split('/');
     effects.push({
@@ -853,6 +854,14 @@ function parseClauseSpellEffects(clause: string): {
       tokenTypeLine: `Token Creature — ${tokCre[3]}`,
       tokenPower: pw,
       tokenToughness: tg
+    });
+  } else if (tokArt) {
+    const tName = tokArt[2].charAt(0).toUpperCase() + tokArt[2].slice(1).toLowerCase();
+    effects.push({
+      kind: 'CREATE_TOKEN',
+      count: parseWordOrInt(tokArt[1], 1),
+      tokenName: tName,
+      tokenTypeLine: `Token Artifact — ${tName}`
     });
   }
 
@@ -1073,6 +1082,19 @@ function parseSpellEffects(cleanText: string, typeLine: string): {
   modalOptions?: ModalSpellOption[];
   targetRequirement?: TargetRequirementKind;
 } {
+  // Aura spells require targeting the enchanted object at cast time (CR 303.4a)
+  if (/\baura\b/i.test(typeLine || '')) {
+    const enchMatch = cleanText.match(/^enchant\s+([^\n.]+)/im);
+    if (enchMatch) {
+      const what = enchMatch[1].toLowerCase();
+      if (/\bcreature\b/.test(what)) return { spellEffects: [], targetRequirement: 'creature' };
+      if (/\bartifact\b|\benchantment\b/.test(what)) return { spellEffects: [], targetRequirement: 'artifact_or_enchantment' };
+      if (/\bplayer\b|\bopponent\b/.test(what)) return { spellEffects: [], targetRequirement: 'player' };
+      return { spellEffects: [], targetRequirement: 'permanent' };
+    }
+    return { spellEffects: [], targetRequirement: 'permanent' };
+  }
+
   if (!/\b(instant|sorcery)\b/i.test(typeLine || '')) {
     return { spellEffects: [] };
   }
@@ -1157,6 +1179,7 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
     const classified = classifyTriggerCondition(m[1], m[2]);
     if (!classified) return;
     const effectText = m[3].trim();
+    const parsedTrig = parseClauseSpellEffects(effectText);
     triggers.push({
       trigIdx: idx,
       triggerKey: `${activeName.toLowerCase()}::${classified.event}::${idx}`,
@@ -1165,7 +1188,9 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
       optional: /\byou may\b/i.test(effectText),
       fullText: stripped,
       effectText,
-      quickEffects: extractQuickEffects(effectText)
+      quickEffects: extractQuickEffects(effectText),
+      spellEffects: parsedTrig.spellEffects.length ? parsedTrig.spellEffects : undefined,
+      targetRequirement: parsedTrig.targetRequirement
     });
   });
 

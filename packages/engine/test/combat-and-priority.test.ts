@@ -54,6 +54,11 @@ describe('Pipeline 4 — Combat Steps, Mana Payment, APNAP Triggers & Smart Auto
     const [knightId, beastId, aureliaId] = s.players[0].zones.battlefield;
     const [giantId, centaurId] = s.players[1].zones.battlefield;
 
+    // Advance from MAIN_1 -> BEGIN_COMBAT -> DECLARE_ATTACKERS
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state;
+    expect(s.step).toBe('DECLARE_ATTACKERS');
+
     s = reduce(s, { type: 'DECLARE_ATTACKER', seatIdx: 0, cardId: knightId, targetKind: 'player', targetSeat: 1 }).state;
     s = reduce(s, { type: 'DECLARE_ATTACKER', seatIdx: 0, cardId: beastId, targetKind: 'player', targetSeat: 1 }).state;
     s = reduce(s, { type: 'DECLARE_ATTACKER', seatIdx: 0, cardId: aureliaId, targetKind: 'player', targetSeat: 1 }).state;
@@ -61,6 +66,10 @@ describe('Pipeline 4 — Combat Steps, Mana Payment, APNAP Triggers & Smart Auto
     // Vigilance keeps Apex Beast untapped!
     expect(s.cards[beastId].tapped).toBe(false);
     expect(s.cards[knightId].tapped).toBe(true);
+
+    // Advance to DECLARE_BLOCKERS
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state;
+    expect(s.step).toBe('DECLARE_BLOCKERS');
 
     s = reduce(s, { type: 'DECLARE_BLOCKER', seatIdx: 1, blockerId: giantId, attackerId: knightId }).state;
     s = reduce(s, { type: 'DECLARE_BLOCKER', seatIdx: 1, blockerId: centaurId, attackerId: beastId }).state;

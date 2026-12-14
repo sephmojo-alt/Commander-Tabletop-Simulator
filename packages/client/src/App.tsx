@@ -6,6 +6,7 @@ import {
   getLegalAttackerIds,
   getLegalBlockerIds,
   getLegalTargetsForCard,
+  getLegalTargetsForRequirement,
   getPlayableHandCardIds,
   TURN_STEPS,
   type ActivatableAbilityStatus,
@@ -14,6 +15,7 @@ import {
   type GameFormat,
   type ManaType,
   type ModalSpellOption,
+  type QueuedTrigger,
   type StackItem,
   type StepId,
   type TargetRef,
@@ -23,6 +25,7 @@ import { Battlefield, type DraggedCardInfo } from './components/Battlefield.js';
 import { LobbyView } from './components/LobbyView.js';
 import {
   BugReporterModal,
+  ChoicePromptModal,
   DeckbuilderModal,
   HandChoiceModal,
   LayersModal,
@@ -152,6 +155,7 @@ export const App: React.FC = () => {
   const [modal, setModal] = useState<null | { kind: 'layers' | 'deck' | 'sandbox' | 'bug' | 'token'; card?: CardObject } | { kind: 'zones'; seatIdx: number; tab: ZoneId }>(null);
   const [pendingCast, setPendingCast] = useState<{ card: CardObject; targets: TargetRef[]; chosenModeIdx?: number } | null>(null);
   const [pendingAbility, setPendingAbility] = useState<{ card: CardObject; abilityIdx: number; label: string; targets: TargetRef[] } | null>(null);
+  const [pendingTrigger, setPendingTrigger] = useState<{ tr: QueuedTrigger; targets: TargetRef[] } | null>(null);
   const [pendingModalSpell, setPendingModalSpell] = useState<{ card: CardObject; options: ModalSpellOption[] } | null>(null);
   const [pendingBlockerId, setPendingBlockerId] = useState<string | null>(null);
   const [draggingCard, setDraggingCard] = useState<DraggedCardInfo | null>(null);
@@ -315,7 +319,11 @@ export const App: React.FC = () => {
       // Seat 0 Library (8 cards: enough for Skullclamp + Polluted Delta + Jace 0 + Consider!)
       await spawnOrFallback(0, 'library', mkFallback({ name: 'Forest', typeLine: 'Basic Land — Forest', oracleText: '({T}: Add {G}.)' }));
       await spawnOrFallback(0, 'library', mkFallback({ name: 'Mountain', typeLine: 'Basic Land — Mountain', oracleText: '({T}: Add {R}.)' }));
-      await spawnOrFallback(0, 'library', mkFallback({ name: 'Watery Grave', typeLine: 'Land — Island Swamp', oracleText: '({T}: Add {U} or {B}.)' }));
+      await spawnOrFallback(0, 'library', mkFallback({
+        name: 'Watery Grave',
+        typeLine: 'Land — Island Swamp',
+        oracleText: '({T}: Add {U} or {B}.)\nAs Watery Grave enters the battlefield, you may pay 2 life. If you don\'t, it enters the battlefield tapped.'
+      }));
       await spawnOrFallback(0, 'library', mkFallback({ name: 'Island', typeLine: 'Basic Land — Island', oracleText: '({T}: Add {U}.)' }));
       await spawnOrFallback(0, 'library', mkFallback({ name: 'Counterspell', manaCost: '{U}{U}', manaValue: 2, typeLine: 'Instant', colors: ['U'], oracleText: 'Counter target spell.' }));
       await spawnOrFallback(0, 'library', mkFallback({ name: 'Ponder', manaCost: '{U}', manaValue: 1, typeLine: 'Sorcery', colors: ['U'], oracleText: 'Look at the top three cards of your library, then put them back in any order. You may shuffle. Draw a card.' }));
@@ -471,6 +479,7 @@ export const App: React.FC = () => {
         setModal(null);
         setPendingCast(null);
         setPendingAbility(null);
+        setPendingTrigger(null);
         setPendingModalSpell(null);
         setPendingBlockerId(null);
         return;
@@ -607,6 +616,12 @@ export const App: React.FC = () => {
       else if (t.kind === 'player' && t.seatIdx !== undefined) validTargetPlayerSeats.add(t.seatIdx);
       else if (t.kind === 'stack' && t.id) validTargetStackIds.add(t.id);
     }
+  } else if (pendingTrigger) {
+    for (const t of pendingTrigger.targets) {
+      if (t.kind === 'card' && t.id) validTargetCardIds.add(t.id);
+      else if (t.kind === 'player' && t.seatIdx !== undefined) validTargetPlayerSeats.add(t.seatIdx);
+      else if (t.kind === 'stack' && t.id) validTargetStackIds.add(t.id);
+    }
   } else if (pendingBlockerId) {
     Object.values(state.combat.attackers)
       .filter(a => a.targetSeat === ctrl.activeControlSeat)
@@ -634,6 +649,14 @@ export const App: React.FC = () => {
         autoTap: true
       });
       setPendingAbility(null);
+    } else if (pendingTrigger) {
+      ctrl.dispatch({
+        type: 'STACK_TRIGGER',
+        seatIdx: pendingTrigger.tr.controllerSeat,
+        triggerId: pendingTrigger.tr.id,
+        targets: [target]
+      });
+      setPendingTrigger(null);
     } else if (pendingBlockerId && target.kind === 'card' && target.id) {
       ctrl.dispatch({
         type: 'DECLARE_BLOCKER',
@@ -977,6 +1000,12 @@ export const App: React.FC = () => {
     (p): p is Extract<typeof state.prompts[number], { kind: 'TUTOR_LIBRARY' }> =>
       p.kind === 'TUTOR_LIBRARY' && p.seatIdx === ctrl.activeControlSeat && !dismissedPromptIds.has(p.id)
   );
+  const activeChoicePrompt = state.prompts.find(
+    (p): p is Extract<typeof state.prompts[number], { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' }> =>
+      (p.kind === 'MAY_TRIGGER' || p.kind === 'COMMANDER_ZONE_CHOICE' || p.kind === 'SHOCKLAND_CHOICE') &&
+      p.seatIdx === ctrl.activeControlSeat &&
+      !dismissedPromptIds.has(p.id)
+  );
 
   // Live formatted turn timer countdown
   const remainingSec = ctrl.turnDeadlineMs ? Math.max(0, Math.ceil((ctrl.turnDeadlineMs - nowMs) / 1000)) : null;
@@ -1037,6 +1066,30 @@ export const App: React.FC = () => {
         <div className="topbar-group">
           <span className="badge accent">{ctrl.mode === 'WS' ? `LIVE ${ctrl.roomId}` : 'LOCAL ENGINE'}</span>
           <span className="badge">{rules.label}</span>
+          {ctrl.mode === 'LOCAL' ? (
+            <button
+              type="button"
+              className={state.rulesMode === 'STRICT' ? 'active-pill' : 'warn'}
+              title={
+                state.rulesMode === 'STRICT'
+                  ? 'Strict MTG Rules Enforcement ON (priority, timing, land drops, Menace, Stack) — Click to switch to Sandbox mode'
+                  : 'Sandbox Rules Mode (relaxed timing/overrides) — Click to enable Strict MTG Rules'
+              }
+              onClick={() =>
+                ctrl.dispatch({
+                  type: 'SET_RULES_MODE',
+                  seatIdx: ctrl.activeControlSeat,
+                  mode: state.rulesMode === 'STRICT' ? 'SANDBOX' : 'STRICT'
+                })
+              }
+            >
+              {state.rulesMode === 'STRICT' ? '⚖️ Strict' : '🧪 Sandbox'}
+            </button>
+          ) : (
+            <span className={`badge ${state.rulesMode === 'STRICT' ? 'live' : 'warn'}`}>
+              {state.rulesMode === 'STRICT' ? '⚖️ Strict' : '🧪 Sandbox'}
+            </span>
+          )}
           <span className="badge live">Turn {state.turnNumber} &bull; {STEP_SHORT[state.step]}</span>
           {timerLabel !== null && (
             <span className={`badge ${remainingSec !== null && remainingSec <= 20 ? 'warn' : 'accent'}`} title="Active Turn Timer">
@@ -1118,16 +1171,18 @@ export const App: React.FC = () => {
       {/* Main 2-Column Zero-Overlap Workspace */}
       <div ref={workspaceRef} className={`workspace ${railOpen ? '' : 'rail-collapsed'}`}>
         <div className="main-col">
-          {(pendingCast || pendingAbility || pendingBlockerId) && (
+          {(pendingCast || pendingAbility || pendingTrigger || pendingBlockerId) && (
             <div className="action-mode-banner">
               <span>
                 {pendingCast
                   ? `🎯 Choose a glowing target for ${pendingCast.card.name} (Esc to cancel)`
                   : pendingAbility
                   ? `🎯 Choose a glowing target for ${pendingAbility.card.name}: ${pendingAbility.label} (Esc to cancel)`
+                  : pendingTrigger
+                  ? `🎯 Choose a glowing target for ${pendingTrigger.tr.sourceName} trigger (Esc to cancel)`
                   : `🛡️ Choose which glowing attacker ${state.cards[pendingBlockerId!]?.name || 'blocker'} blocks (Esc to cancel)`}
               </span>
-              <button type="button" onClick={() => { setPendingCast(null); setPendingAbility(null); setPendingBlockerId(null); }}>
+              <button type="button" onClick={() => { setPendingCast(null); setPendingAbility(null); setPendingTrigger(null); setPendingBlockerId(null); }}>
                 Cancel
               </button>
             </div>
@@ -1470,6 +1525,21 @@ export const App: React.FC = () => {
             }
             onSelectTarget={handleSelectTarget}
             onActivateAbility={handleActivateAbility}
+            onStackTrigger={tr => {
+              if (!tr.targetRequirement) {
+                ctrl.dispatch({ type: 'STACK_TRIGGER', seatIdx: tr.controllerSeat, triggerId: tr.id });
+                return;
+              }
+              const targets = getLegalTargetsForRequirement(state, tr.controllerSeat, tr.targetRequirement);
+              if (targets.length === 0) {
+                ctrl.dispatch({ type: 'STACK_TRIGGER', seatIdx: tr.controllerSeat, triggerId: tr.id });
+                return;
+              }
+              setPendingCast(null);
+              setPendingAbility(null);
+              setPendingBlockerId(null);
+              setPendingTrigger({ tr, targets });
+            }}
             onOpenPrompt={pid => {
               setDismissedPromptIds(prev => {
                 const next = new Set(prev);
@@ -2009,6 +2079,15 @@ export const App: React.FC = () => {
           onDispatch={ctrl.dispatch}
           onInspect={setInspectedCard}
           onClose={() => setDismissedPromptIds(prev => new Set(prev).add(activeTutorPrompt.id))}
+        />
+      )}
+      {activeChoicePrompt && (
+        <ChoicePromptModal
+          key={activeChoicePrompt.id}
+          state={state}
+          prompt={activeChoicePrompt}
+          onDispatch={ctrl.dispatch}
+          onClose={() => setDismissedPromptIds(prev => new Set(prev).add(activeChoicePrompt.id))}
         />
       )}
     </div>

@@ -10,6 +10,7 @@ import type {
   ManaPool,
   ParsedManaCost,
   PlayerState,
+  RulesMode,
   StepId,
   StepStopConfig,
   ZoneId
@@ -33,6 +34,20 @@ export const FORMAT_RULES: Record<GameFormat, FormatRules> = {
   COMMANDER_1V1: {
     id: 'COMMANDER_1V1',
     label: 'Commander 1v1',
+    maxSeats: 2,
+    startingLife: 30,
+    hasCommander: true,
+    hasSideboard: false,
+    minDeckSize: 100,
+    exactDeckSize: 100,
+    singleton: true,
+    maxCopies: 1,
+    firstPlayerSkipsDraw: true,
+    freeMulligans: 0
+  },
+  CALI_COMMANDER: {
+    id: 'CALI_COMMANDER',
+    label: 'Cali Commander (1v1)',
     maxSeats: 2,
     startingLife: 30,
     hasCommander: true,
@@ -266,12 +281,14 @@ export function payManaCostFromPool(pool: ManaPool, cost: ParsedManaCost): ManaP
 export interface CreateGameOptions {
   id?: string;
   format?: GameFormat;
+  rulesMode?: RulesMode;
   seed?: number;
   players?: Array<{ id?: string; name: string; isAI?: boolean }>;
 }
 
 export function createInitialGameState(opts: CreateGameOptions = {}): GameState {
   const format = opts.format || 'MODERN';
+  const rulesMode: RulesMode = opts.rulesMode || (format === 'SANDBOX' ? 'SANDBOX' : 'STRICT');
   const rules = FORMAT_RULES[format];
   const playerInputs = opts.players && opts.players.length
     ? opts.players
@@ -314,6 +331,7 @@ export function createInitialGameState(opts: CreateGameOptions = {}): GameState 
     version: 2,
     id: opts.id || 'game_1',
     format,
+    rulesMode,
     rngSeed: opts.seed ?? 133742,
     seq: 0,
     nextTimestamp: 1,

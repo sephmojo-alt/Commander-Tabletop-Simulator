@@ -14,7 +14,12 @@ import {
   combatHasFirstOrDoubleStrike
 } from './combat.js';
 import { compileCardDSL, parseBasePTNumber, parsePtModString } from './dsl/compiler.js';
-import { computeAutoTapPlan, getUntappedManaSources } from './targeting.js';
+import {
+  computeAutoTapPlan,
+  getLegalTargetsForCard,
+  getLegalTargetsForRequirement,
+  getUntappedManaSources
+} from './targeting.js';
 import { evaluateLayers } from './pipeline/layers.js';
 import {
   detectApnapTriggers,
@@ -144,8 +149,16 @@ function executeMoveCardWithReplacement(
   const snapshot = structuredClone(card);
   const prevController = card.controllerSeat;
 
-  // Before removing from battlefield, trigger DIES/LTB (preserves attachedTo for Skullclamp!)
+  // Before removing from battlefield, capture attached Equipment/Auras (CR 603.10a look-back!)
   const leavingBf = fromZone === 'battlefield' && finalZone !== 'battlefield';
+  const previouslyAttachedIds: string[] = [];
+  if (leavingBf) {
+    for (const p of state.players) {
+      for (const bcid of p.zones.battlefield) {
+        if (state.cards[bcid]?.attachedTo === card.id) previouslyAttachedIds.push(bcid);
+      }
+    }
+  }
 
   removeCardFromCurrentZone(state, card);
 
@@ -157,6 +170,23 @@ function executeMoveCardWithReplacement(
     const startLoy = parseBasePTNumber(card.baseLoyalty);
     if (/\bplaneswalker\b/i.test(card.typeLine) && startLoy && !card.counters.Loyalty) {
       card.counters.Loyalty = startLoy;
+    }
+    // ETB tapped & Shocklands (pay 2 life or enters tapped)
+    if (fromZone !== 'battlefield' && /\bland\b/i.test(card.typeLine)) {
+      const ot = card.oracleText || '';
+      if (/as\b[^.]*\benters\b[^.]*\bpay 2 life\.\s*if you don'?t,\s*(?:it|this land)\s+enters(?: the battlefield)? tapped/i.test(ot)) {
+        card.tapped = true;
+        state.prompts.push({
+          id: `shock_${state.seq}_${state.nextTimestamp++}`,
+          kind: 'SHOCKLAND_CHOICE',
+          seatIdx: card.controllerSeat,
+          cardId: card.id,
+          cardName: card.name,
+          lifeCost: 2
+        });
+      } else if (/\benters(?: the battlefield)? tapped\b/i.test(ot) && !/\bunless\b/i.test(ot)) {
+        card.tapped = true;
+      }
     }
     state.players[card.controllerSeat]?.zones.battlefield.push(card.id);
   } else {
@@ -189,14 +219,31 @@ function executeMoveCardWithReplacement(
 
   if (leavingBf) {
     if (finalZone === 'graveyard') {
-      enqueueTriggersForEvent(state, 'DIES', prevController, snapshot);
+      enqueueTriggersForEvent(state, 'DIES', prevController, snapshot, undefined, previouslyAttachedIds);
     }
-    enqueueTriggersForEvent(state, 'LEAVES_BATTLEFIELD', prevController, snapshot);
+    enqueueTriggersForEvent(state, 'LEAVES_BATTLEFIELD', prevController, snapshot, undefined, previouslyAttachedIds);
   } else if (finalZone === 'battlefield' && fromZone !== 'battlefield') {
     enqueueTriggersForEvent(state, 'ENTERS_BATTLEFIELD', card.controllerSeat, card);
     if (/\bland\b/i.test(card.typeLine)) {
       enqueueTriggersForEvent(state, 'LANDFALL', card.controllerSeat, card);
     }
+  }
+
+  // CR 903.9a: Commander moving to graveyard or exile prompts owner to return it to Command Zone!
+  if (
+    card.isCommander &&
+    FORMAT_RULES[state.format].hasCommander &&
+    (finalZone === 'graveyard' || finalZone === 'exile') &&
+    (fromZone === 'battlefield' || fromZone === 'stack')
+  ) {
+    state.prompts.push({
+      id: `cmdz_${state.seq}_${state.nextTimestamp++}`,
+      kind: 'COMMANDER_ZONE_CHOICE',
+      seatIdx: card.ownerSeat,
+      cardId: card.id,
+      cardName: card.name,
+      fromZone: finalZone
+    });
   }
 
   events.push({ type: 'ZONE_CHANGED', detail: { cardId: card.id, fromZone, toZone: finalZone } });
@@ -401,7 +448,7 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
       enqueueTriggersForEvent(state, 'PHASE_BEGIN_COMBAT', state.activeSeat);
       break;
     case 'FIRST_STRIKE_DAMAGE': {
-      if (combatHasFirstOrDoubleStrike(state)) {
+      if (!state.combat.firstStrikeDealt && combatHasFirstOrDoubleStrike(state)) {
         const res = applyCombatDamageStep(state, true);
         state.combat.firstStrikeDealt = true;
         res.logs.forEach(m => appendLog(state, state.activeSeat, 'combat', m));
@@ -415,15 +462,17 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
       break;
     }
     case 'COMBAT_DAMAGE': {
-      const res = applyCombatDamageStep(state, false);
-      state.combat.regularDamageDealt = true;
-      res.logs.forEach(m => appendLog(state, state.activeSeat, 'combat', m));
-      res.combatDamageToPlayerEvents.forEach(ev => {
-        const src = state.cards[ev.sourceCardId];
-        enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, src, ev.amount);
-      });
-      res.lifeGainSeats.forEach(lg => enqueueTriggersForEvent(state, 'LIFE_GAINED', lg.seatIdx, undefined, lg.amount));
-      res.lifeLossSeats.forEach(ll => enqueueTriggersForEvent(state, 'LIFE_LOST', ll.seatIdx, undefined, ll.amount));
+      if (!state.combat.regularDamageDealt) {
+        const res = applyCombatDamageStep(state, false);
+        state.combat.regularDamageDealt = true;
+        res.logs.forEach(m => appendLog(state, state.activeSeat, 'combat', m));
+        res.combatDamageToPlayerEvents.forEach(ev => {
+          const src = state.cards[ev.sourceCardId];
+          enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, src, ev.amount);
+        });
+        res.lifeGainSeats.forEach(lg => enqueueTriggersForEvent(state, 'LIFE_GAINED', lg.seatIdx, undefined, lg.amount));
+        res.lifeLossSeats.forEach(ll => enqueueTriggersForEvent(state, 'LIFE_LOST', ll.seatIdx, undefined, ll.amount));
+      }
       break;
     }
     case 'END_COMBAT':
@@ -433,6 +482,19 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
       enqueueTriggersForEvent(state, 'PHASE_END_STEP', state.activeSeat);
       break;
     case 'CLEANUP': {
+      // CR 514.1: Enforce discarding down to maximum hand size (7) in STRICT mode
+      if (state.rulesMode === 'STRICT' && activePlayer && activePlayer.zones.hand.length > 7) {
+        const excess = activePlayer.zones.hand.length - 7;
+        state.prompts.push({
+          id: `cleanup_${state.seq}_${state.nextTimestamp++}`,
+          kind: 'HAND_CHOICE',
+          seatIdx: activePlayer.seatIdx,
+          sourceName: 'Cleanup Step (Max Hand Size 7)',
+          actionKind: 'discard',
+          count: excess
+        });
+        appendLog(state, activePlayer.seatIdx, 'action', `${activePlayer.name} must discard ${excess} card(s) to hand size (7).`);
+      }
       // Clear damage, temp buffs, EOT continuous effects, and F6 yields
       for (const c of Object.values(state.cards)) {
         c.damage = 0;
@@ -972,46 +1034,18 @@ function executeSpellEffectsInternal(
   executeEffectListInternal(state, item, dsl.spellEffects || [], dsl.targetRequirement, events);
 }
 
-function resolveTopOfStackInternal(state: GameState, events: ReduceResult['events']): void {
-  const item = state.stack.pop();
-  if (!item) return;
-
-  if (item.kind === 'spell' && item.cardId) {
-    const card = state.cards[item.cardId];
-    if (card) {
-      const isInstSorc = /\b(instant|sorcery)\b/i.test(card.typeLine);
-      if (isInstSorc) {
-        executeSpellEffectsInternal(state, item, card, events);
-        executeMoveCardWithReplacement(state, card, 'graveyard', events);
-      } else {
-        executeMoveCardWithReplacement(state, card, 'battlefield', events);
-      }
-    }
-  } else if (item.kind === 'ability' && item.abilityEffects?.length) {
-    const req = item.targets.length > 0 ? 'permanent' : undefined;
-    executeEffectListInternal(state, item, item.abilityEffects, req, events);
-  } else if (item.kind === 'trigger' && !item.optional && item.quickEffects.length > 0) {
-    // Auto-execute deterministic mandatory trigger effects (e.g., Phyrexian Arena, Skullclamp Draw 2, Prowess!)
-    const ctrlSeat = item.controllerSeat;
+function executeTriggerBodyInternal(
+  state: GameState,
+  item: GameState['stack'][number],
+  events: ReduceResult['events']
+): void {
+  const ctrlSeat = item.controllerSeat;
+  // Prefer full declarative SpellEffectSpec pipeline when compiled!
+  if (item.abilityEffects && item.abilityEffects.length > 0) {
+    executeEffectListInternal(state, item, item.abilityEffects, item.targetRequirement, events);
+    // Also apply Prowess / tempBuff quickEffects if not covered by spellEffects
     for (const qe of item.quickEffects) {
-      const amt = qe.count ?? qe.amount ?? 1;
-      if (qe.type === 'draw') executeDrawCard(state, ctrlSeat, amt, events);
-      else if (qe.type === 'selfLoseLife' && state.players[ctrlSeat]) {
-        state.players[ctrlSeat].life -= amt;
-        enqueueTriggersForEvent(state, 'LIFE_LOST', ctrlSeat, undefined, amt);
-      } else if (qe.type === 'gainLife' && state.players[ctrlSeat]) {
-        state.players[ctrlSeat].life += amt;
-        enqueueTriggersForEvent(state, 'LIFE_GAINED', ctrlSeat, undefined, amt);
-      } else if (qe.type === 'opponentsLoseLife') {
-        for (const p of state.players) {
-          if (p.seatIdx !== ctrlSeat && !p.lost) {
-            p.life -= amt;
-            enqueueTriggersForEvent(state, 'LIFE_LOST', p.seatIdx, undefined, amt);
-          }
-        }
-      } else if (qe.type === 'token') {
-        executeCreateToken(state, ctrlSeat, { name: qe.tokenName || 'Token', typeLine: 'Token', count: amt }, events);
-      } else if (qe.type === 'tempBuff' && item.sourceCardId && state.cards[item.sourceCardId]?.zone === 'battlefield') {
+      if (qe.type === 'tempBuff' && item.sourceCardId && state.cards[item.sourceCardId]?.zone === 'battlefield') {
         const parsed = parsePtModString(qe.ptMod || '+1/+1');
         state.manualContinuousEffects.push({
           id: `trbuff_${state.seq}_${state.nextTimestamp}`,
@@ -1031,6 +1065,153 @@ function resolveTopOfStackInternal(state: GameState, events: ReduceResult['event
           timestamp: state.nextTimestamp++
         });
       }
+    }
+    return;
+  }
+
+  for (const qe of item.quickEffects) {
+    const amt = qe.count ?? qe.amount ?? 1;
+    if (qe.type === 'draw') executeDrawCard(state, ctrlSeat, amt, events);
+    else if (qe.type === 'selfLoseLife' && state.players[ctrlSeat]) {
+      state.players[ctrlSeat].life -= amt;
+      enqueueTriggersForEvent(state, 'LIFE_LOST', ctrlSeat, undefined, amt);
+    } else if (qe.type === 'gainLife' && state.players[ctrlSeat]) {
+      state.players[ctrlSeat].life += amt;
+      enqueueTriggersForEvent(state, 'LIFE_GAINED', ctrlSeat, undefined, amt);
+    } else if (qe.type === 'opponentsLoseLife') {
+      for (const p of state.players) {
+        if (p.seatIdx !== ctrlSeat && !p.lost) {
+          p.life -= amt;
+          enqueueTriggersForEvent(state, 'LIFE_LOST', p.seatIdx, undefined, amt);
+        }
+      }
+    } else if (qe.type === 'token') {
+      executeCreateToken(state, ctrlSeat, { name: qe.tokenName || 'Token', typeLine: 'Token', count: amt }, events);
+    } else if (qe.type === 'tempBuff' && item.sourceCardId && state.cards[item.sourceCardId]?.zone === 'battlefield') {
+      const parsed = parsePtModString(qe.ptMod || '+1/+1');
+      state.manualContinuousEffects.push({
+        id: `trbuff_${state.seq}_${state.nextTimestamp}`,
+        subId: 'trigger_buff',
+        auto: false,
+        enabled: true,
+        sourceName: item.name,
+        sourceSeat: ctrlSeat,
+        targetCardId: item.sourceCardId,
+        layer: 7,
+        sublayer: '7c',
+        scope: 'specific_card',
+        modPower: parsed.modP,
+        modToughness: parsed.modT,
+        duration: 'eot',
+        summary: `${item.name} (${qe.ptMod || '+1/+1'} EOT)`,
+        timestamp: state.nextTimestamp++
+      });
+    }
+  }
+}
+
+function getMenaceViolations(state: GameState): string[] {
+  const errs: string[] = [];
+  for (const atk of Object.values(state.combat.attackers)) {
+    const atkD = state.derived.byCardId[atk.attackerId];
+    if (!atkD || !atkD.keywords.includes('Menace')) continue;
+    const blks = Object.values(state.combat.blockers).filter(
+      b => b.attackerId === atk.attackerId && state.cards[b.blockerId]?.zone === 'battlefield'
+    );
+    if (blks.length === 1) {
+      errs.push(`${atkD.name} has Menace and cannot be blocked by only 1 creature (assign 2+ blockers or remove the single blocker).`);
+    }
+  }
+  return errs;
+}
+
+function resolveTopOfStackInternal(state: GameState, events: ReduceResult['events']): void {
+  const item = state.stack.pop();
+  if (!item) return;
+
+  if (item.kind === 'spell' && item.cardId) {
+    const card = state.cards[item.cardId];
+    if (card) {
+      const isInstSorc = /\b(instant|sorcery)\b/i.test(card.typeLine);
+      const isAura = /\baura\b/i.test(card.typeLine);
+      if (isInstSorc) {
+        executeSpellEffectsInternal(state, item, card, events);
+        executeMoveCardWithReplacement(state, card, 'graveyard', events);
+      } else if (isAura) {
+        const tgt = item.targets[0];
+        const host = tgt?.kind === 'card' && tgt.id ? state.cards[tgt.id] : null;
+        const hostD = host ? state.derived.byCardId[host.id] : undefined;
+        const illegal = !host || host.zone !== 'battlefield' || hostD?.keywords.includes('Shroud') || (hostD?.keywords.includes('Hexproof') && hostD.controllerSeat !== item.controllerSeat);
+        if (illegal) {
+          appendLog(state, item.controllerSeat, 'system', `${card.name} fizzled (Aura target no longer legal).`);
+          executeMoveCardWithReplacement(state, card, 'graveyard', events);
+        } else {
+          card.attachedTo = host.id;
+          executeMoveCardWithReplacement(state, card, 'battlefield', events);
+          appendLog(state, item.controllerSeat, 'action', `${card.name} entered attached to ${host.name}.`);
+        }
+      } else {
+        executeMoveCardWithReplacement(state, card, 'battlefield', events);
+      }
+    }
+  } else if (item.kind === 'ability') {
+    if (item.abilityKind === 'EQUIP') {
+      const equipCard = item.sourceCardId ? state.cards[item.sourceCardId] : null;
+      const tgt = item.targets[0];
+      const host = tgt?.kind === 'card' && tgt.id ? state.cards[tgt.id] : null;
+      const hostD = host ? state.derived.byCardId[host.id] : undefined;
+      if (
+        !equipCard ||
+        equipCard.zone !== 'battlefield' ||
+        equipCard.controllerSeat !== item.controllerSeat ||
+        !host ||
+        host.zone !== 'battlefield' ||
+        host.controllerSeat !== item.controllerSeat ||
+        !hostD?.isCreature ||
+        hostD.keywords.includes('Shroud')
+      ) {
+        appendLog(state, item.controllerSeat, 'system', `${item.name} fizzled (Equip target no longer legal).`);
+      } else {
+        equipCard.attachedTo = host.id;
+        appendLog(state, item.controllerSeat, 'action', `Equipped ${equipCard.name} to ${host.name}.`);
+      }
+    } else if (item.abilityKind === 'FETCH_LAND') {
+      const player = state.players[item.controllerSeat];
+      if (player) {
+        const subs = item.fetchSubtypes || [];
+        const matches = player.zones.library.filter(cid => {
+          const c = state.cards[cid];
+          return Boolean(c && subs.some(sub => new RegExp(`\\b${sub}\\b`, 'i').test(c.typeLine)));
+        });
+        state.prompts.push({
+          id: `tutor_${state.seq}_${state.nextTimestamp++}`,
+          kind: 'TUTOR_LIBRARY',
+          seatIdx: item.controllerSeat,
+          sourceName: item.name,
+          destination: 'battlefield',
+          tapped: false,
+          filterSubtypes: subs,
+          cardIds: matches
+        });
+        appendLog(state, item.controllerSeat, 'action', `${player.name} resolved ${item.name} (${matches.length} fetchable land(s)).`);
+      }
+    } else if (item.abilityEffects?.length) {
+      const req = item.targetRequirement || (item.targets.length > 0 ? 'permanent' : undefined);
+      executeEffectListInternal(state, item, item.abilityEffects, req, events);
+    }
+  } else if (item.kind === 'trigger') {
+    const hasEffect = Boolean(item.abilityEffects?.length || item.quickEffects.length);
+    if (item.optional && hasEffect) {
+      state.prompts.push({
+        id: `may_${state.seq}_${state.nextTimestamp++}`,
+        kind: 'MAY_TRIGGER',
+        seatIdx: item.controllerSeat,
+        sourceName: item.name,
+        text: item.oracleText,
+        stackItem: item
+      });
+    } else if (hasEffect) {
+      executeTriggerBodyInternal(state, item, events);
     }
   }
   appendLog(state, item.controllerSeat, 'action', `Resolved ${item.name}.`);
@@ -1101,11 +1282,26 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         blocking.kind === 'SCRY_SURVEIL' ? `${blocking.sourceName} (${blocking.mode})` :
         blocking.kind === 'TUTOR_LIBRARY' ? `${blocking.sourceName} (library search)` :
         blocking.kind === 'MULLIGAN_DECISION' ? `Opening Hand Mulligan (Seat ${blocking.seatIdx + 1})` :
+        blocking.kind === 'MAY_TRIGGER' ? `${blocking.sourceName} (Yes/No choice)` :
+        blocking.kind === 'COMMANDER_ZONE_CHOICE' ? `${blocking.cardName} (Command Zone choice)` :
+        blocking.kind === 'SHOCKLAND_CHOICE' ? `${blocking.cardName} (Pay 2 life or enter tapped)` :
         blocking.kind === 'LEGEND_RULE' ? `Legend Rule (${blocking.legendName})` :
         blocking.kind === 'REPLACEMENT_CHOICE' ? `CR 616.1 Replacement Choice` : 'pending prompt';
       warnings.push(`Resolve ${label} before continuing!`);
       return { state: prevState, events, warnings };
     }
+  }
+
+  const isStrict = state.rulesMode === 'STRICT';
+
+  // CR 117.5 / CR 603.3: Waiting triggers in triggerQueue must be put onto The Stack before passing/advancing!
+  if (
+    isStrict &&
+    state.triggerQueue.length > 0 &&
+    (action.type === 'PASS_PRIORITY' || action.type === 'ADVANCE_STEP' || action.type === 'PASS_TURN' || action.type === 'RESOLVE_TOP_STACK')
+  ) {
+    warnings.push(`Stack waiting trigger(s) in APNAP order before continuing (${state.triggerQueue.length} waiting).`);
+    return { state: prevState, events, warnings };
   }
 
   switch (action.type) {
@@ -1373,7 +1569,28 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       const player = state.players[action.seatIdx];
       const card = state.cards[action.cardId];
       if (!player || !card || card.ownerSeat !== action.seatIdx) break;
-      if (player.landsPlayedThisTurn >= player.maxLandsPerTurn) {
+      if (isStrict) {
+        if (!/\bland\b/i.test(card.typeLine)) {
+          warnings.push(`${card.name} is not a land.`);
+          return { state: prevState, events, warnings };
+        }
+        if (card.zone !== 'hand') {
+          warnings.push(`${card.name} must be in your hand to play as a land.`);
+          return { state: prevState, events, warnings };
+        }
+        if (state.activeSeat !== action.seatIdx || state.priority.holderSeat !== action.seatIdx) {
+          warnings.push(`You can only play a land on your own turn when you have priority.`);
+          return { state: prevState, events, warnings };
+        }
+        if ((state.step !== 'MAIN_1' && state.step !== 'MAIN_2') || state.stack.length > 0) {
+          warnings.push(`Lands can only be played during your Main Phase while The Stack is empty.`);
+          return { state: prevState, events, warnings };
+        }
+        if (player.landsPlayedThisTurn >= player.maxLandsPerTurn) {
+          warnings.push(`${player.name} already played ${player.landsPlayedThisTurn}/${player.maxLandsPerTurn} land(s) this turn.`);
+          return { state: prevState, events, warnings };
+        }
+      } else if (player.landsPlayedThisTurn >= player.maxLandsPerTurn) {
         warnings.push(`${player.name} already played ${player.landsPlayedThisTurn}/${player.maxLandsPerTurn} land(s) this turn.`);
       }
       player.landsPlayedThisTurn += 1;
@@ -1427,6 +1644,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       const player = state.players[action.seatIdx];
       const card = state.cards[action.cardId];
       if (!player || !card || card.zone !== 'battlefield') break;
+      if (isStrict && card.controllerSeat !== action.seatIdx) {
+        warnings.push(`You do not control ${card.name}.`);
+        return { state: prevState, events, warnings };
+      }
       const d = state.derived.byCardId[card.id];
       if (d?.abilitiesRemoved) {
         warnings.push(`${card.name} has lost all abilities.`);
@@ -1437,6 +1658,46 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       if (!ab) {
         warnings.push(`Ability #${action.abilityIdx} not found on ${card.name}.`);
         break;
+      }
+
+      if (isStrict) {
+        if (ab.kind !== 'SAC_MANA' && state.priority.holderSeat !== action.seatIdx) {
+          warnings.push(`You do not hold priority to activate ${card.name}.`);
+          return { state: prevState, events, warnings };
+        }
+        if ((ab.kind === 'EQUIP' || ab.kind === 'LOYALTY') && (state.activeSeat !== action.seatIdx || (state.step !== 'MAIN_1' && state.step !== 'MAIN_2') || state.stack.length > 0)) {
+          warnings.push(`${ab.kind === 'EQUIP' ? 'Equip' : 'Loyalty'} abilities can only be activated at sorcery speed (your Main Phase, empty Stack).`);
+          return { state: prevState, events, warnings };
+        }
+      }
+
+      // Validate target BEFORE paying costs (CR 602.2c)!
+      if (ab.kind === 'EQUIP') {
+        const tgt = action.targets?.[0];
+        const host = tgt?.kind === 'card' && tgt.id ? state.cards[tgt.id] : null;
+        const hostD = host ? state.derived.byCardId[host.id] : undefined;
+        if (
+          !host ||
+          host.zone !== 'battlefield' ||
+          host.controllerSeat !== action.seatIdx ||
+          host.id === card.id ||
+          !hostD?.isCreature ||
+          hostD.keywords.includes('Shroud')
+        ) {
+          warnings.push(`Choose a legal creature you control to equip ${card.name} to.`);
+          return { state: prevState, events, warnings };
+        }
+      } else if (isStrict && ab.requiresTarget) {
+        const legal = getLegalTargetsForRequirement(state, action.seatIdx, ab.requiresTarget);
+        const chosen = action.targets?.[0];
+        const ok = Boolean(
+          chosen &&
+          legal.some(t => t.kind === chosen.kind && (t.kind === 'player' ? t.seatIdx === chosen.seatIdx : t.id === chosen.id))
+        );
+        if (!ok) {
+          warnings.push(`Choose a legal target for ${card.name} (${ab.costText}).`);
+          return { state: prevState, events, warnings };
+        }
       }
 
       // Check tap cost
@@ -1507,40 +1768,56 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         executeMoveCardWithReplacement(state, card, 'graveyard', events);
       }
 
-      // Execute ability type!
+      // Execute ability type — all non-mana activated abilities (including Equip & Fetchlands!) use The Stack (CR 602.2)
       if (ab.kind === 'SAC_MANA') {
         player.manaPool.C += 1;
         appendLog(state, action.seatIdx, 'action', `${player.name} sacrificed ${card.name} for mana.`);
       } else if (ab.kind === 'EQUIP') {
-        const tgt = action.targets?.[0];
-        if (tgt && tgt.kind === 'card' && tgt.id && state.cards[tgt.id]?.zone === 'battlefield') {
-          card.attachedTo = tgt.id;
-          appendLog(state, action.seatIdx, 'action', `${player.name} equipped ${card.name} to ${state.cards[tgt.id].name}.`);
-        } else {
-          warnings.push(`Choose a creature you control to equip ${card.name} to.`);
-        }
+        const tgt = action.targets![0];
+        const hostName = (tgt.id && state.cards[tgt.id]?.name) || 'creature';
+        state.stack.push({
+          id: `ab_${state.seq}_${card.id}_${ab.actIdx}`,
+          kind: 'ability',
+          abilityKind: 'EQUIP',
+          name: `${card.name}: Equip -> ${hostName}`,
+          img: card.img,
+          controllerSeat: action.seatIdx,
+          ownerSeat: card.ownerSeat,
+          sourceCardId: card.id,
+          oracleText: ab.effectText || `Attach ${card.name} to target creature you control.`,
+          optional: false,
+          targets: [tgt],
+          targetRequirement: 'creature',
+          quickEffects: []
+        });
+        state.priority.holderSeat = action.seatIdx;
+        state.priority.passedSeats = [];
+        appendLog(state, action.seatIdx, 'action', `${player.name} put Equip (${card.name} -> ${hostName}) on The Stack.`);
       } else if (ab.kind === 'FETCH_LAND') {
-        const subs = ab.fetchSubtypes || [];
-        const matches = player.zones.library.filter(cid => {
-          const c = state.cards[cid];
-          return Boolean(c && subs.some(sub => new RegExp(`\\b${sub}\\b`, 'i').test(c.typeLine)));
+        state.stack.push({
+          id: `ab_${state.seq}_${card.id}_${ab.actIdx}`,
+          kind: 'ability',
+          abilityKind: 'FETCH_LAND',
+          fetchSubtypes: ab.fetchSubtypes ? [...ab.fetchSubtypes] : [],
+          name: `${card.name}: Fetch (${(ab.fetchSubtypes || []).join('/')})`,
+          img: card.img,
+          controllerSeat: action.seatIdx,
+          ownerSeat: card.ownerSeat,
+          sourceCardId: card.id,
+          oracleText: ab.effectText,
+          optional: false,
+          targets: [],
+          quickEffects: []
         });
-        state.prompts.push({
-          id: `tutor_${state.seq}_${state.nextTimestamp++}`,
-          kind: 'TUTOR_LIBRARY',
-          seatIdx: action.seatIdx,
-          sourceName: card.name,
-          destination: 'battlefield',
-          tapped: false,
-          filterSubtypes: subs,
-          cardIds: matches
-        });
-        appendLog(state, action.seatIdx, 'action', `${player.name} cracked ${card.name} (${matches.length} fetchable land(s)).`);
+        state.priority.holderSeat = action.seatIdx;
+        state.priority.passedSeats = [];
+        appendLog(state, action.seatIdx, 'action', `${player.name} activated ${card.name} (Fetch ability on The Stack).`);
       } else {
         // Put non-mana activated ability (Loyalty / Clue / Food / Generic) onto The Stack!
         state.stack.push({
           id: `ab_${state.seq}_${card.id}_${ab.actIdx}`,
           kind: 'ability',
+          abilityKind: ab.kind,
           name: `${card.name}: ${ab.label || ab.costText}`,
           img: card.img,
           controllerSeat: action.seatIdx,
@@ -1549,6 +1826,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           oracleText: ab.effectText,
           optional: false,
           targets: action.targets ? [...action.targets] : [],
+          targetRequirement: ab.requiresTarget,
           abilityEffects: ab.spellEffects,
           quickEffects: []
         });
@@ -1691,6 +1969,42 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       const card = state.cards[action.cardId];
       if (!player || !card) break;
 
+      if (isStrict) {
+        if (/\bland\b/i.test(card.typeLine)) {
+          warnings.push(`${card.name} is a land and cannot be cast as a spell.`);
+          return { state: prevState, events, warnings };
+        }
+        if (card.ownerSeat !== action.seatIdx || (card.zone !== 'hand' && card.zone !== 'command')) {
+          warnings.push(`${card.name} must be in your hand or command zone to cast.`);
+          return { state: prevState, events, warnings };
+        }
+        if (state.priority.holderSeat !== action.seatIdx) {
+          warnings.push(`You do not hold priority to cast ${card.name}.`);
+          return { state: prevState, events, warnings };
+        }
+        const dsl = compileCardDSL(card);
+        const isInstantSpeed = /\binstant\b/i.test(card.typeLine) || dsl.keywords.includes('Flash');
+        if (!isInstantSpeed) {
+          const canSorcery = state.activeSeat === action.seatIdx && (state.step === 'MAIN_1' || state.step === 'MAIN_2') && state.stack.length === 0;
+          if (!canSorcery) {
+            warnings.push(`${card.name} can only be cast at sorcery speed (your Main Phase while The Stack is empty).`);
+            return { state: prevState, events, warnings };
+          }
+        }
+        const tgtInfo = getLegalTargetsForCard(state, action.seatIdx, card.id, action.chosenModeIdx);
+        if (tgtInfo.requiresTarget) {
+          const chosen = action.targets?.[0];
+          const ok = Boolean(
+            chosen &&
+            tgtInfo.targets.some(t => t.kind === chosen.kind && (t.kind === 'player' ? t.seatIdx === chosen.seatIdx : t.id === chosen.id))
+          );
+          if (!ok) {
+            warnings.push(`${card.name} requires a legal target (${tgtInfo.requirement}).`);
+            return { state: prevState, events, warnings };
+          }
+        }
+      }
+
       if (action.payMana || action.autoTap) {
         const parsedCost = parseManaCost(card.manaCost);
         if (card.zone === 'command' && card.isCommander) {
@@ -1756,6 +2070,16 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       const idx = state.triggerQueue.findIndex(t => t.id === action.triggerId);
       if (idx === -1) break;
       const [tr] = state.triggerQueue.splice(idx, 1);
+      let chosenTargets = action.targets ? [...action.targets] : [];
+      if (isStrict && tr.targetRequirement && chosenTargets.length === 0) {
+        const legal = getLegalTargetsForRequirement(state, tr.controllerSeat, tr.targetRequirement);
+        if (legal.length === 0) {
+          appendLog(state, tr.controllerSeat, 'trigger', `${tr.sourceName} trigger removed from queue (no legal targets).`);
+          break;
+        }
+        warnings.push(`Choose a legal target for ${tr.sourceName} trigger (${tr.targetRequirement}).`);
+        return { state: prevState, events, warnings };
+      }
       state.stack.push({
         id: `st_${state.seq}_${tr.id}`,
         kind: 'trigger',
@@ -1767,7 +2091,9 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         triggerKey: tr.triggerKey,
         oracleText: tr.fullText,
         optional: tr.optional,
-        targets: action.targets ? [...action.targets] : [],
+        targets: chosenTargets,
+        targetRequirement: tr.targetRequirement,
+        abilityEffects: tr.spellEffects,
         quickEffects: tr.quickEffects
       });
       resetPriorityToActivePlayer(state);
@@ -1778,6 +2104,18 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
     case 'STACK_ALL_TRIGGERS': {
       const batch = state.triggerQueue.splice(0, state.triggerQueue.length);
       for (const tr of batch) {
+        let autoTargets: typeof state.stack[number]['targets'] = [];
+        if (tr.targetRequirement) {
+          const legal = getLegalTargetsForRequirement(state, tr.controllerSeat, tr.targetRequirement);
+          if (legal.length === 0) {
+            appendLog(state, tr.controllerSeat, 'trigger', `${tr.sourceName} trigger had no legal targets.`);
+            continue;
+          }
+          // Prefer opponent's permanent/player for harmful effects, else first legal target
+          const isHarmful = tr.spellEffects?.some(e => e.kind === 'DESTROY' || e.kind === 'EXILE' || e.kind === 'DEAL_DAMAGE' || e.kind === 'BOUNCE');
+          const oppTarget = isHarmful ? legal.find(t => t.seatIdx !== tr.controllerSeat) : undefined;
+          autoTargets = [oppTarget || legal[0]];
+        }
         state.stack.push({
           id: `st_${state.seq}_${tr.id}`,
           kind: 'trigger',
@@ -1789,7 +2127,9 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           triggerKey: tr.triggerKey,
           oracleText: tr.fullText,
           optional: tr.optional,
-          targets: [],
+          targets: autoTargets,
+          targetRequirement: tr.targetRequirement,
+          abilityEffects: tr.spellEffects,
           quickEffects: tr.quickEffects
         });
       }
@@ -1823,6 +2163,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
     }
 
     case 'PASS_PRIORITY': {
+      if (isStrict && state.priority.holderSeat !== action.seatIdx) {
+        warnings.push(`Seat ${state.priority.holderSeat + 1} holds priority (not Seat ${action.seatIdx + 1}).`);
+        return { state: prevState, events, warnings };
+      }
       if (!state.priority.passedSeats.includes(action.seatIdx)) {
         state.priority.passedSeats.push(action.seatIdx);
       }
@@ -1832,6 +2176,13 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         if (state.stack.length > 0) {
           resolveTopOfStackInternal(state, events);
         } else {
+          if (isStrict && state.step === 'DECLARE_BLOCKERS') {
+            const menaceErrs = getMenaceViolations(state);
+            if (menaceErrs.length) {
+              warnings.push(...menaceErrs);
+              return { state: prevState, events, warnings };
+            }
+          }
           advanceToNextStep(state, events);
         }
       } else {
@@ -1875,13 +2226,43 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
     }
 
     case 'ADVANCE_STEP': {
+      if (isStrict) {
+        if (state.stack.length > 0) {
+          warnings.push(`Resolve The Stack (${state.stack.length} item(s)) before advancing steps.`);
+          return { state: prevState, events, warnings };
+        }
+        if (state.step === 'DECLARE_BLOCKERS') {
+          const menaceErrs = getMenaceViolations(state);
+          if (menaceErrs.length) {
+            warnings.push(...menaceErrs);
+            return { state: prevState, events, warnings };
+          }
+        }
+      }
       advanceToNextStep(state, events);
       break;
     }
 
     case 'PASS_TURN': {
+      if (isStrict) {
+        if (state.stack.length > 0) {
+          warnings.push(`Resolve The Stack (${state.stack.length} item(s)) before passing the turn.`);
+          return { state: prevState, events, warnings };
+        }
+        if (state.step === 'DECLARE_BLOCKERS') {
+          const menaceErrs = getMenaceViolations(state);
+          if (menaceErrs.length) {
+            warnings.push(...menaceErrs);
+            return { state: prevState, events, warnings };
+          }
+        }
+      }
       enterStep(state, 'CLEANUP', events);
       runPostActionPipelines(state, events);
+      // CR 514.1: If Cleanup pushed a max-hand-size discard prompt, pause in CLEANUP until resolved!
+      if (state.prompts.length > 0) {
+        break;
+      }
       const nextSeat = getNextAliveSeat(state, state.activeSeat);
       if (nextSeat <= state.activeSeat) state.turnNumber += 1;
       state.activeSeat = nextSeat;
@@ -1894,7 +2275,30 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       const d = state.derived.byCardId[action.cardId];
       if (!card || card.zone !== 'battlefield') break;
       const leg = checkAttackLegality(d);
-      warnings.push(...leg.warnings);
+      if (isStrict) {
+        if (state.step !== 'DECLARE_ATTACKERS' || state.activeSeat !== action.seatIdx) {
+          warnings.push(`Attackers can only be declared by the active player during Declare Attackers.`);
+          return { state: prevState, events, warnings };
+        }
+        if (card.controllerSeat !== action.seatIdx || !d?.isCreature || !d.hasPT) {
+          warnings.push(`${card.name} is not a creature you control.`);
+          return { state: prevState, events, warnings };
+        }
+        if (card.tapped) {
+          warnings.push(`${card.name} is tapped and cannot attack.`);
+          return { state: prevState, events, warnings };
+        }
+        if (card.summoningSick && !d.keywords.includes('Haste')) {
+          warnings.push(`${card.name} has summoning sickness (needs Haste to attack this turn).`);
+          return { state: prevState, events, warnings };
+        }
+        if (!leg.legal) {
+          warnings.push(...leg.warnings);
+          return { state: prevState, events, warnings };
+        }
+      } else {
+        warnings.push(...leg.warnings);
+      }
       state.combat.attackers[card.id] = {
         attackerId: card.id,
         attackerSeat: action.seatIdx,
@@ -1921,10 +2325,30 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
     case 'DECLARE_BLOCKER': {
       const blk = state.cards[action.blockerId];
       const blkD = state.derived.byCardId[action.blockerId];
+      const atkDecl = state.combat.attackers[action.attackerId];
       const atkD = state.derived.byCardId[action.attackerId];
-      if (!blk || blk.zone !== 'battlefield' || !state.combat.attackers[action.attackerId]) break;
+      if (!blk || blk.zone !== 'battlefield' || !atkDecl) break;
       const leg = checkBlockLegality(atkD, blkD, blk.tapped);
-      warnings.push(...leg.warnings);
+      if (isStrict) {
+        if (state.step !== 'DECLARE_BLOCKERS') {
+          warnings.push(`Blockers can only be declared during Declare Blockers.`);
+          return { state: prevState, events, warnings };
+        }
+        if (blk.controllerSeat !== action.seatIdx || !blkD?.isCreature || !blkD.hasPT) {
+          warnings.push(`${blk.name} is not a creature you control.`);
+          return { state: prevState, events, warnings };
+        }
+        if (atkDecl.targetSeat !== action.seatIdx) {
+          warnings.push(`Only the defending player (Seat ${atkDecl.targetSeat + 1}) can block ${atkD?.name || 'this attacker'}.`);
+          return { state: prevState, events, warnings };
+        }
+        if (!leg.legal) {
+          warnings.push(...leg.warnings);
+          return { state: prevState, events, warnings };
+        }
+      } else {
+        warnings.push(...leg.warnings);
+      }
       const existingCount = Object.values(state.combat.blockers).filter(b => b.attackerId === action.attackerId).length;
       state.combat.blockers[blk.id] = {
         blockerId: blk.id,
@@ -2158,6 +2582,42 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           player.zones.library = shuffled.items;
           state.rngSeed = shuffled.seed;
         }
+      } else if (prompt.kind === 'MAY_TRIGGER') {
+        const actor = state.players[prompt.seatIdx];
+        if (action.choice === 'YES') {
+          executeTriggerBodyInternal(state, prompt.stackItem, events);
+          appendLog(state, prompt.seatIdx, 'trigger', `${actor?.name || 'Player'} chose YES for ${prompt.sourceName}.`);
+        } else {
+          appendLog(state, prompt.seatIdx, 'trigger', `${actor?.name || 'Player'} declined ${prompt.sourceName}.`);
+        }
+      } else if (prompt.kind === 'COMMANDER_ZONE_CHOICE') {
+        const card = state.cards[prompt.cardId];
+        const owner = state.players[prompt.seatIdx];
+        if (action.choice === 'COMMAND' && card && owner && card.zone === prompt.fromZone) {
+          removeCardFromCurrentZone(state, card);
+          card.zone = 'command';
+          card.tapped = false;
+          card.damage = 0;
+          card.deathtouchDamageReceived = false;
+          card.counters = {};
+          card.attachedTo = null;
+          owner.zones.command.push(card.id);
+          appendLog(state, prompt.seatIdx, 'action', `${card.name} returned to Command Zone (CR 903.9a).`);
+        } else {
+          appendLog(state, prompt.seatIdx, 'action', `${prompt.cardName} remained in ${prompt.fromZone}.`);
+        }
+      } else if (prompt.kind === 'SHOCKLAND_CHOICE') {
+        const card = state.cards[prompt.cardId];
+        const actor = state.players[prompt.seatIdx];
+        if (action.choice === 'PAY_2' && actor && actor.life >= 2) {
+          actor.life -= 2;
+          enqueueTriggersForEvent(state, 'LIFE_LOST', prompt.seatIdx, undefined, 2);
+          if (card && card.zone === 'battlefield') card.tapped = false;
+          appendLog(state, prompt.seatIdx, 'action', `${actor.name} paid 2 life — ${prompt.cardName} entered untapped.`);
+        } else {
+          if (card && card.zone === 'battlefield') card.tapped = true;
+          appendLog(state, prompt.seatIdx, 'action', `${prompt.cardName} entered tapped.`);
+        }
       } else if (prompt.kind === 'REPLACEMENT_CHOICE') {
         const ev = prompt.eventPayload;
         if (ev.kind === 'ADD_COUNTERS' && ev.cardId && ev.counterType && ev.amount !== undefined) {
@@ -2176,6 +2636,12 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           executeMoveCardWithReplacement(state, state.cards[ev.cardId], ev.toZone, events, 'top', action.choice);
         }
       }
+      break;
+    }
+
+    case 'SET_RULES_MODE': {
+      state.rulesMode = action.mode;
+      appendLog(state, action.seatIdx, 'system', `Rules enforcement mode set to ${action.mode}.`);
       break;
     }
 

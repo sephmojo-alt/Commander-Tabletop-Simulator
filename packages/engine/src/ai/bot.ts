@@ -60,11 +60,29 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
     (p.kind === 'MULLIGAN_DECISION' && p.seatIdx === seatIdx) ||
     (p.kind === 'HAND_CHOICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'SCRY_SURVEIL' && p.seatIdx === seatIdx) ||
+    (p.kind === 'TUTOR_LIBRARY' && p.seatIdx === seatIdx) ||
+    (p.kind === 'MAY_TRIGGER' && p.seatIdx === seatIdx) ||
+    (p.kind === 'COMMANDER_ZONE_CHOICE' && p.seatIdx === seatIdx) ||
+    (p.kind === 'SHOCKLAND_CHOICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'LEGEND_RULE' && p.seatIdx === seatIdx) ||
     (p.kind === 'REPLACEMENT_CHOICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'ROLLBACK_VOTE' && p.requiredSeats.includes(seatIdx) && !p.approvals.includes(seatIdx))
   );
   if (myPrompt) {
+    if (myPrompt.kind === 'MAY_TRIGGER') {
+      return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice: 'YES' };
+    }
+    if (myPrompt.kind === 'COMMANDER_ZONE_CHOICE') {
+      return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice: 'COMMAND' };
+    }
+    if (myPrompt.kind === 'SHOCKLAND_CHOICE') {
+      const choice = player.life > 10 ? 'PAY_2' : 'TAPPED';
+      return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice };
+    }
+    if (myPrompt.kind === 'TUTOR_LIBRARY') {
+      const choice = myPrompt.cardIds[0] || 'DECLINE';
+      return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice };
+    }
     if (myPrompt.kind === 'HAND_CHOICE') {
       const handCards = player.zones.hand.map(id => state.cards[id]).filter(Boolean);
       const ranked = [...handCards].sort((a, b) => b.manaValue - a.manaValue);

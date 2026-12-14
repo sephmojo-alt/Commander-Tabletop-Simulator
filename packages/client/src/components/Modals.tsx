@@ -231,7 +231,7 @@ export const DeckbuilderModal: React.FC<{
   const importAndValidate = async (drawSeven: boolean) => {
     setLoading(true);
     try {
-      const hasCmd = state.format === 'COMMANDER_4' || state.format === 'COMMANDER_1V1';
+      const hasCmd = FORMAT_RULES[state.format].hasCommander;
       const parsed = parseDecklistText(text, hasCmd);
       const { cards, legalityEntries, missing } = await fetchScryfallDeck(parsed);
       const leg = validateDeckLegality(state.format, legalityEntries);
@@ -1198,6 +1198,118 @@ export const HandChoiceModal: React.FC<{
         <div className="modal-foot">
           <button type="button" className="success" disabled={selectedIds.length !== required} onClick={confirm}>
             ✅ Confirm {meta.btn}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const ChoicePromptModal: React.FC<{
+  state: GameState;
+  prompt: Extract<EnginePrompt, { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' }>;
+  onDispatch: (a: GameAction) => void;
+  onClose: () => void;
+}> = ({ state, prompt, onDispatch, onClose }) => {
+  const player = state.players[prompt.seatIdx];
+
+  if (prompt.kind === 'MAY_TRIGGER') {
+    return (
+      <div className="modal-backdrop">
+        <div className="modal-card" style={{ maxWidth: 480 }} onClick={e => e.stopPropagation()}>
+          <div className="modal-head">
+            <h3>❓ Optional Trigger &mdash; {prompt.sourceName}</h3>
+            <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
+          </div>
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontSize: 12.5, color: '#e2e8f0', lineHeight: 1.5 }}>{prompt.text}</div>
+            <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+              Choose whether {player?.name || `Seat ${prompt.seatIdx + 1}`} uses this optional ability.
+            </div>
+          </div>
+          <div className="modal-foot">
+            <button
+              type="button"
+              onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: 'NO' })}
+            >
+              ✕ Decline
+            </button>
+            <button
+              type="button"
+              className="success"
+              onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: 'YES' })}
+            >
+              ✅ Yes, Use Ability
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (prompt.kind === 'COMMANDER_ZONE_CHOICE') {
+    return (
+      <div className="modal-backdrop">
+        <div className="modal-card" style={{ maxWidth: 480 }} onClick={e => e.stopPropagation()}>
+          <div className="modal-head">
+            <h3>👑 Commander Zone Choice (CR 903.9a)</h3>
+            <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
+          </div>
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontSize: 13, color: '#fde68a', fontWeight: 700 }}>
+              {prompt.cardName} was put into your {prompt.fromZone}.
+            </div>
+            <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.5 }}>
+              As a State-Based Action, you may return your Commander to the Command Zone (next cast adds +2 Commander Tax), or leave it in your {prompt.fromZone}.
+            </div>
+          </div>
+          <div className="modal-foot">
+            <button
+              type="button"
+              onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: 'STAY' })}
+            >
+              Keep in {prompt.fromZone}
+            </button>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: 'COMMAND' })}
+            >
+              👑 Return to Command Zone
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const canPayLife = (player?.life ?? 0) >= prompt.lifeCost;
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-card" style={{ maxWidth: 480 }} onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>⚡ Shockland &mdash; {prompt.cardName}</h3>
+          <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
+        </div>
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ fontSize: 13, color: '#e2e8f0', lineHeight: 1.5 }}>
+            As <strong>{prompt.cardName}</strong> enters the battlefield, you may pay <strong>{prompt.lifeCost} life</strong> (Life: {player?.life ?? 0} &rarr; {(player?.life ?? 0) - prompt.lifeCost}). If you don&apos;t, it enters tapped.
+          </div>
+        </div>
+        <div className="modal-foot">
+          <button
+            type="button"
+            onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: 'TAPPED' })}
+          >
+            ↪️ Enter Tapped
+          </button>
+          <button
+            type="button"
+            className="warn"
+            disabled={!canPayLife}
+            onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: 'PAY_2' })}
+          >
+            💔 Pay {prompt.lifeCost} Life (Untapped)
           </button>
         </div>
       </div>

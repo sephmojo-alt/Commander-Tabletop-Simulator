@@ -124,10 +124,12 @@ export function useGameController() {
   const startLocalGame = useCallback((opts: {
     format: GameFormat;
     players: Array<{ name: string; isAI?: boolean }>;
+    rulesMode?: 'STRICT' | 'SANDBOX';
     seed?: number;
   }) => {
     const init = createInitialGameState({
       format: opts.format,
+      rulesMode: opts.rulesMode,
       seed: opts.seed ?? Math.floor(Math.random() * 1_000_000),
       players: opts.players
     });
@@ -180,6 +182,10 @@ export function useGameController() {
         (p.kind === 'MULLIGAN_DECISION' && p.seatIdx === sIdx) ||
         (p.kind === 'HAND_CHOICE' && p.seatIdx === sIdx) ||
         (p.kind === 'SCRY_SURVEIL' && p.seatIdx === sIdx) ||
+        (p.kind === 'TUTOR_LIBRARY' && p.seatIdx === sIdx) ||
+        (p.kind === 'MAY_TRIGGER' && p.seatIdx === sIdx) ||
+        (p.kind === 'COMMANDER_ZONE_CHOICE' && p.seatIdx === sIdx) ||
+        (p.kind === 'SHOCKLAND_CHOICE' && p.seatIdx === sIdx) ||
         (p.kind === 'LEGEND_RULE' && p.seatIdx === sIdx) ||
         (p.kind === 'REPLACEMENT_CHOICE' && p.seatIdx === sIdx) ||
         (p.kind === 'ROLLBACK_VOTE' && p.requiredSeats.includes(sIdx) && !p.approvals.includes(sIdx))

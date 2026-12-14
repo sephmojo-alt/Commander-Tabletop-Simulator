@@ -1,5 +1,5 @@
 import React from 'react';
-import type { CardObject, DerivedCardState, GameAction, GameState, PlayerState, TargetRef, ZoneId } from '@mind-sculptor/engine';
+import { FORMAT_RULES, type CardObject, type DerivedCardState, type GameAction, type GameState, type PlayerState, type TargetRef, type ZoneId } from '@mind-sculptor/engine';
 
 const KW_ICON: Record<string, string> = {
   Flying: '✈️',
@@ -164,8 +164,7 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
           : null;
         const showCommandPile =
           player.zones.command.length > 0 ||
-          state.format === 'COMMANDER_4' ||
-          state.format === 'COMMANDER_1V1';
+          FORMAT_RULES[state.format].hasCommander;
 
         const cmdDmgTotal = Object.values(player.commanderDamageTaken).reduce((a, b) => a + b, 0);
 

@@ -66,8 +66,8 @@ describe('Authoritative WebSocket Server — Anti-Cheat Sanitization, Reconnect,
     spec.send({ type: 'HELLO', playerName: 'Watcher' });
     await spec.nextMsg(m => m.type === 'WELCOME');
 
-    // Alice creates room
-    p1.send({ type: 'CREATE_ROOM', name: 'Anti-Cheat Match', format: 'MODERN', seed: 1234 });
+    // Alice creates room (SANDBOX rulesMode for direct card-injection anti-cheat test)
+    p1.send({ type: 'CREATE_ROOM', name: 'Anti-Cheat Match', format: 'MODERN', rulesMode: 'SANDBOX', seed: 1234 });
     const joined1 = await p1.nextMsg(m => m.type === 'ROOM_JOINED');
     const roomId = joined1.roomId;
 
@@ -180,7 +180,7 @@ describe('Authoritative WebSocket Server — Anti-Cheat Sanitization, Reconnect,
     p3.send({ type: 'HELLO', playerName: 'DropInSpec' });
     await p3.nextMsg(m => m.type === 'WELCOME');
 
-    p1.send({ type: 'CREATE_ROOM', name: 'Invite Link Test', format: 'MODERN', turnTimerSec: 90, seed: 777 });
+    p1.send({ type: 'CREATE_ROOM', name: 'Invite Link Test', format: 'MODERN', rulesMode: 'SANDBOX', turnTimerSec: 90, seed: 777 });
     const j1 = await p1.nextMsg(m => m.type === 'ROOM_JOINED');
     expect(typeof j1.turnDeadlineMs).toBe('number');
     expect(j1.turnDeadlineMs).toBeGreaterThan(Date.now());
@@ -227,5 +227,44 @@ describe('Authoritative WebSocket Server — Anti-Cheat Sanitization, Reconnect,
 
     p1.ws.close();
     p3.ws.close();
+  });
+
+  it('enforces Strict Rules lock-down in multiplayer rooms (blocks sandbox overrides & supports Cali Commander)', async () => {
+    const port = 18794;
+    srv = createAuthoritativeServer(port);
+
+    const p1 = await connectClient(port);
+    p1.send({ type: 'HELLO', playerName: 'StrictPilot' });
+    await p1.nextMsg(m => m.type === 'WELCOME');
+
+    p1.send({ type: 'CREATE_ROOM', name: 'Cali Strict Match', format: 'CALI_COMMANDER', seed: 42 });
+    const joined = await p1.nextMsg(m => m.type === 'ROOM_JOINED');
+    expect(joined.state.format).toBe('CALI_COMMANDER');
+    expect(joined.state.rulesMode).toBe('STRICT');
+    expect(joined.state.players[0].life).toBe(30);
+
+    // Attempt sandbox cheat actions -> all blocked by authoritative server!
+    p1.send({
+      type: 'GAME_ACTION',
+      roomId: joined.roomId,
+      action: { type: 'ADJUST_LIFE', seatIdx: 0, targetSeat: 0, delta: 100 }
+    });
+    const notice1 = await p1.nextMsg(m => m.type === 'NOTICE');
+    expect(notice1.message).toContain('disabled in Strict Rules');
+
+    p1.send({
+      type: 'GAME_ACTION',
+      roomId: joined.roomId,
+      action: { type: 'SET_RULES_MODE', seatIdx: 0, mode: 'SANDBOX' }
+    });
+    const notice2 = await p1.nextMsg(m => m.type === 'NOTICE');
+    expect(notice2.message).toContain('disabled in Strict Rules');
+
+    // Canonical server state remains untouched!
+    const room = srv.rooms.get(joined.roomId)!;
+    expect(room.timeline.getState().players[0].life).toBe(30);
+    expect(room.timeline.getState().rulesMode).toBe('STRICT');
+
+    p1.ws.close();
   });
 });

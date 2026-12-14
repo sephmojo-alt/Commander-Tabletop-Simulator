@@ -105,7 +105,7 @@ describe('Upgrade 1: Activated Abilities, Planeswalkers, Fetchlands, Modal Spell
     expect(equipStatus!.canActivate).toBe(true);
     expect(equipStatus!.legalTargets.some(t => t.id === soldierId)).toBe(true);
 
-    // Activate Equip {1} targeting Soldier!
+    // Activate Equip {1} targeting Soldier -> goes onto The Stack (CR 602.2 / 702.6a)!
     state = apply(state, {
       type: 'ACTIVATE_ABILITY',
       seatIdx: 0,
@@ -115,7 +115,12 @@ describe('Upgrade 1: Activated Abilities, Planeswalkers, Fetchlands, Modal Spell
       autoTap: true
     }).state;
 
-    // Mountain auto-tapped, Soldier died to 0 toughness SBA (CR 704.5f), Skullclamp trigger queued!
+    // Equip is now on The Stack; Soldier is still alive until Equip resolves!
+    expect(state.stack.some(s => s.kind === 'ability' && s.abilityKind === 'EQUIP')).toBe(true);
+    expect(state.players[0].zones.battlefield.includes(soldierId)).toBe(true);
+
+    // Resolve Equip -> Mountain was auto-tapped, Soldier dies to 0 toughness SBA (CR 704.5f), Skullclamp trigger queued!
+    state = apply(state, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
     expect(state.players[0].zones.battlefield.includes(soldierId)).toBe(false);
     expect(state.triggerQueue.some(t => t.sourceName === 'Skullclamp')).toBe(true);
 
@@ -161,7 +166,7 @@ describe('Upgrade 1: Activated Abilities, Planeswalkers, Fetchlands, Modal Spell
     expect(fetchAb!.canActivate).toBe(true);
     expect(fetchAb!.ability.fetchSubtypes).toEqual(expect.arrayContaining(['Island', 'Swamp']));
 
-    // Crack Polluted Delta!
+    // Crack Polluted Delta -> pays 1 life, sacrifices as cost, puts Fetch ability on The Stack!
     state = apply(state, {
       type: 'ACTIVATE_ABILITY',
       seatIdx: 0,
@@ -171,6 +176,10 @@ describe('Upgrade 1: Activated Abilities, Planeswalkers, Fetchlands, Modal Spell
 
     expect(state.players[0].life).toBe(39);
     expect(state.cards[deltaId].zone).toBe('graveyard');
+    expect(state.stack.some(s => s.kind === 'ability' && s.abilityKind === 'FETCH_LAND')).toBe(true);
+
+    // Resolve Fetch ability from The Stack -> opens TUTOR_LIBRARY prompt!
+    state = apply(state, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
     const prompt = state.prompts.find(p => p.kind === 'TUTOR_LIBRARY');
     expect(prompt).toBeDefined();
     if (prompt?.kind !== 'TUTOR_LIBRARY') throw new Error('expected tutor prompt');

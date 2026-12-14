@@ -147,7 +147,9 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
           optional: trig.optional,
           fullText: trig.fullText,
           effectText: trig.effectText,
-          quickEffects: trig.quickEffects
+          quickEffects: trig.quickEffects,
+          spellEffects: trig.spellEffects,
+          targetRequirement: trig.targetRequirement
         });
       }
     }

@@ -5,6 +5,7 @@ import {
   type CardObject,
   type GameAction,
   type GameState,
+  type QueuedTrigger,
   type QuickEffectSpec,
   type StackItem,
   type TargetRef
@@ -27,6 +28,7 @@ interface RightRailProps {
   onMagnifyInspectorCard?: (card: CardObject | null) => void;
   onSelectTarget?: (target: TargetRef) => void;
   onActivateAbility?: (card: CardObject, status: ActivatableAbilityStatus) => void;
+  onStackTrigger?: (tr: QueuedTrigger) => void;
   onOpenPrompt?: (promptId: string) => void;
   onStackContext?: (e: React.MouseEvent, item: StackItem) => void;
   onHoverStack: (id: string | null) => void;
@@ -50,6 +52,7 @@ export const RightRail: React.FC<RightRailProps> = ({
   onMagnifyInspectorCard,
   onSelectTarget,
   onActivateAbility,
+  onStackTrigger,
   onOpenPrompt,
   onStackContext,
   onHoverStack,
@@ -327,6 +330,59 @@ export const RightRail: React.FC<RightRailProps> = ({
                     )}
                   </>
                 )}
+                {pr.kind === 'MAY_TRIGGER' && (
+                  <>
+                    <strong>❓ Optional Trigger ({pr.sourceName})</strong>
+                    <div className="stack-oracle">{pr.text}</div>
+                    {pr.seatIdx === activeControlSeat && (
+                      <div className="row-actions">
+                        <button type="button" className="success" onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: pr.seatIdx, promptId: pr.id, choice: 'YES' })}>
+                          ✅ Yes
+                        </button>
+                        <button type="button" onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: pr.seatIdx, promptId: pr.id, choice: 'NO' })}>
+                          ✕ Decline
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+                {pr.kind === 'COMMANDER_ZONE_CHOICE' && (
+                  <>
+                    <strong>👑 Commander Zone (CR 903.9a)</strong>
+                    <div className="stack-oracle">{pr.cardName} went to {pr.fromZone}. Return it to Command Zone?</div>
+                    {pr.seatIdx === activeControlSeat && (
+                      <div className="row-actions">
+                        <button type="button" className="primary" onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: pr.seatIdx, promptId: pr.id, choice: 'COMMAND' })}>
+                          👑 Command Zone
+                        </button>
+                        <button type="button" onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: pr.seatIdx, promptId: pr.id, choice: 'STAY' })}>
+                          Keep in {pr.fromZone}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+                {pr.kind === 'SHOCKLAND_CHOICE' && (
+                  <>
+                    <strong>⚡ Shockland ({pr.cardName})</strong>
+                    <div className="stack-oracle">Pay {pr.lifeCost} life for {pr.cardName} to enter untapped?</div>
+                    {pr.seatIdx === activeControlSeat && (
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="warn"
+                          disabled={(state.players[pr.seatIdx]?.life ?? 0) < pr.lifeCost}
+                          onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: pr.seatIdx, promptId: pr.id, choice: 'PAY_2' })}
+                        >
+                          💔 Pay {pr.lifeCost} Life
+                        </button>
+                        <button type="button" onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: pr.seatIdx, promptId: pr.id, choice: 'TAPPED' })}>
+                          ↪️ Enter Tapped
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             ))}
           </div>
@@ -353,8 +409,18 @@ export const RightRail: React.FC<RightRailProps> = ({
                   </div>
                   <div className="stack-oracle">{tr.optional ? '[May] ' : ''}{tr.fullText}</div>
                   <div className="row-actions">
-                    <button type="button" className="primary" onClick={() => onDispatch({ type: 'STACK_TRIGGER', seatIdx: tr.controllerSeat, triggerId: tr.id })}>
-                      Stack
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => {
+                        if (tr.targetRequirement && onStackTrigger) {
+                          onStackTrigger(tr);
+                        } else {
+                          onDispatch({ type: 'STACK_TRIGGER', seatIdx: tr.controllerSeat, triggerId: tr.id });
+                        }
+                      }}
+                    >
+                      {tr.targetRequirement ? '🎯 Stack & Target' : 'Stack'}
                     </button>
                     <button
                       type="button"

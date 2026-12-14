@@ -41,6 +41,31 @@ const SCRYFALL_LEGALITY_KEY: Partial<Record<GameFormat, string>> = {
   PAUPER: 'pauper'
 };
 
+// Official Cali Commander (calicommander.gg) 1v1 community-voted banlist
+export const CALI_COMMANDER_BANNED = new Set([
+  'ancestral recall',
+  'balance',
+  'black lotus',
+  'channel',
+  'erayo, soratami ascendant',
+  'fastbond',
+  'karakas',
+  'mox emerald',
+  'mox jet',
+  'mox pearl',
+  'mox ruby',
+  'mox sapphire',
+  'nadu, winged wisdom',
+  'the tabernacle at pendrell vale',
+  'time vault',
+  'time walk',
+  'tolarian academy'
+]);
+
+export const CALI_COMMANDER_BANNED_AS_COMMANDER = new Set([
+  'iona, shield of emeria'
+]);
+
 export function validateDeckLegality(format: GameFormat, entries: DeckCardEntry[]): LegalityReport {
   const rules = FORMAT_RULES[format];
   const errors: string[] = [];
@@ -94,7 +119,15 @@ export function validateDeckLegality(format: GameFormat, entries: DeckCardEntry[
       }
     }
 
-    if (legalityKey && e.legalities && e.legalities[legalityKey] && e.legalities[legalityKey] !== 'legal' && e.legalities[legalityKey] !== 'restricted') {
+    if (format === 'CALI_COMMANDER') {
+      if (CALI_COMMANDER_BANNED.has(lowName)) {
+        errors.push(`${e.name} is banned in Cali Commander.`);
+      } else if (e.isCommander && CALI_COMMANDER_BANNED_AS_COMMANDER.has(lowName)) {
+        errors.push(`${e.name} is banned as a Commander in Cali Commander (legal in the 99).`);
+      } else if (e.legalities && e.legalities.vintage === 'not_legal') {
+        errors.push(`${e.name} is not tournament-legal in Cali Commander.`);
+      }
+    } else if (legalityKey && e.legalities && e.legalities[legalityKey] && e.legalities[legalityKey] !== 'legal' && e.legalities[legalityKey] !== 'restricted') {
       errors.push(`${e.name} is ${e.legalities[legalityKey]} in ${rules.label}.`);
     }
   }

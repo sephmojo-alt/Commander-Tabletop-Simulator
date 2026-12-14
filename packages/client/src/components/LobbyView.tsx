@@ -104,6 +104,21 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                 className="success"
                 onClick={() =>
                   onLaunchLocal({
+                    format: 'CALI_COMMANDER',
+                    players: [
+                      { name: playerName || 'Pilot 1', isAI: false },
+                      { name: 'AI Opponent', isAI: true }
+                    ]
+                  })
+                }
+              >
+                Play 1v1 Cali Commander vs AI (30 Life)
+              </button>
+              <button
+                type="button"
+                className="success"
+                onClick={() =>
+                  onLaunchLocal({
                     format: 'COMMANDER_4',
                     players: [
                       { name: playerName || 'Pilot 1', isAI: false },

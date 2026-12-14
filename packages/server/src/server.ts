@@ -22,8 +22,33 @@ import {
   reduce,
   sanitizeStateForViewer,
   type GameAction,
-  type GameFormat
+  type GameFormat,
+  type RulesMode
 } from '@mind-sculptor/engine';
+
+const STRICT_BLOCKED_WS_ACTIONS = new Set<GameAction['type']>([
+  'SPAWN_SANDBOX_CARD',
+  'ADJUST_LIFE',
+  'MOVE_CARD',
+  'ADD_COUNTERS',
+  'ADD_PLAYER_COUNTERS',
+  'CREATE_TOKEN',
+  'ATTACH_CARD',
+  'TRANSFORM_CARD',
+  'ADD_MANUAL_CONTINUOUS_EFFECT',
+  'TOGGLE_CONTINUOUS_EFFECT',
+  'REMOVE_MANUAL_CONTINUOUS_EFFECT',
+  'SET_RULES_MODE',
+  'COUNTER_STACK_ITEM',
+  'RESOLVE_TOP_STACK',
+  'DRAW_CARD',
+  'UNTAP_ALL',
+  'SHUFFLE_LIBRARY',
+  'MILL_CARDS',
+  'MANUAL_SCRY_SURVEIL',
+  'DEAL_DAMAGE',
+  'TAP_CARD'
+]);
 import { createDraftPod, projectDraftForSeat, submitDraftPick, type DraftPod } from './draft.js';
 
 interface ClientSession {
@@ -324,10 +349,17 @@ export function createAuthoritativeServer(port = 8787, opts: AuthoritativeServer
         case 'CREATE_ROOM': {
           const format: GameFormat = FORMAT_RULES[msg.format as GameFormat] ? msg.format : 'MODERN';
           const rules = FORMAT_RULES[format];
+          const rulesMode: RulesMode =
+            msg.rulesMode === 'SANDBOX' || msg.rulesMode === 'STRICT'
+              ? msg.rulesMode
+              : format === 'SANDBOX'
+                ? 'SANDBOX'
+                : 'STRICT';
           const roomId = genId('RM');
           const init = createInitialGameState({
             id: roomId,
             format,
+            rulesMode,
             seed: typeof msg.seed === 'number' ? msg.seed : Date.now(),
             players: Array.from({ length: rules.maxSeats }, (_, i) => ({
               id: i === 0 ? session.id : `open_${i}`,
@@ -512,6 +544,13 @@ export function createAuthoritativeServer(port = 8787, opts: AuthoritativeServer
           }
           const action = msg.action as GameAction;
           if (!action || typeof action.type !== 'string') return;
+          if (room.timeline.getState().rulesMode === 'STRICT' && STRICT_BLOCKED_WS_ACTIONS.has(action.type)) {
+            send(ws, {
+              type: 'NOTICE',
+              message: `Action "${action.type}" is disabled in Strict Rules multiplayer rooms.`
+            });
+            return;
+          }
           // Enforce authoritative seat identity on every action!
           const authoritativeAction = { ...action, seatIdx: session.seatIdx } as GameAction;
           const res = room.timeline.dispatch(authoritativeAction);

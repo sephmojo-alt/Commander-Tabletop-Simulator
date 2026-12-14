@@ -1,0 +1,422 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createInitialGameState,
+  FORMAT_RULES,
+  getActivatableAbilities,
+  reduce,
+  validateDeckLegality,
+  type CardObject
+} from '../src/index.js';
+
+function makeCard(
+  overrides: Partial<Omit<CardObject, 'id' | 'ownerSeat' | 'controllerSeat' | 'zone' | 'timestamp'>>
+): Omit<CardObject, 'id' | 'ownerSeat' | 'controllerSeat' | 'zone' | 'timestamp'> {
+  return {
+    name: 'Test Card',
+    manaCost: '',
+    manaValue: 0,
+    typeLine: 'Artifact',
+    oracleText: '',
+    colors: [],
+    colorIdentity: [],
+    basePower: '',
+    baseToughness: '',
+    baseLoyalty: '',
+    keywords: [],
+    img: '',
+    activeFaceIndex: 0,
+    isToken: false,
+    isCommander: false,
+    tapped: false,
+    summoningSick: false,
+    faceDown: false,
+    faceDownKind: '',
+    counters: {},
+    damage: 0,
+    attachedTo: null,
+    noUntap: false,
+    ptMod: '',
+    ...overrides
+  };
+}
+
+describe('Cali Commander Format & Official Banlist (calicommander.gg)', () => {
+  it('configures 1v1, 30 life, 100-card singleton, first-player-skips-draw, 0 free mulligans', () => {
+    const rules = FORMAT_RULES.CALI_COMMANDER;
+    expect(rules.maxSeats).toBe(2);
+    expect(rules.startingLife).toBe(30);
+    expect(rules.hasCommander).toBe(true);
+    expect(rules.exactDeckSize).toBe(100);
+    expect(rules.singleton).toBe(true);
+    expect(rules.firstPlayerSkipsDraw).toBe(true);
+    expect(rules.freeMulligans).toBe(0);
+
+    const state = createInitialGameState({
+      format: 'CALI_COMMANDER',
+      players: [{ name: 'Alice' }, { name: 'Bob' }]
+    });
+    expect(state.players.length).toBe(2);
+    expect(state.players[0].life).toBe(30);
+    expect(state.players[1].life).toBe(30);
+    expect(state.rulesMode).toBe('STRICT');
+  });
+
+  it('enforces Cali Commander banlist, Iona banned-as-commander (legal in 99), and Cali unbans', () => {
+    const basic99 = Array.from({ length: 96 }, (_, i) => ({
+      name: 'Plains',
+      typeLine: 'Basic Land — Plains',
+      colorIdentity: ['W'] as Array<'W' | 'U' | 'B' | 'R' | 'G'>,
+      quantity: 1,
+      isCommander: false
+    }));
+
+    // 1. Valid Cali deck including Cali-unbanned Mana Crypt + Paradox Engine + Iona in the 99!
+    const validDeck = validateDeckLegality('CALI_COMMANDER', [
+      { name: 'Thalia, Guardian of Thraben', typeLine: 'Legendary Creature — Human Soldier', colorIdentity: ['W'], quantity: 1, isCommander: true },
+      { name: 'Mana Crypt', typeLine: 'Artifact', colorIdentity: [], quantity: 1, isCommander: false },
+      { name: 'Paradox Engine', typeLine: 'Legendary Artifact', colorIdentity: [], quantity: 1, isCommander: false },
+      { name: 'Iona, Shield of Emeria', typeLine: 'Legendary Creature — Angel', colorIdentity: ['W'], quantity: 1, isCommander: false },
+      ...basic99
+    ]);
+    expect(validDeck.valid).toBe(true);
+    expect(validDeck.errors).toEqual([]);
+
+    // 2. Iona, Shield of Emeria as Commander is BANNED in Cali Commander!
+    const ionaCmd = validateDeckLegality('CALI_COMMANDER', [
+      { name: 'Iona, Shield of Emeria', typeLine: 'Legendary Creature — Angel', colorIdentity: ['W'], quantity: 1, isCommander: true },
+      ...Array.from({ length: 99 }, () => ({
+        name: 'Plains',
+        typeLine: 'Basic Land — Plains',
+        colorIdentity: ['W'] as Array<'W' | 'U' | 'B' | 'R' | 'G'>,
+        quantity: 1,
+        isCommander: false
+      }))
+    ]);
+    expect(ionaCmd.valid).toBe(false);
+    expect(ionaCmd.errors.some(e => e.includes('Iona, Shield of Emeria') && /banned as a commander/i.test(e))).toBe(true);
+
+    // 3. Karakas & Nadu, Winged Wisdom are BANNED in Cali Commander!
+    const bannedCards = validateDeckLegality('CALI_COMMANDER', [
+      { name: 'Thalia, Guardian of Thraben', typeLine: 'Legendary Creature — Human Soldier', colorIdentity: ['W'], quantity: 1, isCommander: true },
+      { name: 'Karakas', typeLine: 'Legendary Land', colorIdentity: ['W'], quantity: 1, isCommander: false },
+      { name: 'Black Lotus', typeLine: 'Artifact', colorIdentity: [], quantity: 1, isCommander: false },
+      ...Array.from({ length: 97 }, () => ({
+        name: 'Plains',
+        typeLine: 'Basic Land — Plains',
+        colorIdentity: ['W'] as Array<'W' | 'U' | 'B' | 'R' | 'G'>,
+        quantity: 1,
+        isCommander: false
+      }))
+    ]);
+    expect(bannedCards.valid).toBe(false);
+    expect(bannedCards.errors.some(e => e.includes('Karakas'))).toBe(true);
+    expect(bannedCards.errors.some(e => e.includes('Black Lotus'))).toBe(true);
+  });
+});
+
+describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & Lifecycle', () => {
+  it('enforces land-drop limit, sorcery timing, priority ownership, and Menace blocking in STRICT mode', () => {
+    let s = createInitialGameState({
+      format: 'MODERN',
+      players: [{ name: 'Alice' }, { name: 'Bob' }]
+    });
+    expect(s.rulesMode).toBe('STRICT');
+
+    // Spawn 2 Mountains + 1 Sorcery in Seat 0 hand; 1 Menace attacker for Seat 0; 2 blockers for Seat 1
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Mountain', typeLine: 'Basic Land — Mountain' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Mountain', typeLine: 'Basic Land — Mountain' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Divination', manaCost: '{2}{U}', manaValue: 3, typeLine: 'Sorcery', oracleText: 'Draw two cards.' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Goblin Menacer', typeLine: 'Creature — Goblin', basePower: '3', baseToughness: '2', keywords: ['Menace'], oracleText: 'Menace' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield',
+      card: makeCard({ name: 'Grizzly Bears', typeLine: 'Creature — Bear', basePower: '2', baseToughness: '2' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield',
+      card: makeCard({ name: 'Runeclaw Bear', typeLine: 'Creature — Bear', basePower: '2', baseToughness: '2' })
+    }).state;
+
+    const [mtn1, mtn2, divId] = s.players[0].zones.hand;
+    const menaceId = s.players[0].zones.battlefield[0];
+    const [bear1, bear2] = s.players[1].zones.battlefield;
+
+    // 1st land drop succeeds
+    s = reduce(s, { type: 'PLAY_LAND', seatIdx: 0, cardId: mtn1 }).state;
+    expect(s.cards[mtn1].zone).toBe('battlefield');
+
+    // 2nd land drop in same turn REJECTED in STRICT mode
+    const secondLand = reduce(s, { type: 'PLAY_LAND', seatIdx: 0, cardId: mtn2 });
+    expect(secondLand.warnings.length).toBeGreaterThan(0);
+    expect(secondLand.state.cards[mtn2].zone).toBe('hand');
+
+    // Non-priority player (Seat 1) cannot PASS_PRIORITY in STRICT mode
+    const badPass = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 });
+    expect(badPass.warnings.length).toBeGreaterThan(0);
+
+    // Advance to DECLARE_ATTACKERS; cannot cast Sorcery during combat!
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // BEGIN_COMBAT
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_ATTACKERS
+    const sorcInCombat = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: divId });
+    expect(sorcInCombat.warnings.length).toBeGreaterThan(0);
+    expect(sorcInCombat.state.stack.length).toBe(0);
+
+    // Declare Menace attacker -> advance to DECLARE_BLOCKERS -> assign only 1 blocker -> blocked from leaving step!
+    s = reduce(s, { type: 'DECLARE_ATTACKER', seatIdx: 0, cardId: menaceId, targetKind: 'player', targetSeat: 1 }).state;
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_BLOCKERS
+    s = reduce(s, { type: 'DECLARE_BLOCKER', seatIdx: 1, blockerId: bear1, attackerId: menaceId }).state;
+
+    const illegalMenaceAdvance = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 });
+    expect(illegalMenaceAdvance.warnings.some(w => w.includes('Menace'))).toBe(true);
+    expect(illegalMenaceAdvance.state.step).toBe('DECLARE_BLOCKERS');
+
+    // Assign 2nd blocker -> Menace satisfied -> advancing succeeds!
+    s = reduce(s, { type: 'DECLARE_BLOCKER', seatIdx: 1, blockerId: bear2, attackerId: menaceId }).state;
+    const legalAdvance = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 });
+    expect(legalAdvance.warnings.length).toBe(0);
+    expect(legalAdvance.state.step).toBe('COMBAT_DAMAGE');
+  });
+
+  it('Equip goes onto The Stack and fizzles (CR 608.2b) if opponent Bolts the creature in response', () => {
+    let s = createInitialGameState({
+      format: 'MODERN',
+      players: [{ name: 'Alice' }, { name: 'Bob' }]
+    });
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Mountain', typeLine: 'Basic Land — Mountain', oracleText: '({T}: Add {R}.)' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Bonesplitter', manaCost: '{1}', typeLine: 'Artifact — Equipment', oracleText: 'Equipped creature gets +2/+0.\nEquip {1}' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Grizzly Bears', typeLine: 'Creature — Bear', basePower: '2', baseToughness: '2' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield',
+      card: makeCard({ name: 'Mountain', typeLine: 'Basic Land — Mountain', oracleText: '({T}: Add {R}.)' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'hand',
+      card: makeCard({ name: 'Lightning Bolt', manaCost: '{R}', manaValue: 1, typeLine: 'Instant', oracleText: 'Lightning Bolt deals 3 damage to any target.' })
+    }).state;
+
+    const eqId = s.players[0].zones.battlefield.find(id => s.cards[id].name === 'Bonesplitter')!;
+    const bearId = s.players[0].zones.battlefield.find(id => s.cards[id].name === 'Grizzly Bears')!;
+    const boltId = s.players[1].zones.hand[0];
+
+    const equipAb = getActivatableAbilities(s, 0, eqId).find(a => a.ability.kind === 'EQUIP')!;
+    s = reduce(s, {
+      type: 'ACTIVATE_ABILITY',
+      seatIdx: 0,
+      cardId: eqId,
+      abilityIdx: equipAb.ability.actIdx,
+      targets: [{ kind: 'card', id: bearId, seatIdx: 0, label: 'Grizzly Bears' }],
+      autoTap: true
+    }).state;
+    expect(s.stack.length).toBe(1);
+    expect(s.cards[eqId].attachedTo).toBeNull();
+
+    // Alice passes priority -> Bob responds with Lightning Bolt targeting Grizzly Bears!
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    expect(s.priority.holderSeat).toBe(1);
+    s = reduce(s, {
+      type: 'CAST_SPELL',
+      seatIdx: 1,
+      cardId: boltId,
+      targets: [{ kind: 'card', id: bearId, seatIdx: 0, label: 'Grizzly Bears' }],
+      autoTap: true
+    }).state;
+    expect(s.stack.length).toBe(2);
+
+    // Resolve Bolt (both pass) -> Bear dies!
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    expect(s.cards[bearId].zone).toBe('graveyard');
+    expect(s.stack.length).toBe(1);
+
+    // Resolve Equip -> fizzles cleanly, Bonesplitter stays unattached!
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(s.stack.length).toBe(0);
+    expect(s.cards[eqId].attachedTo).toBeNull();
+    expect(s.log.some(l => l.message.includes('fizzled'))).toBe(true);
+  });
+
+  it('handles Shockland pay-2-life prompt, CR 603.10a attached death trigger, MAY_TRIGGER, Aura attach/fizzle, Commander Zone Choice & Cleanup discard', () => {
+    let s = createInitialGameState({
+      format: 'CALI_COMMANDER',
+      players: [{ name: 'Alice' }, { name: 'Bob' }]
+    });
+
+    // 1. Shockland pay 2 life -> enters untapped & life drops 30 -> 28
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({
+        name: 'Watery Grave',
+        typeLine: 'Land — Island Swamp',
+        oracleText: '({T}: Add {U} or {B}.)\nAs Watery Grave enters the battlefield, you may pay 2 life. If you don\'t, it enters the battlefield tapped.'
+      })
+    }).state;
+    const wgId = s.players[0].zones.hand[0];
+    s = reduce(s, { type: 'PLAY_LAND', seatIdx: 0, cardId: wgId }).state;
+    expect(s.cards[wgId].tapped).toBe(true);
+    const shockPrompt = s.prompts.find(p => p.kind === 'SHOCKLAND_CHOICE');
+    expect(shockPrompt).toBeDefined();
+    s = reduce(s, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: shockPrompt!.id, choice: 'PAY_2' }).state;
+    expect(s.cards[wgId].tapped).toBe(false);
+    expect(s.players[0].life).toBe(28);
+
+    // 2. CR 603.10a: Murder kills a Skullclamped creature -> Skullclamp trigger still fires!
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'library',
+      card: makeCard({ name: 'Island', typeLine: 'Basic Land — Island' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'library',
+      card: makeCard({ name: 'Swamp', typeLine: 'Basic Land — Swamp' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Commander Elf', typeLine: 'Legendary Creature — Elf', basePower: '2', baseToughness: '2', isCommander: true })
+    }).state;
+    const cmdId = s.players[0].zones.battlefield.find(id => s.cards[id].name === 'Commander Elf')!;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({
+        name: 'Skullclamp',
+        typeLine: 'Artifact — Equipment',
+        oracleText: 'Equipped creature gets +1/-1.\nWhenever equipped creature dies, draw two cards.\nEquip {1}',
+        attachedTo: cmdId
+      })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Murder', manaCost: '{1}{B}{B}', manaValue: 3, typeLine: 'Instant', oracleText: 'Destroy target creature.' })
+    }).state;
+    const murderId = s.players[0].zones.hand.find(id => s.cards[id].name === 'Murder')!;
+
+    s = reduce(s, {
+      type: 'CAST_SPELL',
+      seatIdx: 0,
+      cardId: murderId,
+      targets: [{ kind: 'card', id: cmdId, seatIdx: 0, label: 'Commander Elf' }]
+    }).state;
+    s = reduce(s, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
+
+    // Commander went to GY -> COMMANDER_ZONE_CHOICE prompt AND Skullclamp trigger queued!
+    expect(s.cards[cmdId].zone).toBe('graveyard');
+    expect(s.triggerQueue.some(t => t.sourceName === 'Skullclamp')).toBe(true);
+    const cmdPrompt = s.prompts.find(p => p.kind === 'COMMANDER_ZONE_CHOICE');
+    expect(cmdPrompt).toBeDefined();
+
+    // Return Commander to Command Zone (CR 903.9a)
+    s = reduce(s, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: cmdPrompt!.id, choice: 'COMMAND' }).state;
+    expect(s.cards[cmdId].zone).toBe('command');
+
+    // In STRICT mode, cannot PASS_PRIORITY while triggerQueue has unstacked Skullclamp trigger!
+    const blockedPass = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 });
+    expect(blockedPass.warnings.some(w => w.includes('Stack waiting trigger'))).toBe(true);
+
+    // Stack & resolve Skullclamp trigger -> draws 2 cards!
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
+    expect(s.players[0].zones.hand.length).toBe(2);
+
+    // 3. Aura cast targeting a creature attaches on resolution!
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Silvercoat Lion', typeLine: 'Creature — Cat', basePower: '2', baseToughness: '2' })
+    }).state;
+    const lionId = s.players[0].zones.battlefield.find(id => s.cards[id].name === 'Silvercoat Lion')!;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Rancor', manaCost: '{G}', manaValue: 1, typeLine: 'Enchantment — Aura', oracleText: 'Enchant creature\nEnchanted creature gets +2/+0 and has trample.' })
+    }).state;
+    const rancorId = s.players[0].zones.hand.find(id => s.cards[id].name === 'Rancor')!;
+
+    // Casting Aura without target fails in STRICT mode
+    const badAura = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: rancorId });
+    expect(badAura.warnings.length).toBeGreaterThan(0);
+
+    // Casting Aura with target succeeds and attaches on resolution
+    s = reduce(s, {
+      type: 'CAST_SPELL',
+      seatIdx: 0,
+      cardId: rancorId,
+      targets: [{ kind: 'card', id: lionId, seatIdx: 0, label: 'Silvercoat Lion' }]
+    }).state;
+    s = reduce(s, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
+    expect(s.cards[rancorId].zone).toBe('battlefield');
+    expect(s.cards[rancorId].attachedTo).toBe(lionId);
+
+    // 4. Optional MAY_TRIGGER (Rhystic Study) opens Yes/No prompt and draws on YES!
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'library',
+      card: makeCard({ name: 'Plains', typeLine: 'Basic Land — Plains' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield',
+      card: makeCard({
+        name: 'Rhystic Study',
+        typeLine: 'Enchantment',
+        oracleText: 'Whenever an opponent casts a spell, you may draw a card unless that player pays {1}.'
+      })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Opt', manaCost: '{U}', manaValue: 1, typeLine: 'Instant', oracleText: 'Scry 1.\nDraw a card.' })
+    }).state;
+    const optId = s.players[0].zones.hand.find(id => s.cards[id].name === 'Opt')!;
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: optId }).state;
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state; // Resolves Rhystic Study trigger -> MAY_TRIGGER!
+    const mayPrompt = s.prompts.find(p => p.kind === 'MAY_TRIGGER');
+    expect(mayPrompt).toBeDefined();
+    s = reduce(s, { type: 'RESOLVE_PROMPT', seatIdx: 1, promptId: mayPrompt!.id, choice: 'YES' }).state;
+    expect(s.players[1].zones.hand.length).toBe(1);
+
+    // Clear Opt off stack
+    s = reduce(s, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
+    const scryP = s.prompts.find(p => p.kind === 'SCRY_SURVEIL');
+    if (scryP && scryP.kind === 'SCRY_SURVEIL') {
+      s = reduce(s, { type: 'RESOLVE_SCRY_SURVEIL', seatIdx: 0, promptId: scryP.id, topIds: scryP.cardIds, bottomIds: [], graveyardIds: [] }).state;
+    }
+
+    // 5. Cleanup max hand size (CR 514.1): fill Seat 0 hand to 9 cards, PASS_TURN pauses on CLEANUP for 2 discards!
+    while (s.players[0].zones.hand.length < 9) {
+      s = reduce(s, {
+        type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+        card: makeCard({ name: `Filler ${s.players[0].zones.hand.length}`, typeLine: 'Sorcery' })
+      }).state;
+    }
+    s = reduce(s, { type: 'PASS_TURN', seatIdx: 0 }).state;
+    expect(s.step).toBe('CLEANUP');
+    expect(s.activeSeat).toBe(0);
+    const cleanupPrompt = s.prompts.find(p => p.kind === 'HAND_CHOICE' && p.actionKind === 'discard');
+    expect(cleanupPrompt).toBeDefined();
+    if (cleanupPrompt?.kind !== 'HAND_CHOICE') throw new Error('expected cleanup discard prompt');
+    expect(cleanupPrompt.count).toBe(2);
+
+    const twoToDiscard = s.players[0].zones.hand.slice(0, 2);
+    s = reduce(s, { type: 'RESOLVE_HAND_CHOICE', seatIdx: 0, promptId: cleanupPrompt.id, cardIds: twoToDiscard }).state;
+    expect(s.players[0].zones.hand.length).toBe(7);
+
+    // Now PASS_TURN advances cleanly to Seat 1!
+    s = reduce(s, { type: 'PASS_TURN', seatIdx: 0 }).state;
+    expect(s.activeSeat).toBe(1);
+  });
+});

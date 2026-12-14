@@ -50,6 +50,7 @@ export const TURN_STEPS: readonly StepId[] = [
 export type GameFormat =
   | 'COMMANDER_4'
   | 'COMMANDER_1V1'
+  | 'CALI_COMMANDER'
   | 'MODERN'
   | 'STANDARD'
   | 'LEGACY'
@@ -57,6 +58,8 @@ export type GameFormat =
   | 'PAUPER'
   | 'LIMITED'
   | 'SANDBOX';
+
+export type RulesMode = 'STRICT' | 'SANDBOX';
 
 export interface FormatRules {
   id: GameFormat;
@@ -239,6 +242,8 @@ export interface TriggeredAbilitySpec {
   fullText: string;
   effectText: string;
   quickEffects: QuickEffectSpec[];
+  spellEffects?: SpellEffectSpec[];
+  targetRequirement?: TargetRequirementKind;
 }
 
 export type TargetRequirementKind =
@@ -432,7 +437,10 @@ export interface StackItem {
   sourceCardId?: string;
   cardId?: string; // If kind === 'spell', points to card in state.cards with zone === 'stack'
   chosenModeIdx?: number;
+  abilityKind?: ActivatedAbilitySpec['kind'];
+  fetchSubtypes?: string[];
   abilityEffects?: SpellEffectSpec[];
+  targetRequirement?: TargetRequirementKind;
   triggerKey?: string;
   oracleText: string;
   optional: boolean;
@@ -452,6 +460,8 @@ export interface QueuedTrigger {
   fullText: string;
   effectText: string;
   quickEffects: QuickEffectSpec[];
+  spellEffects?: SpellEffectSpec[];
+  targetRequirement?: TargetRequirementKind;
 }
 
 export interface AttackerDeclaration {
@@ -574,6 +584,30 @@ export type EnginePrompt =
       freeMulligans: number;
       cardsToBottom: number;
       phase: 'decide' | 'bottom';
+    }
+  | {
+      id: string;
+      kind: 'MAY_TRIGGER';
+      seatIdx: number;
+      sourceName: string;
+      text: string;
+      stackItem: StackItem;
+    }
+  | {
+      id: string;
+      kind: 'COMMANDER_ZONE_CHOICE';
+      seatIdx: number;
+      cardId: string;
+      cardName: string;
+      fromZone: 'graveyard' | 'exile';
+    }
+  | {
+      id: string;
+      kind: 'SHOCKLAND_CHOICE';
+      seatIdx: number;
+      cardId: string;
+      cardName: string;
+      lifeCost: number;
     };
 
 export interface ReplaceableEvent {
@@ -603,6 +637,7 @@ export interface GameState {
   version: 2;
   id: string;
   format: GameFormat;
+  rulesMode: RulesMode;
   rngSeed: number;
   seq: number;
   nextTimestamp: number;
@@ -677,7 +712,8 @@ export type GameAction =
   | { type: 'SPAWN_SANDBOX_CARD'; seatIdx: number; targetSeat: number; zone: ZoneId; card: Omit<CardObject, 'id' | 'ownerSeat' | 'controllerSeat' | 'zone' | 'timestamp'> }
   | { type: 'CHAT_MESSAGE'; seatIdx: number; text: string }
   | { type: 'REQUEST_ROLLBACK'; seatIdx: number; targetSeq: number; reason?: string }
-  | { type: 'VOTE_ROLLBACK'; seatIdx: number; promptId: string; approve: boolean };
+  | { type: 'VOTE_ROLLBACK'; seatIdx: number; promptId: string; approve: boolean }
+  | { type: 'SET_RULES_MODE'; seatIdx: number; mode: RulesMode };
 
 export interface ReduceResult {
   state: GameState;
