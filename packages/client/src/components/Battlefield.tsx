@@ -32,6 +32,9 @@ interface BattlefieldProps {
   onInspect: (card: CardObject) => void;
   onCardClick: (card: CardObject, seatIdx: number) => void;
   onCardContext: (e: React.MouseEvent, card: CardObject, seatIdx: number) => void;
+  onZoneContext?: (e: React.MouseEvent, seatIdx: number, zone: ZoneId) => void;
+  onPlayerContext?: (e: React.MouseEvent, seatIdx: number) => void;
+  onTableContext?: (e: React.MouseEvent, seatIdx: number) => void;
   onOpenZones: (seatIdx: number, tab: ZoneId) => void;
   onDispatch: (action: GameAction) => void;
 }
@@ -82,6 +85,9 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
   onInspect,
   onCardClick,
   onCardContext,
+  onZoneContext,
+  onPlayerContext,
+  onTableContext,
   onOpenZones,
   onDispatch
 }) => {
@@ -196,7 +202,11 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                         }
                         onCardClick(top, player.seatIdx);
                       }}
-                      onContextMenu={e => onCardContext(e, top, player.seatIdx)}
+                      onContextMenu={e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onCardContext(e, top, player.seatIdx);
+                      }}
                       title={`${d?.name || top.name} — Click to tap/act, Right-click for menu`}
                     >
                       {top.img ? (
@@ -261,6 +271,11 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
               (hasPrio ? ' has-priority' : '') +
               (player.lost ? ' is-lost' : '')
             }
+            onContextMenu={e => {
+              e.preventDefault();
+              e.stopPropagation();
+              onTableContext?.(e, player.seatIdx);
+            }}
           >
             <div
               className={`seat-header ${validTargetPlayerSeats.has(player.seatIdx) ? 'is-valid-target-header' : ''}`}
@@ -269,6 +284,11 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                 if (validTargetPlayerSeats.has(player.seatIdx) && onSelectTarget) {
                   onSelectTarget({ kind: 'player', seatIdx: player.seatIdx, label: player.name });
                 }
+              }}
+              onContextMenu={e => {
+                e.preventDefault();
+                e.stopPropagation();
+                onPlayerContext?.(e, player.seatIdx);
               }}
             >
               <div className="seat-title">
@@ -316,12 +336,11 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                   className="zone-pile is-library"
                   onClick={() => onOpenZones(player.seatIdx, 'library')}
                   onContextMenu={e => {
-                    if (isPrimary) {
-                      e.preventDefault();
-                      onDispatch({ type: 'DRAW_CARD', seatIdx: player.seatIdx, count: 1 });
-                    }
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onZoneContext?.(e, player.seatIdx, 'library');
                   }}
-                  title={isPrimary ? 'Click to search Library • Right-click to Draw 1' : 'Click to view Library'}
+                  title="Click to search Library • Right-click for Library actions (Draw, Scry, Surveil, Shuffle, Mill)"
                 >
                   <div className="zone-pile-info">
                     <span className="zone-pile-title">LIB</span>
@@ -333,10 +352,15 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                   type="button"
                   className="zone-pile is-graveyard"
                   onClick={() => onOpenZones(player.seatIdx, 'graveyard')}
+                  onContextMenu={e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onZoneContext?.(e, player.seatIdx, 'graveyard');
+                  }}
                   onMouseEnter={() => {
                     if (topGyCard) onInspect(topGyCard);
                   }}
-                  title={topGyCard ? `Graveyard (Top: ${topGyCard.name})` : 'Graveyard (Empty)'}
+                  title={topGyCard ? `Graveyard (Top: ${topGyCard.name}) • Right-click for actions` : 'Graveyard (Empty) • Right-click for actions'}
                 >
                   {topGyCard?.img && <img className="zone-pile-bg" src={topGyCard.img} alt="" />}
                   <div className="zone-pile-info">
@@ -349,10 +373,15 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                   type="button"
                   className="zone-pile is-exile"
                   onClick={() => onOpenZones(player.seatIdx, 'exile')}
+                  onContextMenu={e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onZoneContext?.(e, player.seatIdx, 'exile');
+                  }}
                   onMouseEnter={() => {
                     if (topExileCard) onInspect(topExileCard);
                   }}
-                  title={topExileCard ? `Exile (Top: ${topExileCard.name})` : 'Exile (Empty)'}
+                  title={topExileCard ? `Exile (Top: ${topExileCard.name}) • Right-click for actions` : 'Exile (Empty) • Right-click for actions'}
                 >
                   {topExileCard?.img && <img className="zone-pile-bg" src={topExileCard.img} alt="" />}
                   <div className="zone-pile-info">
@@ -366,10 +395,15 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                     type="button"
                     className="zone-pile is-command"
                     onClick={() => onOpenZones(player.seatIdx, 'command')}
+                    onContextMenu={e => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onZoneContext?.(e, player.seatIdx, 'command');
+                    }}
                     onMouseEnter={() => {
                       if (topCmdCard) onInspect(topCmdCard);
                     }}
-                    title={`Command Zone (Tax +${player.commanderTax})`}
+                    title={`Command Zone (Tax +${player.commanderTax}) • Right-click for actions`}
                   >
                     {topCmdCard?.img && <img className="zone-pile-bg" src={topCmdCard.img} alt="" />}
                     <div className="zone-pile-info">

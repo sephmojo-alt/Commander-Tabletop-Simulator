@@ -861,7 +861,10 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .ctx-menu {
   position: fixed;
   z-index: 200;
-  min-width: 195px;
+  min-width: 205px;
+  max-width: 250px;
+  max-height: min(76vh, 430px);
+  overflow-y: auto;
   background: rgba(15, 23, 42, 0.98);
   border: 1px solid #38bdf8;
   border-radius: 9px;
@@ -993,3 +996,9 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   cursor: not-allowed;
 }
 
+
+.ctx-sep {
+  height: 1px;
+  background: rgba(51, 65, 85, 0.8);
+  margin: 3px 0;
+}

@@ -1023,6 +1023,72 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       break;
     }
 
+    case 'UNTAP_ALL': {
+      const seat = action.targetSeat ?? action.seatIdx;
+      const p = state.players[seat];
+      if (!p) break;
+      let count = 0;
+      for (const cid of p.zones.battlefield) {
+        const c = state.cards[cid];
+        if (c && c.tapped && !c.noUntap) {
+          c.tapped = false;
+          count += 1;
+        }
+      }
+      appendLog(state, seat, 'action', `${p.name} untapped ${count} permanent(s).`);
+      break;
+    }
+
+    case 'SHUFFLE_LIBRARY': {
+      const seat = action.targetSeat ?? action.seatIdx;
+      const p = state.players[seat];
+      if (!p) break;
+      const shuffled = deterministicShuffle(p.zones.library, state.rngSeed);
+      p.zones.library = shuffled.items;
+      state.rngSeed = shuffled.seed;
+      appendLog(state, seat, 'action', `${p.name} shuffled their library.`);
+      break;
+    }
+
+    case 'MILL_CARDS': {
+      const seat = action.targetSeat ?? action.seatIdx;
+      const p = state.players[seat];
+      if (!p) break;
+      const n = Math.min(Math.max(1, action.count), p.zones.library.length);
+      const milledNames: string[] = [];
+      for (let i = 0; i < n; i++) {
+        const topId = p.zones.library[p.zones.library.length - 1];
+        const card = topId ? state.cards[topId] : undefined;
+        if (!card) break;
+        executeMoveCardWithReplacement(state, card, 'graveyard', events);
+        milledNames.push(card.name);
+      }
+      if (milledNames.length) {
+        appendLog(state, seat, 'action', `${p.name} milled ${milledNames.length} card(s): ${milledNames.join(', ')}.`);
+      }
+      break;
+    }
+
+    case 'MANUAL_SCRY_SURVEIL': {
+      const p = state.players[action.seatIdx];
+      if (!p || !p.zones.library.length) {
+        warnings.push('Library is empty.');
+        break;
+      }
+      const count = Math.min(Math.max(1, action.count), p.zones.library.length);
+      const topSlice = p.zones.library.slice(p.zones.library.length - count).reverse();
+      state.prompts.push({
+        id: `scry_${state.seq}_${state.nextTimestamp++}`,
+        kind: 'SCRY_SURVEIL',
+        seatIdx: action.seatIdx,
+        mode: action.mode,
+        sourceName: `${action.mode === 'surveil' ? 'Surveil' : 'Scry'} ${count}`,
+        cardIds: topSlice
+      });
+      appendLog(state, action.seatIdx, 'action', `${p.name} initiated ${action.mode} ${count}.`);
+      break;
+    }
+
     case 'PLAY_LAND': {
       const player = state.players[action.seatIdx];
       const card = state.cards[action.cardId];

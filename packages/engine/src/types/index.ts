@@ -625,6 +625,10 @@ export type GameAction =
   | { type: 'REMOVE_BLOCKER'; seatIdx: number; blockerId: string }
   | { type: 'RESOLVE_COMBAT_DAMAGE'; seatIdx: number }
   | { type: 'TAP_CARD'; seatIdx: number; cardId: string; tapped?: boolean }
+  | { type: 'UNTAP_ALL'; seatIdx: number; targetSeat?: number }
+  | { type: 'SHUFFLE_LIBRARY'; seatIdx: number; targetSeat?: number }
+  | { type: 'MILL_CARDS'; seatIdx: number; targetSeat?: number; count: number }
+  | { type: 'MANUAL_SCRY_SURVEIL'; seatIdx: number; mode: 'scry' | 'surveil'; count: number }
   | { type: 'MOVE_CARD'; seatIdx: number; cardId: string; toZone: ZoneId; position?: 'top' | 'bottom' }
   | { type: 'ADJUST_LIFE'; seatIdx: number; targetSeat: number; delta: number }
   | { type: 'DEAL_DAMAGE'; seatIdx: number; sourceSeat: number; targetKind: 'player' | 'card'; targetSeat?: number; targetCardId?: string; amount: number; isCombat?: boolean; isInfect?: boolean; isDeathtouch?: boolean; isLifelink?: boolean; isCommander?: boolean }

@@ -6,6 +6,7 @@ import {
   type GameAction,
   type GameState,
   type QuickEffectSpec,
+  type StackItem,
   type TargetRef
 } from '@mind-sculptor/engine';
 
@@ -18,6 +19,7 @@ interface RightRailProps {
   onSelectTarget?: (target: TargetRef) => void;
   onActivateAbility?: (card: CardObject, status: ActivatableAbilityStatus) => void;
   onOpenPrompt?: (promptId: string) => void;
+  onStackContext?: (e: React.MouseEvent, item: StackItem) => void;
   onHoverStack: (id: string | null) => void;
   onDispatch: (action: GameAction) => void;
   onReportBug: (card?: CardObject) => void;
@@ -32,6 +34,7 @@ export const RightRail: React.FC<RightRailProps> = ({
   onSelectTarget,
   onActivateAbility,
   onOpenPrompt,
+  onStackContext,
   onHoverStack,
   onDispatch,
   onReportBug
@@ -331,6 +334,11 @@ export const RightRail: React.FC<RightRailProps> = ({
                   style={hoveredStackId === item.id ? { borderColor: '#f59e0b' } : undefined}
                   onMouseEnter={() => onHoverStack(item.id)}
                   onMouseLeave={() => onHoverStack(null)}
+                  onContextMenu={e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onStackContext?.(e, item);
+                  }}
                   onClick={() => {
                     if (isValidStackTarget && onSelectTarget) {
                       onSelectTarget({ kind: 'stack', id: item.id, seatIdx: item.controllerSeat, label: item.name });
