@@ -52,6 +52,15 @@ export function sanitizeStateForViewer(state: GameState, viewerSeat: number | nu
   // Never leak RNG seed to clients so players cannot predict draws or shuffles!
   view.rngSeed = 0;
 
+  // Never leak opponents' stored match decklists to other seats or spectators!
+  if (view.match?.deckLists) {
+    for (const seatKey of Object.keys(view.match.deckLists)) {
+      if (viewerSeat === null || Number(seatKey) !== viewerSeat) {
+        delete view.match.deckLists[Number(seatKey)];
+      }
+    }
+  }
+
   // Reveal specific library cards ONLY to the viewer currently resolving a SCRY_SURVEIL or TUTOR_LIBRARY prompt,
   // and redact candidate card IDs from prompts addressed to other players!
   const viewerVisibleLibraryIds = new Set<string>();

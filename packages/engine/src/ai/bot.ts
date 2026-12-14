@@ -53,7 +53,24 @@ function getPotentialManaPool(state: GameState, seatIdx: number): { pool: ManaPo
  */
 export function decideNextAiAction(state: GameState, seatIdx: number): GameAction | null {
   const player = state.players[seatIdx];
-  if (!player || player.lost || state.winnerSeat !== null) return null;
+  if (!player || state.match.status === 'COMPLETE') return null;
+
+  // 0a. Respond to pending intentional draw offer
+  if (state.match.drawOffer && !state.match.drawOffer.acceptedSeats.includes(seatIdx)) {
+    const opp = state.players.find(p => p.seatIdx !== seatIdx);
+    const accept = !opp || player.life <= opp.life + 3;
+    return { type: 'RESPOND_DRAW', seatIdx, accept };
+  }
+
+  // 0b. Choose Play / Draw between games of a Bo3/Bo5 match (MTR 2.2)
+  if (state.match.status === 'BETWEEN_GAMES') {
+    if (state.match.playDrawChooserSeat === seatIdx) {
+      return { type: 'CHOOSE_PLAY_DRAW', seatIdx, play: true };
+    }
+    return null;
+  }
+
+  if (player.lost || state.winnerSeat !== null || state.gameIsDraw) return null;
 
   // 1. Always resolve any pending prompt addressed to this seat first!
   const myPrompt = state.prompts.find(p =>

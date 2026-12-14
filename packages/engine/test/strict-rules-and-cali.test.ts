@@ -389,7 +389,11 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     s = reduce(s, { type: 'RESOLVE_PROMPT', seatIdx: 1, promptId: mayPrompt!.id, choice: 'YES' }).state;
     expect(s.players[1].zones.hand.length).toBe(1);
 
-    // Clear Opt off stack
+    // Clear Opt off stack (give Seat 0 a library card so Opt doesn't deck Seat 0!)
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'library',
+      card: makeCard({ name: 'Island', typeLine: 'Basic Land — Island' })
+    }).state;
     s = reduce(s, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
     const scryP = s.prompts.find(p => p.kind === 'SCRY_SURVEIL');
     if (scryP && scryP.kind === 'SCRY_SURVEIL') {
@@ -397,10 +401,11 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     }
 
     // 5. Cleanup max hand size (CR 514.1): fill Seat 0 hand to 9 cards, PASS_TURN pauses on CLEANUP for 2 discards!
-    while (s.players[0].zones.hand.length < 9) {
+    const needFillers = Math.max(0, 9 - s.players[0].zones.hand.length);
+    for (let i = 0; i < needFillers; i++) {
       s = reduce(s, {
         type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
-        card: makeCard({ name: `Filler ${s.players[0].zones.hand.length}`, typeLine: 'Sorcery' })
+        card: makeCard({ name: `Filler ${i}`, typeLine: 'Sorcery' })
       }).state;
     }
     s = reduce(s, { type: 'PASS_TURN', seatIdx: 0 }).state;

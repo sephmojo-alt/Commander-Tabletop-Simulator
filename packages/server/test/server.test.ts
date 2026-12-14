@@ -276,4 +276,40 @@ describe('Authoritative WebSocket Server — Anti-Cheat Sanitization, Reconnect,
 
     p1.ws.close();
   });
+
+  it('runs a Best-of-3 Pioneer multiplayer match with game concession, Play/Draw selection, and Game 2 start', async () => {
+    const port = 18795;
+    srv = createAuthoritativeServer(port);
+
+    const p1 = await connectClient(port);
+    const p2 = await connectClient(port);
+    p1.send({ type: 'HELLO', playerName: 'Alice' });
+    await p1.nextMsg(m => m.type === 'WELCOME');
+    p2.send({ type: 'HELLO', playerName: 'Bob' });
+    await p2.nextMsg(m => m.type === 'WELCOME');
+
+    p1.send({ type: 'CREATE_ROOM', name: 'Pioneer Bo3', format: 'PIONEER', seed: 55 });
+    const j1 = await p1.nextMsg(m => m.type === 'ROOM_JOINED');
+    expect(j1.state.format).toBe('PIONEER');
+    expect(j1.state.match.bestOf).toBe(3);
+    expect(j1.state.match.winsNeeded).toBe(2);
+
+    p2.send({ type: 'JOIN_ROOM', roomId: j1.roomId });
+    await p2.nextMsg(m => m.type === 'ROOM_JOINED');
+
+    // Bob concedes Game 1 -> Alice leads 1-0, Bob chooses Play/Draw for Game 2!
+    p2.send({ type: 'GAME_ACTION', roomId: j1.roomId, action: { type: 'CONCEDE', seatIdx: 1, scope: 'game' } });
+    const syncBetween = await p2.nextMsg(m => m.type === 'STATE_SYNC' && m.state.match.status === 'BETWEEN_GAMES');
+    expect(syncBetween.state.match.wins[0]).toBe(1);
+    expect(syncBetween.state.match.playDrawChooserSeat).toBe(1);
+
+    // Bob chooses to be on the Play for Game 2!
+    p2.send({ type: 'GAME_ACTION', roomId: j1.roomId, action: { type: 'CHOOSE_PLAY_DRAW', seatIdx: 1, play: true } });
+    const syncG2 = await p1.nextMsg(m => m.type === 'STATE_SYNC' && m.state.match.gameNumber === 2);
+    expect(syncG2.state.match.status).toBe('IN_GAME');
+    expect(syncG2.state.activeSeat).toBe(1);
+
+    p1.ws.close();
+    p2.ws.close();
+  });
 });

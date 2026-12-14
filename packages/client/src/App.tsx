@@ -11,9 +11,9 @@ import {
   TURN_STEPS,
   type ActivatableAbilityStatus,
   type CardObject,
-  type Color,
   type GameFormat,
   type ManaType,
+  type MatchBestOf,
   type ModalSpellOption,
   type QueuedTrigger,
   type StackItem,
@@ -29,6 +29,7 @@ import {
   DeckbuilderModal,
   HandChoiceModal,
   LayersModal,
+  MatchControlModal,
   ModalSpellPickerModal,
   OpeningHandModal,
   SandboxModal,
@@ -38,7 +39,6 @@ import {
   ZoneDrawerModal
 } from './components/Modals.js';
 import { RightRail } from './components/RightRail.js';
-import { fetchScryfallCardByName } from './services/scryfall.js';
 import { isSoundEnabled, toggleSound } from './services/sound.js';
 import { useGameController } from './store/useGameController.js';
 
@@ -152,7 +152,8 @@ export const App: React.FC = () => {
     const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 360));
     setCtxMenu({ ...payload, x, y });
   };
-  const [modal, setModal] = useState<null | { kind: 'layers' | 'deck' | 'sandbox' | 'bug' | 'token'; card?: CardObject } | { kind: 'zones'; seatIdx: number; tab: ZoneId }>(null);
+  const [modal, setModal] = useState<null | { kind: 'layers' | 'deck' | 'sandbox' | 'bug' | 'token' | 'match'; card?: CardObject } | { kind: 'zones'; seatIdx: number; tab: ZoneId }>(null);
+  const [dismissedMatchKey, setDismissedMatchKey] = useState<string | null>(null);
   const [pendingCast, setPendingCast] = useState<{ card: CardObject; targets: TargetRef[]; chosenModeIdx?: number } | null>(null);
   const [pendingAbility, setPendingAbility] = useState<{ card: CardObject; abilityIdx: number; label: string; targets: TargetRef[] } | null>(null);
   const [pendingTrigger, setPendingTrigger] = useState<{ tr: QueuedTrigger; targets: TargetRef[] } | null>(null);
@@ -233,178 +234,13 @@ export const App: React.FC = () => {
     return () => window.clearInterval(id);
   }, [ctrl.turnDeadlineMs]);
 
-  // Launch helper supporting 1-click Judge Ruling Sandbox presets
-  const handleLaunchLocal = async (opts: {
+  const handleLaunchLocal = (opts: {
     format: GameFormat;
+    bestOf: MatchBestOf;
     players: Array<{ name: string; isAI?: boolean }>;
-    preset?: string;
   }) => {
+    setDismissedMatchKey(null);
     ctrl.startLocalGame(opts);
-    if (!opts.preset) return;
-
-    const spawnPresetCard = async (seat: number, name: string) => {
-      const tpl = await fetchScryfallCardByName(name);
-      if (tpl) {
-        ctrl.dispatch({ type: 'SPAWN_SANDBOX_CARD', seatIdx: seat, targetSeat: seat, zone: 'battlefield', card: tpl });
-      }
-    };
-
-    if (opts.preset === 'BLOOD_MOON_URBORG') {
-      await spawnPresetCard(0, 'Blood Moon');
-      await spawnPresetCard(0, 'Steam Vents');
-      await spawnPresetCard(1, 'Urborg, Tomb of Yawgmoth');
-      ctrl.showToast('Loaded CR 613.8 Blood Moon + Urborg preset — hover Steam Vents!');
-    } else if (opts.preset === 'SCALES_DOUBLING') {
-      await spawnPresetCard(0, 'Grizzly Bears');
-      await spawnPresetCard(0, 'Hardened Scales');
-      await spawnPresetCard(0, 'Doubling Season');
-      ctrl.showToast('Loaded CR 616.1 preset — right-click Grizzly Bears -> +1/+1 Counter!');
-    } else if (opts.preset === 'OPALESCENCE_HUMILITY') {
-      await spawnPresetCard(0, 'Opalescence');
-      await spawnPresetCard(0, 'Humility');
-      ctrl.showToast('Loaded CR 613.6 Opalescence + Humility preset — inspect Humility!');
-    } else if (opts.preset === 'PLANESWALKER_EQUIP_FETCH') {
-      const mkFallback = (overrides: {
-        name: string;
-        typeLine: string;
-        manaCost?: string;
-        manaValue?: number;
-        oracleText?: string;
-        colors?: Color[];
-        basePower?: string;
-        baseToughness?: string;
-        baseLoyalty?: string;
-        counters?: Record<string, number>;
-        isToken?: boolean;
-      }) => ({
-        manaCost: '',
-        manaValue: 0,
-        oracleText: '',
-        colors: [] as Color[],
-        colorIdentity: [] as Color[],
-        basePower: '',
-        baseToughness: '',
-        baseLoyalty: '',
-        keywords: [] as string[],
-        img: '',
-        activeFaceIndex: 0,
-        isToken: false,
-        isCommander: false,
-        tapped: false,
-        summoningSick: false,
-        faceDown: false,
-        faceDownKind: '' as const,
-        counters: {} as Record<string, number>,
-        damage: 0,
-        attachedTo: null,
-        noUntap: false,
-        ptMod: '',
-        ...overrides
-      });
-      const spawnOrFallback = async (
-        seat: number,
-        zone: ZoneId,
-        fallback: ReturnType<typeof mkFallback>
-      ) => {
-        const fetched = fallback.isToken ? null : await fetchScryfallCardByName(fallback.name);
-        const tpl = fetched
-          ? {
-              ...fetched,
-              counters: fallback.counters && Object.keys(fallback.counters).length ? fallback.counters : fetched.counters
-            }
-          : fallback;
-        ctrl.dispatch({ type: 'SPAWN_SANDBOX_CARD', seatIdx: seat, targetSeat: seat, zone, card: tpl });
-      };
-
-      // Seat 0 Library (8 cards: enough for Skullclamp + Polluted Delta + Jace 0 + Consider!)
-      await spawnOrFallback(0, 'library', mkFallback({ name: 'Forest', typeLine: 'Basic Land — Forest', oracleText: '({T}: Add {G}.)' }));
-      await spawnOrFallback(0, 'library', mkFallback({ name: 'Mountain', typeLine: 'Basic Land — Mountain', oracleText: '({T}: Add {R}.)' }));
-      await spawnOrFallback(0, 'library', mkFallback({
-        name: 'Watery Grave',
-        typeLine: 'Land — Island Swamp',
-        oracleText: '({T}: Add {U} or {B}.)\nAs Watery Grave enters the battlefield, you may pay 2 life. If you don\'t, it enters the battlefield tapped.'
-      }));
-      await spawnOrFallback(0, 'library', mkFallback({ name: 'Island', typeLine: 'Basic Land — Island', oracleText: '({T}: Add {U}.)' }));
-      await spawnOrFallback(0, 'library', mkFallback({ name: 'Counterspell', manaCost: '{U}{U}', manaValue: 2, typeLine: 'Instant', colors: ['U'], oracleText: 'Counter target spell.' }));
-      await spawnOrFallback(0, 'library', mkFallback({ name: 'Ponder', manaCost: '{U}', manaValue: 1, typeLine: 'Sorcery', colors: ['U'], oracleText: 'Look at the top three cards of your library, then put them back in any order. You may shuffle. Draw a card.' }));
-      await spawnOrFallback(0, 'library', mkFallback({ name: 'Brainstorm', manaCost: '{U}', manaValue: 1, typeLine: 'Instant', colors: ['U'], oracleText: 'Draw three cards, then put two cards from your hand on top of your library in any order.' }));
-      await spawnOrFallback(0, 'library', mkFallback({ name: 'Lightning Bolt', manaCost: '{R}', manaValue: 1, typeLine: 'Instant', colors: ['R'], oracleText: 'Lightning Bolt deals 3 damage to any target.' }));
-
-      // Seat 0 Battlefield: Jace, Skullclamp, 1/1 Soldier, Polluted Delta, Lands
-      await spawnOrFallback(0, 'battlefield', mkFallback({ name: 'Mountain', typeLine: 'Basic Land — Mountain', oracleText: '({T}: Add {R}.)' }));
-      await spawnOrFallback(0, 'battlefield', mkFallback({ name: 'Mountain', typeLine: 'Basic Land — Mountain', oracleText: '({T}: Add {R}.)' }));
-      await spawnOrFallback(0, 'battlefield', mkFallback({ name: 'Island', typeLine: 'Basic Land — Island', oracleText: '({T}: Add {U}.)' }));
-      await spawnOrFallback(0, 'battlefield', mkFallback({ name: 'Island', typeLine: 'Basic Land — Island', oracleText: '({T}: Add {U}.)' }));
-      await spawnOrFallback(0, 'battlefield', mkFallback({
-        name: 'Polluted Delta',
-        typeLine: 'Land',
-        oracleText: '{T}, Pay 1 life, Sacrifice Polluted Delta: Search your library for an Island or Swamp card, put it onto the battlefield, then shuffle.'
-      }));
-      await spawnOrFallback(0, 'battlefield', mkFallback({
-        name: 'Skullclamp',
-        manaCost: '{1}',
-        manaValue: 1,
-        typeLine: 'Artifact — Equipment',
-        oracleText: 'Equipped creature gets +1/-1.\nWhenever equipped creature dies, draw two cards.\nEquip {1}'
-      }));
-      await spawnOrFallback(0, 'battlefield', mkFallback({
-        name: 'Soldier',
-        typeLine: 'Token Creature — Soldier',
-        basePower: '1',
-        baseToughness: '1',
-        isToken: true
-      }));
-      await spawnOrFallback(0, 'battlefield', mkFallback({
-        name: 'Jace, the Mind Sculptor',
-        manaCost: '{2}{U}{U}',
-        manaValue: 4,
-        typeLine: 'Legendary Planeswalker — Jace',
-        colors: ['U'],
-        baseLoyalty: '3',
-        counters: { Loyalty: 3 },
-        oracleText: '+2: Look at the top card of target player\'s library.\n0: Draw three cards, then put two cards from your hand on top of your library in any order.\n−1: Return target creature to its owner\'s hand.\n−12: Exile all cards from target player\'s library.'
-      }));
-
-      // Seat 0 Hand: Modal Abrade + Surveil Consider
-      await spawnOrFallback(0, 'hand', mkFallback({
-        name: 'Abrade',
-        manaCost: '{1}{R}',
-        manaValue: 2,
-        typeLine: 'Instant',
-        colors: ['R'],
-        oracleText: 'Choose one —\n• Abrade deals 3 damage to target creature.\n• Destroy target artifact.'
-      }));
-      await spawnOrFallback(0, 'hand', mkFallback({
-        name: 'Consider',
-        manaCost: '{U}',
-        manaValue: 1,
-        typeLine: 'Instant',
-        colors: ['U'],
-        oracleText: 'Surveil 1.\nDraw a card.'
-      }));
-
-      // Seat 1 Library + Battlefield: Hill Giant (3/3) + Sol Ring (targets for Abrade, Jace +2, Jace -1!)
-      await spawnOrFallback(1, 'library', mkFallback({ name: 'Forest', typeLine: 'Basic Land — Forest', oracleText: '({T}: Add {G}.)' }));
-      await spawnOrFallback(1, 'library', mkFallback({ name: 'Llanowar Elves', manaCost: '{G}', manaValue: 1, typeLine: 'Creature — Elf Druid', colors: ['G'], basePower: '1', baseToughness: '1', oracleText: '{T}: Add {G}.' }));
-      await spawnOrFallback(1, 'battlefield', mkFallback({
-        name: 'Hill Giant',
-        manaCost: '{3}{R}',
-        manaValue: 4,
-        typeLine: 'Creature — Giant',
-        colors: ['R'],
-        basePower: '3',
-        baseToughness: '3'
-      }));
-      await spawnOrFallback(1, 'battlefield', mkFallback({
-        name: 'Sol Ring',
-        manaCost: '{1}',
-        manaValue: 1,
-        typeLine: 'Artifact',
-        oracleText: '{T}: Add {C}{C}.'
-      }));
-
-      ctrl.showToast('Loaded Planeswalker, Equip & Fetchland preset — inspect Skullclamp, Polluted Delta, or Jace, or cast Abrade / Consider!');
-    }
   };
 
   // Compute live workspace-wide SVG arrows (Battlefield combat + Docked Stack targets!)
@@ -1091,6 +927,24 @@ export const App: React.FC = () => {
             </span>
           )}
           <span className="badge live">Turn {state.turnNumber} &bull; {STEP_SHORT[state.step]}</span>
+          {(() => {
+            const m = state.match;
+            const scoreStr = state.players.map(p => m.wins[p.seatIdx] || 0).join('-');
+            const drawStr = m.draws > 0 ? ` (${m.draws}D)` : '';
+            const label = m.bestOf > 1
+              ? `🏆 G${m.gameNumber} Bo${m.bestOf} · ${scoreStr}${drawStr}`
+              : '🏆 Match';
+            return (
+              <button
+                type="button"
+                className={m.status !== 'IN_GAME' ? 'warn' : ''}
+                title="Open Match Scoreboard, Concede & Draw Options"
+                onClick={() => setModal({ kind: 'match' })}
+              >
+                {label}
+              </button>
+            );
+          })()}
           {timerLabel !== null && (
             <span className={`badge ${remainingSec !== null && remainingSec <= 20 ? 'warn' : 'accent'}`} title="Active Turn Timer">
               ⏱ {timerLabel}
@@ -1099,8 +953,19 @@ export const App: React.FC = () => {
           {ctrl.isSpectator && (
             <span className="badge warn">👁️ Spectating</span>
           )}
-          {state.winnerSeat !== null && (
-            <span className="badge warn">🏆 Winner: {state.players[state.winnerSeat]?.name}</span>
+          {state.match.status === 'COMPLETE' && (
+            <span className="badge warn">
+              {state.match.matchIsDraw
+                ? '🤝 Match Draw'
+                : `🏆 Match Winner: ${state.players[state.match.matchWinnerSeat ?? 0]?.name}`}
+            </span>
+          )}
+          {state.match.status === 'BETWEEN_GAMES' && (
+            <span className="badge accent">
+              {state.gameIsDraw
+                ? `🤝 G${state.match.gameNumber} Draw`
+                : `🏆 G${state.match.gameNumber}: ${state.players[state.winnerSeat ?? 0]?.name}`}
+            </span>
           )}
         </div>
 
@@ -1171,6 +1036,60 @@ export const App: React.FC = () => {
       {/* Main 2-Column Zero-Overlap Workspace */}
       <div ref={workspaceRef} className={`workspace ${railOpen ? '' : 'rail-collapsed'}`}>
         <div className="main-col">
+          {state.match.drawOffer && (() => {
+            const offer = state.match.drawOffer!;
+            const fromName = state.players[offer.fromSeat]?.name || `Seat ${offer.fromSeat + 1}`;
+            const alreadyAccepted = offer.acceptedSeats.includes(ctrl.activeControlSeat);
+            const responderSeat = !alreadyAccepted
+              ? ctrl.activeControlSeat
+              : (ctrl.mode === 'LOCAL'
+                  ? state.players.find(p => !p.isAI && !offer.acceptedSeats.includes(p.seatIdx))?.seatIdx ?? null
+                  : null);
+            return (
+              <div className="action-mode-banner" style={{ background: 'rgba(120, 53, 15, 0.92)' }}>
+                <span>
+                  🤝 {fromName} offered an intentional {offer.scope} draw.
+                  {responderSeat === null ? ' Waiting for opponent response...' : ''}
+                </span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {responderSeat !== null && (
+                    <>
+                      <button
+                        type="button"
+                        className="success"
+                        onClick={() => ctrl.dispatch({ type: 'RESPOND_DRAW', seatIdx: responderSeat, accept: true })}
+                      >
+                        ✅ Accept Draw
+                      </button>
+                      <button
+                        type="button"
+                        className="danger"
+                        onClick={() => ctrl.dispatch({ type: 'RESPOND_DRAW', seatIdx: responderSeat, accept: false })}
+                      >
+                        ✕ Decline
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          {state.match.status !== 'IN_GAME' && !modal && (
+            <div className="action-mode-banner" style={{ background: 'rgba(30, 58, 138, 0.92)' }}>
+              <span>
+                {state.match.status === 'COMPLETE'
+                  ? state.match.matchIsDraw
+                    ? '🤝 Match ended in a draw.'
+                    : `🏆 ${state.players[state.match.matchWinnerSeat ?? 0]?.name || 'Player'} won the match!`
+                  : `Game ${state.match.gameNumber} finished — ${state.players[state.match.playDrawChooserSeat ?? 0]?.name || 'Chooser'} chooses Play or Draw for Game ${state.match.gameNumber + 1}.`}
+              </span>
+              <button type="button" className="primary" onClick={() => setModal({ kind: 'match' })}>
+                Open Match Summary
+              </button>
+            </div>
+          )}
+
           {(pendingCast || pendingAbility || pendingTrigger || pendingBlockerId) && (
             <div className="action-mode-banner">
               <span>
@@ -2090,6 +2009,44 @@ export const App: React.FC = () => {
           onClose={() => setDismissedPromptIds(prev => new Set(prev).add(activeChoicePrompt.id))}
         />
       )}
+      {(() => {
+        const matchAutoKey = `${state.id}_${state.match.gameNumber}_${state.match.status}`;
+        const autoOpenMatch =
+          state.match.status !== 'IN_GAME' &&
+          !modal &&
+          dismissedMatchKey !== matchAutoKey;
+        if (modal?.kind !== 'match' && !autoOpenMatch) return null;
+        return (
+          <MatchControlModal
+            state={state}
+            activeControlSeat={ctrl.activeControlSeat}
+            isLocal={ctrl.mode === 'LOCAL'}
+            onDispatch={ctrl.dispatch}
+            onOpenDeckbuilder={() => {
+              setDismissedMatchKey(matchAutoKey);
+              setModal({ kind: 'deck' });
+            }}
+            onRematch={() => {
+              setModal(null);
+              setDismissedMatchKey(null);
+              ctrl.startLocalGame({
+                format: state.format,
+                bestOf: state.match.bestOf,
+                rulesMode: state.rulesMode,
+                players: state.players.map(p => ({ name: p.name, isAI: p.isAI }))
+              });
+            }}
+            onLeaveToLobby={() => {
+              setModal(null);
+              ctrl.leaveToLobby();
+            }}
+            onClose={() => {
+              if (modal?.kind === 'match') setModal(null);
+              if (state.match.status !== 'IN_GAME') setDismissedMatchKey(matchAutoKey);
+            }}
+          />
+        );
+      })()}
     </div>
   );
 };

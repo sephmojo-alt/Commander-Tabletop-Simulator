@@ -53,7 +53,9 @@ export type GameFormat =
   | 'CALI_COMMANDER'
   | 'MODERN'
   | 'STANDARD'
+  | 'PIONEER'
   | 'LEGACY'
+  | 'VINTAGE'
   | 'PREMODERN'
   | 'PAUPER'
   | 'LIMITED'
@@ -61,9 +63,13 @@ export type GameFormat =
 
 export type RulesMode = 'STRICT' | 'SANDBOX';
 
+export type MatchBestOf = 1 | 3 | 5;
+
 export interface FormatRules {
   id: GameFormat;
   label: string;
+  /** UI grouping for the match-creation format picker */
+  category: 'constructed60' | 'limited' | 'commander' | 'sandbox';
   maxSeats: number;
   startingLife: number;
   hasCommander: boolean;
@@ -74,6 +80,8 @@ export interface FormatRules {
   maxCopies: number;
   firstPlayerSkipsDraw: boolean;
   freeMulligans: number;
+  /** Default match length (MTR 2.3: competitive 1v1 constructed/limited are Best-of-3) */
+  defaultBestOf: MatchBestOf;
 }
 
 export interface ParsedManaCost {
@@ -633,6 +641,39 @@ export interface GameLogEntry {
   message: string;
 }
 
+export interface MatchGameResult {
+  gameNumber: number;
+  winnerSeat: number | null;
+  isDraw: boolean;
+  reason: string;
+  startingSeat: number;
+  turns: number;
+}
+
+export type CardTemplate = Omit<CardObject, 'id' | 'ownerSeat' | 'controllerSeat' | 'zone' | 'timestamp'>;
+
+export interface MatchState {
+  bestOf: MatchBestOf;
+  /** Game wins required to take the match (e.g. 2 in Bo3) */
+  winsNeeded: number;
+  /** 1-based number of the game currently being (or last) played */
+  gameNumber: number;
+  wins: Record<number, number>;
+  draws: number;
+  results: MatchGameResult[];
+  status: 'IN_GAME' | 'BETWEEN_GAMES' | 'COMPLETE';
+  matchWinnerSeat: number | null;
+  matchIsDraw: boolean;
+  /** Seat that took the first turn of the current game */
+  startingSeat: number;
+  /** Seat that chooses play/draw for the next game (MTR 2.2: loser of previous game) */
+  playDrawChooserSeat: number | null;
+  /** Pending draw offer requiring every other remaining player's acceptance */
+  drawOffer: { fromSeat: number; scope: 'game' | 'match'; acceptedSeats: number[] } | null;
+  /** Last decklist loaded per seat, used to rebuild libraries for the next game (sideboard by re-importing between games) */
+  deckLists: Record<number, CardTemplate[]>;
+}
+
 export interface GameState {
   version: 2;
   id: string;
@@ -655,7 +696,11 @@ export interface GameState {
   prompts: EnginePrompt[];
   derived: DerivedBoardState;
   log: GameLogEntry[];
+  /** Winner of the CURRENT game (null while in progress or if the game was drawn) */
   winnerSeat: number | null;
+  /** True when the current game ended in a draw */
+  gameIsDraw: boolean;
+  match: MatchState;
 }
 
 // ============================================================================
@@ -713,7 +758,11 @@ export type GameAction =
   | { type: 'CHAT_MESSAGE'; seatIdx: number; text: string }
   | { type: 'REQUEST_ROLLBACK'; seatIdx: number; targetSeq: number; reason?: string }
   | { type: 'VOTE_ROLLBACK'; seatIdx: number; promptId: string; approve: boolean }
-  | { type: 'SET_RULES_MODE'; seatIdx: number; mode: RulesMode };
+  | { type: 'SET_RULES_MODE'; seatIdx: number; mode: RulesMode }
+  | { type: 'CONCEDE'; seatIdx: number; scope: 'game' | 'match' }
+  | { type: 'OFFER_DRAW'; seatIdx: number; scope: 'game' | 'match' }
+  | { type: 'RESPOND_DRAW'; seatIdx: number; accept: boolean }
+  | { type: 'CHOOSE_PLAY_DRAW'; seatIdx: number; play: boolean };
 
 export interface ReduceResult {
   state: GameState;

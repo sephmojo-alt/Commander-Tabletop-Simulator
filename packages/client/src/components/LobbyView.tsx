@@ -1,9 +1,13 @@
 import React, { useState } from 'react';
-import { FORMAT_RULES, type GameFormat } from '@mind-sculptor/engine';
+import { FORMAT_RULES, type GameFormat, type MatchBestOf } from '@mind-sculptor/engine';
 import { getDefaultWsUrl, type LobbyRoomSummary } from '../store/useGameController.js';
 
 interface LobbyViewProps {
-  onLaunchLocal: (opts: { format: GameFormat; players: Array<{ name: string; isAI?: boolean }>; preset?: string }) => void;
+  onLaunchLocal: (opts: {
+    format: GameFormat;
+    bestOf: MatchBestOf;
+    players: Array<{ name: string; isAI?: boolean }>;
+  }) => void;
   wsConnected: boolean;
   lobbyRooms: LobbyRoomSummary[];
   isFullscreen?: boolean;
@@ -11,6 +15,13 @@ interface LobbyViewProps {
   onConnectServer: (url: string, playerName: string) => void;
   onSendServerMsg: (payload: Record<string, unknown>) => void;
 }
+
+const FORMAT_GROUPS: Array<{ label: string; category: 'constructed60' | 'limited' | 'commander' | 'sandbox' }> = [
+  { label: '60-Card Constructed (1v1)', category: 'constructed60' },
+  { label: 'Limited (1v1)', category: 'limited' },
+  { label: 'Commander', category: 'commander' },
+  { label: 'Sandbox', category: 'sandbox' }
+];
 
 export const LobbyView: React.FC<LobbyViewProps> = ({
   onLaunchLocal,
@@ -22,15 +33,24 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   onSendServerMsg
 }) => {
   const [playerName, setPlayerName] = useState('Pilot 1');
-  const [format, setFormat] = useState<GameFormat>('MODERN');
+  const [format, setFormat] = useState<GameFormat>('STANDARD');
+  const [bestOf, setBestOf] = useState<MatchBestOf>(() => FORMAT_RULES.STANDARD.defaultBestOf);
   const [wsUrl, setWsUrl] = useState(() => getDefaultWsUrl());
-  const [roomName, setRoomName] = useState('Casual Pod');
-  const [bracket, setBracket] = useState('Bracket 3 (Upgraded)');
+  const [roomName, setRoomName] = useState('Match Table');
+  const [bracket, setBracket] = useState('Competitive');
   const [turnTimerSec, setTurnTimerSec] = useState(120);
   const [filterFmt, setFilterFmt] = useState<string>('ALL');
 
   const rules = FORMAT_RULES[format];
+  const isMultiplayerPod = rules.maxSeats > 2;
+  const effectiveBestOf: MatchBestOf = isMultiplayerPod ? 1 : bestOf;
+  const aiCount = Math.max(1, rules.maxSeats - 1);
   const filteredRooms = lobbyRooms.filter(r => filterFmt === 'ALL' || r.format === filterFmt);
+
+  const handleFormatChange = (nextFormat: GameFormat) => {
+    setFormat(nextFormat);
+    setBestOf(FORMAT_RULES[nextFormat].defaultBestOf);
+  };
 
   return (
     <div className="lobby-wrap">
@@ -53,11 +73,12 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           </div>
         </div>
 
-        <div className="lobby-row">
+        {/* Unified Match Configuration Bar */}
+        <div className="lobby-row" style={{ flexWrap: 'wrap', gap: 12 }}>
           <label style={{ fontSize: 12, color: 'var(--muted)' }}>
             Player Name:
             <input
-              style={{ marginLeft: 8, width: 170 }}
+              style={{ marginLeft: 8, width: 165 }}
               value={playerName}
               onChange={e => setPlayerName(e.target.value)}
             />
@@ -65,23 +86,60 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           <label style={{ fontSize: 12, color: 'var(--muted)' }}>
             Format:
             <select
+              aria-label="Format"
               style={{ marginLeft: 8 }}
               value={format}
-              onChange={e => setFormat(e.target.value as GameFormat)}
+              onChange={e => handleFormatChange(e.target.value as GameFormat)}
             >
-              {(Object.keys(FORMAT_RULES) as GameFormat[]).map(f => (
-                <option key={f} value={f}>{FORMAT_RULES[f].label} ({FORMAT_RULES[f].startingLife} life)</option>
-              ))}
+              {FORMAT_GROUPS.map(group => {
+                const fmts = (Object.keys(FORMAT_RULES) as GameFormat[]).filter(
+                  f => FORMAT_RULES[f].category === group.category
+                );
+                if (!fmts.length) return null;
+                return (
+                  <optgroup key={group.category} label={group.label}>
+                    {fmts.map(f => {
+                      const r = FORMAT_RULES[f];
+                      return (
+                        <option key={f} value={f}>
+                          {r.label} ({r.startingLife} life{r.defaultBestOf > 1 ? `, Bo${r.defaultBestOf}` : ''})
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                );
+              })}
             </select>
           </label>
+          <label style={{ fontSize: 12, color: 'var(--muted)' }}>
+            Match:
+            <select
+              aria-label="Match Length"
+              style={{ marginLeft: 8 }}
+              value={effectiveBestOf}
+              disabled={isMultiplayerPod}
+              onChange={e => setBestOf(Number(e.target.value) as MatchBestOf)}
+            >
+              <option value={3}>Best of 3 (First to 2)</option>
+              <option value={1}>Best of 1 (Single Game)</option>
+              <option value={5}>Best of 5 (First to 3)</option>
+            </select>
+          </label>
+          <div className="lobby-row" style={{ marginLeft: 'auto' }}>
+            <span className="badge">{rules.startingLife} Life</span>
+            <span className="badge">{rules.exactDeckSize ? `${rules.exactDeckSize} Cards` : `${rules.minDeckSize}+ Cards`}</span>
+            <span className="badge accent">
+              {effectiveBestOf > 1 ? `Bo${effectiveBestOf} (First to ${Math.floor(effectiveBestOf / 2) + 1})` : 'Single Game'}
+            </span>
+          </div>
         </div>
 
         <div className="lobby-grid">
-          {/* Box 1: Instant Solo / AI / Local Play */}
+          {/* Box 1: Solo, Goldfish & AI Match */}
           <div className="lobby-box">
-            <h3>1. Solo, Goldfish &amp; Heuristic AI</h3>
+            <h3>1. Solo, Goldfish &amp; AI Match</h3>
             <p>
-              Launch instantly in-browser with the deterministic rules engine—zero server required. Test decks solo, run 1v1 against a Forge-style heuristic AI bot, or fill a 4-player Commander pod with AI opponents.
+              Launch immediately in-browser using the selected format and match structure above—zero server required. Supports Best-of-3 matches with draws, play/draw choices, and sideboarding between games.
             </p>
             <div className="lobby-btn-col">
               <button
@@ -90,52 +148,25 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                 onClick={() =>
                   onLaunchLocal({
                     format,
+                    bestOf: effectiveBestOf,
                     players: [
                       { name: playerName || 'Pilot 1', isAI: false },
-                      { name: 'AI Opponent', isAI: true }
+                      ...Array.from({ length: aiCount }, (_, idx) => ({
+                        name: aiCount === 1 ? 'AI Opponent' : `AI Seat ${idx + 2}`,
+                        isAI: true
+                      }))
                     ]
                   })
                 }
               >
-                Play 1v1 vs AI Bot ({rules.label})
-              </button>
-              <button
-                type="button"
-                className="success"
-                onClick={() =>
-                  onLaunchLocal({
-                    format: 'CALI_COMMANDER',
-                    players: [
-                      { name: playerName || 'Pilot 1', isAI: false },
-                      { name: 'AI Opponent', isAI: true }
-                    ]
-                  })
-                }
-              >
-                Play 1v1 Cali Commander vs AI (30 Life)
-              </button>
-              <button
-                type="button"
-                className="success"
-                onClick={() =>
-                  onLaunchLocal({
-                    format: 'COMMANDER_4',
-                    players: [
-                      { name: playerName || 'Pilot 1', isAI: false },
-                      { name: 'AI Seat 2', isAI: true },
-                      { name: 'AI Seat 3', isAI: true },
-                      { name: 'AI Seat 4', isAI: true }
-                    ]
-                  })
-                }
-              >
-                4-Player Commander Pod (vs 3 AI Bots)
+                Play vs AI &mdash; {rules.label} ({effectiveBestOf > 1 ? `Bo${effectiveBestOf}` : `${rules.maxSeats}P`})
               </button>
               <button
                 type="button"
                 onClick={() =>
                   onLaunchLocal({
                     format,
+                    bestOf: effectiveBestOf,
                     players: Array.from({ length: rules.maxSeats }, (_, i) => ({
                       name: i === 0 ? (playerName || 'Seat 1') : `Seat ${i + 1}`,
                       isAI: false
@@ -143,75 +174,16 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   })
                 }
               >
-                Local Multi-Seat Goldfish / Solitaire ({rules.maxSeats} seats)
+                Local Goldfish / Multi-Seat ({rules.label}, {rules.maxSeats} seats)
               </button>
             </div>
           </div>
 
-          {/* Box 2: Judge Ruling & Combo Sandbox */}
+          {/* Box 2: Authoritative WebSocket Multiplayer & Draft/Sealed */}
           <div className="lobby-box">
-            <h3>2. Rules &amp; Combo Sandbox</h3>
+            <h3>2. Multiplayer Lobbies &amp; Draft Pods</h3>
             <p>
-              Spawn any Scryfall card, edit life/counters, save/load deterministic state JSON, or test famous MTG judge interactions immediately with 1 click:
-            </p>
-            <div className="lobby-btn-col">
-              <button
-                type="button"
-                onClick={() =>
-                  onLaunchLocal({
-                    format: 'MODERN',
-                    players: [{ name: playerName || 'Seat 1' }, { name: 'Seat 2' }],
-                    preset: 'BLOOD_MOON_URBORG'
-                  })
-                }
-              >
-                Preset: Blood Moon + Urborg (CR 613.8)
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onLaunchLocal({
-                    format: 'MODERN',
-                    players: [{ name: playerName || 'Seat 1' }, { name: 'Seat 2' }],
-                    preset: 'SCALES_DOUBLING'
-                  })
-                }
-              >
-                Preset: Hardened Scales + Doubling Season (CR 616.1)
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onLaunchLocal({
-                    format: 'LEGACY',
-                    players: [{ name: playerName || 'Seat 1' }, { name: 'Seat 2' }],
-                    preset: 'OPALESCENCE_HUMILITY'
-                  })
-                }
-              >
-                Preset: Opalescence + Humility (CR 613.6)
-              </button>
-              <button
-                type="button"
-                className="primary"
-                onClick={() =>
-                  onLaunchLocal({
-                    format: 'LEGACY',
-                    players: [{ name: playerName || 'Seat 1' }, { name: 'Seat 2' }],
-                    preset: 'PLANESWALKER_EQUIP_FETCH'
-                  })
-                }
-              >
-                Preset: Planeswalker, Equip &amp; Fetchland
-              </button>
-            </div>
-          </div>
-
-          {/* Box 3: Authoritative WebSocket Multiplayer & Draft/Sealed */}
-          <div className="lobby-box">
-            <h3>3. Multiplayer Lobbies &amp; Draft Pods</h3>
-            <p>
-              Connect to the Node.js Authoritative WebSocket Server for anti-cheat hidden-info protection, reconnection tokens, AI drop-in takeover, and native Cube/Set Drafting.
+              Connect to the Authoritative WebSocket Server for strict hidden-information security, Best-of-3 matches, reconnection tokens, AI drop-in takeover, and native Cube/Set Drafting.
             </p>
             <div className="lobby-row">
               <input
@@ -239,10 +211,12 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                     placeholder="Lobby title"
                   />
                   <select value={bracket} onChange={e => setBracket(e.target.value)}>
+                    <option>Casual</option>
+                    <option>Competitive</option>
                     <option>Bracket 2 (Core)</option>
                     <option>Bracket 3 (Upgraded)</option>
                     <option>Bracket 4 (Optimized)</option>
-                    <option>cEDH / Competitive</option>
+                    <option>cEDH</option>
                   </select>
                 </div>
                 <div className="lobby-row">
@@ -254,13 +228,14 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                         type: 'CREATE_ROOM',
                         name: roomName,
                         format,
+                        bestOf: effectiveBestOf,
                         bracket,
                         turnTimerSec,
                         allowSpectators: true
                       })
                     }
                   >
-                    + Create Lobby
+                    + Create {rules.label} Lobby{effectiveBestOf > 1 ? ` (Bo${effectiveBestOf})` : ''}
                   </button>
                   <button
                     type="button"
@@ -307,6 +282,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   <div>
                     <strong>{r.name}</strong>{' '}
                     <span className="badge">{FORMAT_RULES[r.format]?.label || r.format}</span>{' '}
+                    {r.bestOf && r.bestOf > 1 && <span className="badge live">Bo{r.bestOf}</span>}{' '}
                     <span className="badge accent">{r.bracket}</span>{' '}
                     <span style={{ fontSize: 11, color: 'var(--muted)' }}>
                       {r.players.length}/{r.maxSeats} seats &bull; {r.turnTimerSec}s timer

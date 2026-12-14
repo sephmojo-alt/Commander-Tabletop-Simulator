@@ -23,6 +23,7 @@ import {
   sanitizeStateForViewer,
   type GameAction,
   type GameFormat,
+  type MatchBestOf,
   type RulesMode
 } from '@mind-sculptor/engine';
 
@@ -74,6 +75,7 @@ interface GameRoom {
   roomId: string;
   name: string;
   format: GameFormat;
+  bestOf: MatchBestOf;
   bracket: string;
   turnTimerSec: number;
   turnDeadlineMs: number | null;
@@ -213,6 +215,7 @@ export function createAuthoritativeServer(port = 8787, opts: AuthoritativeServer
       roomId: r.roomId,
       name: r.name,
       format: r.format,
+      bestOf: r.bestOf,
       bracket: r.bracket,
       turnTimerSec: r.turnTimerSec,
       maxSeats: r.maxSeats,
@@ -273,15 +276,21 @@ export function createAuthoritativeServer(port = 8787, opts: AuthoritativeServer
 
   const stepAiSeatsInRoom = (room: GameRoom) => {
     let guard = 0;
-    while (guard++ < 12) {
+    while (guard++ < 16) {
       const state = room.timeline.getState();
-      if (state.winnerSeat !== null) break;
-      const holder = state.priority.holderSeat;
-      const seatMeta = room.seats[holder];
-      if (!seatMeta || !seatMeta.isAI) break;
-      const action = decideNextAiAction(state, holder);
-      if (!action) break;
-      room.timeline.dispatch(action);
+      if (state.match.status === 'COMPLETE') break;
+
+      let acted = false;
+      for (const seatMeta of room.seats) {
+        if (!seatMeta.isAI) continue;
+        const action = decideNextAiAction(state, seatMeta.seatIdx);
+        if (action) {
+          room.timeline.dispatch(action);
+          acted = true;
+          break;
+        }
+      }
+      if (!acted) break;
     }
   };
 
@@ -348,8 +357,13 @@ export function createAuthoritativeServer(port = 8787, opts: AuthoritativeServer
         }
 
         case 'CREATE_ROOM': {
-          const format: GameFormat = FORMAT_RULES[msg.format as GameFormat] ? msg.format : 'MODERN';
+          const format: GameFormat = FORMAT_RULES[msg.format as GameFormat] ? msg.format : 'STANDARD';
           const rules = FORMAT_RULES[format];
+          const requestedBestOf: MatchBestOf =
+            msg.bestOf === 1 || msg.bestOf === 3 || msg.bestOf === 5
+              ? msg.bestOf
+              : rules.defaultBestOf;
+          const bestOf: MatchBestOf = rules.maxSeats > 2 ? 1 : requestedBestOf;
           const rulesMode: RulesMode =
             msg.rulesMode === 'SANDBOX' || msg.rulesMode === 'STRICT'
               ? msg.rulesMode
@@ -360,6 +374,7 @@ export function createAuthoritativeServer(port = 8787, opts: AuthoritativeServer
           const init = createInitialGameState({
             id: roomId,
             format,
+            bestOf,
             rulesMode,
             seed: typeof msg.seed === 'number' ? msg.seed : Date.now(),
             players: Array.from({ length: rules.maxSeats }, (_, i) => ({
@@ -381,6 +396,7 @@ export function createAuthoritativeServer(port = 8787, opts: AuthoritativeServer
             roomId,
             name: String(msg.name || `${session.name}'s Table`).slice(0, 48),
             format,
+            bestOf,
             bracket: String(msg.bracket || 'Casual'),
             turnTimerSec: turnTimerSec || 120,
             turnDeadlineMs: (turnTimerSec || 120) > 0 ? Date.now() + (turnTimerSec || 120) * 1000 : null,

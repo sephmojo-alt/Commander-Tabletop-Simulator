@@ -7,7 +7,7 @@ import { runReplacementPipeline } from './replacement.js';
 import type { CardObject, GameState } from '../types/index.js';
 
 export interface SbaEventRecord {
-  kind: 'PLAYER_LOST' | 'CREATURE_DIED' | 'PLANESWALKER_DIED' | 'AURA_UNATTACHED' | 'COUNTERS_ANNIHILATED' | 'TOKEN_CEASED' | 'LEGEND_RULE_PROMPT';
+  kind: 'PLAYER_LOST' | 'GAME_DRAW' | 'CREATURE_DIED' | 'PLANESWALKER_DIED' | 'AURA_UNATTACHED' | 'COUNTERS_ANNIHILATED' | 'TOKEN_CEASED' | 'LEGEND_RULE_PROMPT';
   seatIdx: number;
   cardId?: string;
   cardSnapshot?: CardObject;
@@ -85,11 +85,18 @@ export function runSbaLoop(state: GameState): SbaLoopResult {
       }
     }
 
-    // Check winner if <= 1 player alive in multi-player game
-    if (state.players.length > 1) {
+    // Check winner or simultaneous draw (CR 104.4a) in multi-player game
+    if (state.players.length > 1 && state.winnerSeat === null && !state.gameIsDraw) {
       const alive = state.players.filter(p => !p.lost);
-      if (alive.length === 1 && state.winnerSeat === null) {
+      if (alive.length === 1) {
         state.winnerSeat = alive[0].seatIdx;
+      } else if (alive.length === 0) {
+        state.gameIsDraw = true;
+        sbaEvents.push({
+          kind: 'GAME_DRAW',
+          seatIdx: state.activeSeat,
+          message: 'All remaining players lost simultaneously — game is a draw (CR 104.4a).'
+        });
       }
     }
 

@@ -32,6 +32,7 @@ import { runSbaLoop } from './pipeline/sba.js';
 import {
   cloneGameState,
   createEmptyManaPool,
+  createEmptyZones,
   deterministicShuffle,
   FORMAT_RULES,
   makeCardObject,
@@ -41,6 +42,7 @@ import {
 import {
   TURN_STEPS,
   type CardObject,
+  type CardTemplate,
   type GameAction,
   type GameState,
   type QueuedTrigger,
@@ -98,6 +100,252 @@ function resetPriorityToActivePlayer(state: GameState): void {
   state.priority.passedSeats = [];
 }
 
+function shouldIncrementTurnNumber(state: GameState, nextSeat: number): boolean {
+  const n = state.players.length;
+  if (n <= 1) return true;
+  const start = state.match.startingSeat;
+  const curOffset = (state.activeSeat - start + n) % n;
+  const nextOffset = (nextSeat - start + n) % n;
+  return nextOffset <= curOffset;
+}
+
+function formatMatchScore(state: GameState): string {
+  const parts = state.players.map(p => state.match.wins[p.seatIdx] || 0);
+  return state.match.draws > 0 ? `${parts.join('-')} (${state.match.draws}D)` : parts.join('-');
+}
+
+function cardObjectToTemplate(card: CardObject): CardTemplate {
+  return {
+    oracleId: card.oracleId,
+    name: card.name,
+    manaCost: card.manaCost,
+    manaValue: card.manaValue,
+    typeLine: card.typeLine,
+    oracleText: card.oracleText,
+    colors: [...card.colors],
+    colorIdentity: [...card.colorIdentity],
+    basePower: card.basePower,
+    baseToughness: card.baseToughness,
+    baseLoyalty: card.baseLoyalty,
+    keywords: [...card.keywords],
+    img: card.img,
+    faces: card.faces ? structuredClone(card.faces) : undefined,
+    activeFaceIndex: 0,
+    isToken: false,
+    isCommander: card.isCommander,
+    tapped: false,
+    summoningSick: false,
+    faceDown: false,
+    faceDownKind: '',
+    counters: {},
+    damage: 0,
+    deathtouchDamageReceived: false,
+    attachedTo: null,
+    noUntap: false,
+    ptMod: '',
+    dsl: card.dsl ? structuredClone(card.dsl) : undefined,
+    rulings: card.rulings ? [...card.rulings] : undefined,
+    legalities: card.legalities ? { ...card.legalities } : undefined
+  };
+}
+
+/**
+ * Records a completed game into `state.match` (Best-of-1 / Best-of-3 / Best-of-5),
+ * handling wins, simultaneous/intentional draws, MTR 2.2 play/draw chooser, and match completion.
+ */
+function recordGameOutcomeIfNeeded(
+  state: GameState,
+  events: ReduceResult['events'],
+  explicitReason?: string
+): void {
+  if (state.match.status !== 'IN_GAME') return;
+  if (state.winnerSeat === null && !state.gameIsDraw) return;
+
+  const gameNum = state.match.gameNumber;
+  const losingPlayer = state.players.find(p => p.lost);
+  const reason =
+    explicitReason ||
+    (state.gameIsDraw
+      ? 'Simultaneous loss (CR 104.4a)'
+      : losingPlayer?.lostReason || 'Game won');
+
+  state.match.results.push({
+    gameNumber: gameNum,
+    winnerSeat: state.winnerSeat,
+    isDraw: state.gameIsDraw,
+    reason,
+    startingSeat: state.match.startingSeat,
+    turns: state.turnNumber
+  });
+  state.match.drawOffer = null;
+  state.prompts = [];
+
+  if (state.gameIsDraw) {
+    state.match.draws += 1;
+    appendLog(state, null, 'system', `Game ${gameNum} ended in a draw (${reason}). Score: ${formatMatchScore(state)}.`);
+    events.push({ type: 'GAME_ENDED', detail: { gameNumber: gameNum, winnerSeat: null, isDraw: true, reason } });
+
+    if (state.match.bestOf <= 1) {
+      state.match.status = 'COMPLETE';
+      state.match.matchWinnerSeat = null;
+      state.match.matchIsDraw = true;
+      appendLog(state, null, 'system', `Match ended in a draw.`);
+      events.push({ type: 'MATCH_ENDED', detail: { matchWinnerSeat: null, matchIsDraw: true } });
+    } else {
+      // MTR 2.2: After a drawn game in Bo3/Bo5, neither player gets a win and the player who chose first chooses again!
+      const chooser = state.match.playDrawChooserSeat ?? state.match.startingSeat;
+      state.match.status = 'BETWEEN_GAMES';
+      state.match.playDrawChooserSeat = chooser;
+      appendLog(
+        state,
+        chooser,
+        'system',
+        `${state.players[chooser]?.name || `Seat ${chooser + 1}`} chooses Play or Draw for Game ${gameNum + 1} (first to ${state.match.winsNeeded} wins).`
+      );
+    }
+    return;
+  }
+
+  const w = state.winnerSeat!;
+  state.match.wins[w] = (state.match.wins[w] || 0) + 1;
+  const winnerName = state.players[w]?.name || `Seat ${w + 1}`;
+  events.push({ type: 'GAME_ENDED', detail: { gameNumber: gameNum, winnerSeat: w, isDraw: false, reason } });
+
+  if (state.match.wins[w] >= state.match.winsNeeded) {
+    state.match.status = 'COMPLETE';
+    state.match.matchWinnerSeat = w;
+    state.match.matchIsDraw = false;
+    appendLog(state, w, 'system', `${winnerName} won Game ${gameNum} and wins the match (${formatMatchScore(state)})!`);
+    events.push({ type: 'MATCH_ENDED', detail: { matchWinnerSeat: w, matchIsDraw: false } });
+  } else {
+    state.match.status = 'BETWEEN_GAMES';
+    // MTR 2.2: Loser of the previous game chooses Play or Draw for the next game!
+    const loserSeat = state.players.find(p => p.seatIdx !== w)?.seatIdx ?? 0;
+    state.match.playDrawChooserSeat = loserSeat;
+    appendLog(
+      state,
+      w,
+      'system',
+      `${winnerName} won Game ${gameNum} (${formatMatchScore(state)}). ${state.players[loserSeat]?.name || `Seat ${loserSeat + 1}`} chooses Play or Draw for Game ${gameNum + 1}.`
+    );
+  }
+}
+
+/**
+ * Resets the tabletop for the next game in a Best-of-3 / Best-of-5 match while preserving match score & decklists.
+ */
+function startNextMatchGame(
+  state: GameState,
+  startingSeat: number,
+  events: ReduceResult['events']
+): void {
+  const rules = FORMAT_RULES[state.format];
+
+  // Snapshot any non-token cards for seats that didn't formally run LOAD_DECK
+  const perSeatDecks: Record<number, { main: CardTemplate[]; sideboard: CardTemplate[] }> = {};
+  for (const p of state.players) {
+    const stored = state.match.deckLists[p.seatIdx];
+    if (stored && stored.length > 0) {
+      perSeatDecks[p.seatIdx] = { main: stored.map(c => structuredClone(c)), sideboard: [] };
+    } else {
+      const sbIds = new Set(p.zones.sideboard);
+      const owned = Object.values(state.cards).filter(c => c.ownerSeat === p.seatIdx && !c.isToken);
+      perSeatDecks[p.seatIdx] = {
+        main: owned.filter(c => !sbIds.has(c.id)).map(cardObjectToTemplate),
+        sideboard: owned.filter(c => sbIds.has(c.id)).map(cardObjectToTemplate)
+      };
+    }
+  }
+
+  state.match.gameNumber += 1;
+  state.match.status = 'IN_GAME';
+  state.match.startingSeat = startingSeat;
+  state.match.drawOffer = null;
+  state.winnerSeat = null;
+  state.gameIsDraw = false;
+
+  state.turnNumber = 1;
+  state.activeSeat = startingSeat;
+  state.step = 'MAIN_1';
+  state.cards = {};
+  state.stack = [];
+  state.triggerQueue = [];
+  state.prompts = [];
+  state.combat = { attackers: {}, blockers: {}, firstStrikeDealt: false, regularDamageDealt: false };
+  state.manualContinuousEffects = [];
+  state.disabledEffectIds = [];
+  state.priority.holderSeat = startingSeat;
+  state.priority.passedSeats = [];
+  state.priority.yieldedUntilEotSeats = [];
+
+  for (const p of state.players) {
+    p.life = rules.startingLife;
+    p.lost = false;
+    p.lostReason = undefined;
+    p.manaPool = createEmptyManaPool();
+    p.counters = { poison: 0, energy: 0, experience: 0, rad: 0, storm: 0 };
+    p.commanderTax = 0;
+    p.commanderDamageTaken = {};
+    p.monarch = false;
+    p.initiative = false;
+    p.landsPlayedThisTurn = 0;
+    p.maxLandsPerTurn = 1;
+    p.mulligansTaken = 0;
+    p.openingHandKept = false;
+    p.zones = createEmptyZones();
+
+    const seatDeck = perSeatDecks[p.seatIdx];
+    const libIds: string[] = [];
+    seatDeck.main.forEach((raw, idx) => {
+      const id = `c_${p.seatIdx}_g${state.match.gameNumber}_${state.seq}_${idx}`;
+      const destZone: ZoneId = raw.isCommander && rules.hasCommander ? 'command' : 'library';
+      const card = makeCardObject(id, p.seatIdx, destZone, state.nextTimestamp++, raw);
+      state.cards[id] = card;
+      if (destZone === 'command') p.zones.command.push(id);
+      else libIds.push(id);
+    });
+    seatDeck.sideboard.forEach((raw, idx) => {
+      const id = `sb_${p.seatIdx}_g${state.match.gameNumber}_${state.seq}_${idx}`;
+      const card = makeCardObject(id, p.seatIdx, 'sideboard', state.nextTimestamp++, raw);
+      state.cards[id] = card;
+      p.zones.sideboard.push(id);
+    });
+
+    if (libIds.length > 0) {
+      const shuffled = deterministicShuffle(libIds, state.rngSeed);
+      p.zones.library = shuffled.items;
+      state.rngSeed = shuffled.seed;
+
+      const drawCount = Math.min(7, p.zones.library.length);
+      for (let i = 0; i < drawCount; i++) {
+        const cid = p.zones.library.pop();
+        if (cid && state.cards[cid]) {
+          state.cards[cid].zone = 'hand';
+          p.zones.hand.push(cid);
+        }
+      }
+      state.prompts.push({
+        id: `mull_g${state.match.gameNumber}_${state.seq}_${p.seatIdx}`,
+        kind: 'MULLIGAN_DECISION',
+        seatIdx: p.seatIdx,
+        mulligansTaken: 0,
+        freeMulligans: rules.freeMulligans,
+        cardsToBottom: 0,
+        phase: 'decide'
+      });
+    }
+  }
+
+  const starterName = state.players[startingSeat]?.name || `Seat ${startingSeat + 1}`;
+  appendLog(
+    state,
+    startingSeat,
+    'system',
+    `Game ${state.match.gameNumber} started (Best of ${state.match.bestOf}, score ${formatMatchScore(state)}) — ${starterName} is on the play.`
+  );
+  events.push({ type: 'NEXT_GAME_STARTED', detail: { gameNumber: state.match.gameNumber, startingSeat } });
+}
+
 function runPostActionPipelines(
   state: GameState,
   events: ReduceResult['events']
@@ -115,6 +363,7 @@ function runPostActionPipelines(
       enqueueTriggersForEvent(state, 'LEAVES_BATTLEFIELD', ev.seatIdx, ev.cardSnapshot, undefined, ev.attachedCardIds);
     }
   }
+  recordGameOutcomeIfNeeded(state, events);
 }
 
 function executeMoveCardWithReplacement(
@@ -437,7 +686,7 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
       break;
     case 'DRAW': {
       const rules = FORMAT_RULES[state.format];
-      const skipFirstDraw = state.turnNumber === 1 && state.activeSeat === 0 && rules.firstPlayerSkipsDraw;
+      const skipFirstDraw = state.turnNumber === 1 && state.activeSeat === state.match.startingSeat && rules.firstPlayerSkipsDraw;
       if (!skipFirstDraw && activePlayer && activePlayer.zones.library.length > 0) {
         executeDrawCard(state, state.activeSeat, 1, events);
       }
@@ -514,7 +763,7 @@ function advanceToNextStep(state: GameState, events: ReduceResult['events']): vo
   if (curIdx === -1 || curIdx >= TURN_STEPS.length - 1) {
     // Advance to next player's turn!
     const nextSeat = getNextAliveSeat(state, state.activeSeat);
-    if (nextSeat <= state.activeSeat) state.turnNumber += 1;
+    if (shouldIncrementTurnNumber(state, nextSeat)) state.turnNumber += 1;
     state.activeSeat = nextSeat;
     enterStep(state, 'UNTAP', events);
     return;
@@ -1222,7 +1471,7 @@ function resolveTopOfStackInternal(state: GameState, events: ReduceResult['event
 function processSmartAutoPass(state: GameState, events: ReduceResult['events']): void {
   let guard = 0;
   while (guard++ < 20) {
-    if (state.winnerSeat !== null || state.prompts.length > 0 || state.triggerQueue.length > 0) break;
+    if (state.winnerSeat !== null || state.gameIsDraw || state.match.status !== 'IN_GAME' || state.prompts.length > 0 || state.triggerQueue.length > 0) break;
     const holder = state.priority.holderSeat;
     if (!shouldAutoPassPriority(state, holder)) break;
 
@@ -1260,6 +1509,27 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
 
   // Ensure derived board is always warm before processing the action
   state.derived = evaluateLayers(state);
+
+  // While between games or after a match is complete, block in-game actions cleanly
+  const ALLOWED_OUTSIDE_GAME = new Set<GameAction['type']>([
+    'CHOOSE_PLAY_DRAW',
+    'CONCEDE',
+    'OFFER_DRAW',
+    'RESPOND_DRAW',
+    'LOAD_DECK',
+    'CHAT_MESSAGE',
+    'REQUEST_ROLLBACK',
+    'VOTE_ROLLBACK',
+    'SET_RULES_MODE'
+  ]);
+  if (state.match.status !== 'IN_GAME' && !ALLOWED_OUTSIDE_GAME.has(action.type)) {
+    warnings.push(
+      state.match.status === 'BETWEEN_GAMES'
+        ? `Game ${state.match.gameNumber} has ended — choose Play or Draw to begin Game ${state.match.gameNumber + 1}.`
+        : `Match is complete (${formatMatchScore(state)}).`
+    );
+    return { state: prevState, events, warnings };
+  }
 
   // Strictly enforce resolving mandatory prompts (e.g. Brainstorm/Jace put-back, Discard, Scry, Tutor, Mulligan)
   // before advancing turns, passing priority, or casting new spells!
@@ -1331,9 +1601,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       }
       player.mulligansTaken = 0;
       player.openingHandKept = false;
+      state.match.deckLists[action.seatIdx] = action.cards.map(c => structuredClone(c));
       appendLog(state, action.seatIdx, 'system', `${player.name} loaded a ${action.cards.length}-card deck.`);
 
-      if (action.startOpeningHand && player.zones.library.length > 0) {
+      if (action.startOpeningHand && state.match.status === 'IN_GAME' && player.zones.library.length > 0) {
         // Remove any prior mulligan prompt for this seat
         state.prompts = state.prompts.filter(p => !(p.kind === 'MULLIGAN_DECISION' && p.seatIdx === action.seatIdx));
         const drawCount = Math.min(7, player.zones.library.length);
@@ -2286,7 +2557,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         break;
       }
       const nextSeat = getNextAliveSeat(state, state.activeSeat);
-      if (nextSeat <= state.activeSeat) state.turnNumber += 1;
+      if (shouldIncrementTurnNumber(state, nextSeat)) state.turnNumber += 1;
       state.activeSeat = nextSeat;
       enterStep(state, 'UNTAP', events);
       break;
@@ -2669,6 +2940,161 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
     case 'SET_RULES_MODE': {
       state.rulesMode = action.mode;
       appendLog(state, action.seatIdx, 'system', `Rules enforcement mode set to ${action.mode}.`);
+      break;
+    }
+
+    case 'CONCEDE': {
+      if (state.match.status === 'COMPLETE') break;
+      const player = state.players[action.seatIdx];
+      if (!player) break;
+
+      if (action.scope === 'match') {
+        const other = state.players.find(p => p.seatIdx !== action.seatIdx && !p.lost) || state.players.find(p => p.seatIdx !== action.seatIdx);
+        player.lost = true;
+        player.lostReason = 'Conceded the match';
+        if (state.match.status === 'IN_GAME') {
+          state.winnerSeat = other ? other.seatIdx : null;
+          state.match.results.push({
+            gameNumber: state.match.gameNumber,
+            winnerSeat: state.winnerSeat,
+            isDraw: false,
+            reason: `${player.name} conceded the match`,
+            startingSeat: state.match.startingSeat,
+            turns: state.turnNumber
+          });
+        }
+        if (other) {
+          state.match.wins[other.seatIdx] = Math.max(state.match.wins[other.seatIdx] || 0, state.match.winsNeeded);
+        }
+        state.match.status = 'COMPLETE';
+        state.match.matchWinnerSeat = other ? other.seatIdx : null;
+        state.match.matchIsDraw = false;
+        state.match.drawOffer = null;
+        state.prompts = [];
+        appendLog(state, action.seatIdx, 'system', `${player.name} conceded the match (${formatMatchScore(state)}).`);
+        events.push({ type: 'MATCH_ENDED', detail: { matchWinnerSeat: state.match.matchWinnerSeat, matchIsDraw: false } });
+      } else {
+        if (state.match.status !== 'IN_GAME' || player.lost) break;
+        player.lost = true;
+        player.lostReason = 'Conceded the game';
+        appendLog(state, action.seatIdx, 'system', `${player.name} conceded Game ${state.match.gameNumber}.`);
+      }
+      break;
+    }
+
+    case 'OFFER_DRAW': {
+      if (state.match.status === 'COMPLETE') break;
+      const player = state.players[action.seatIdx];
+      if (!player) break;
+      if (action.scope === 'game' && state.match.status !== 'IN_GAME') {
+        warnings.push('No game in progress — offer a Match Draw instead.');
+        return { state: prevState, events, warnings };
+      }
+      const requiredSeats =
+        state.match.status === 'IN_GAME'
+          ? state.players.filter(p => !p.lost).map(p => p.seatIdx)
+          : state.players.map(p => p.seatIdx);
+
+      state.match.drawOffer = {
+        fromSeat: action.seatIdx,
+        scope: action.scope,
+        acceptedSeats: [action.seatIdx]
+      };
+      appendLog(state, action.seatIdx, 'system', `${player.name} offered an intentional ${action.scope} draw.`);
+
+      // If solitaire / all required seats already accepted, finalize immediately
+      if (requiredSeats.every(s => state.match.drawOffer!.acceptedSeats.includes(s))) {
+        state.match.drawOffer = null;
+        if (action.scope === 'match') {
+          if (state.match.status === 'IN_GAME') {
+            state.gameIsDraw = true;
+            state.winnerSeat = null;
+            state.match.draws += 1;
+            state.match.results.push({
+              gameNumber: state.match.gameNumber,
+              winnerSeat: null,
+              isDraw: true,
+              reason: 'Intentional match draw',
+              startingSeat: state.match.startingSeat,
+              turns: state.turnNumber
+            });
+          }
+          state.match.status = 'COMPLETE';
+          state.match.matchWinnerSeat = null;
+          state.match.matchIsDraw = true;
+          state.prompts = [];
+          appendLog(state, null, 'system', `Match ended in an intentional draw.`);
+          events.push({ type: 'MATCH_ENDED', detail: { matchWinnerSeat: null, matchIsDraw: true } });
+        } else {
+          state.gameIsDraw = true;
+          state.winnerSeat = null;
+          recordGameOutcomeIfNeeded(state, events, 'Intentional game draw');
+        }
+      }
+      break;
+    }
+
+    case 'RESPOND_DRAW': {
+      const offer = state.match.drawOffer;
+      const player = state.players[action.seatIdx];
+      if (!offer || !player) break;
+      if (!action.accept) {
+        state.match.drawOffer = null;
+        appendLog(state, action.seatIdx, 'system', `${player.name} declined the ${offer.scope} draw offer.`);
+        break;
+      }
+      if (!offer.acceptedSeats.includes(action.seatIdx)) {
+        offer.acceptedSeats.push(action.seatIdx);
+      }
+      const requiredSeats =
+        state.match.status === 'IN_GAME'
+          ? state.players.filter(p => !p.lost).map(p => p.seatIdx)
+          : state.players.map(p => p.seatIdx);
+
+      if (requiredSeats.every(s => offer.acceptedSeats.includes(s))) {
+        const scope = offer.scope;
+        state.match.drawOffer = null;
+        if (scope === 'match') {
+          if (state.match.status === 'IN_GAME') {
+            state.gameIsDraw = true;
+            state.winnerSeat = null;
+            state.match.draws += 1;
+            state.match.results.push({
+              gameNumber: state.match.gameNumber,
+              winnerSeat: null,
+              isDraw: true,
+              reason: 'Intentional match draw',
+              startingSeat: state.match.startingSeat,
+              turns: state.turnNumber
+            });
+          }
+          state.match.status = 'COMPLETE';
+          state.match.matchWinnerSeat = null;
+          state.match.matchIsDraw = true;
+          state.prompts = [];
+          appendLog(state, null, 'system', `Match ended in an intentional draw (${formatMatchScore(state)}).`);
+          events.push({ type: 'MATCH_ENDED', detail: { matchWinnerSeat: null, matchIsDraw: true } });
+        } else {
+          state.gameIsDraw = true;
+          state.winnerSeat = null;
+          recordGameOutcomeIfNeeded(state, events, 'Intentional game draw');
+        }
+      }
+      break;
+    }
+
+    case 'CHOOSE_PLAY_DRAW': {
+      if (state.match.status !== 'BETWEEN_GAMES') {
+        warnings.push('Play/Draw can only be chosen between games.');
+        return { state: prevState, events, warnings };
+      }
+      if (isStrict && state.match.playDrawChooserSeat !== null && state.match.playDrawChooserSeat !== action.seatIdx) {
+        warnings.push(`Waiting on Seat ${state.match.playDrawChooserSeat + 1} to choose Play or Draw.`);
+        return { state: prevState, events, warnings };
+      }
+      const otherSeat = state.players.find(p => p.seatIdx !== action.seatIdx)?.seatIdx ?? 0;
+      const nextStartingSeat = action.play ? action.seatIdx : otherSeat;
+      startNextMatchGame(state, nextStartingSeat, events);
       break;
     }
 

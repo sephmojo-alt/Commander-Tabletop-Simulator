@@ -10,7 +10,8 @@ import {
   reduce,
   type GameAction,
   type GameFormat,
-  type GameState
+  type GameState,
+  type MatchBestOf
 } from '@mind-sculptor/engine';
 import { playSound } from '../services/sound.js';
 
@@ -20,6 +21,7 @@ export interface LobbyRoomSummary {
   roomId: string;
   name: string;
   format: GameFormat;
+  bestOf?: MatchBestOf;
   bracket: string;
   turnTimerSec: number;
   players: Array<{ seatIdx: number; name: string; connected: boolean; isAI: boolean }>;
@@ -124,11 +126,13 @@ export function useGameController() {
   const startLocalGame = useCallback((opts: {
     format: GameFormat;
     players: Array<{ name: string; isAI?: boolean }>;
+    bestOf?: MatchBestOf;
     rulesMode?: 'STRICT' | 'SANDBOX';
     seed?: number;
   }) => {
     const init = createInitialGameState({
       format: opts.format,
+      bestOf: opts.bestOf,
       rulesMode: opts.rulesMode,
       seed: opts.seed ?? Math.floor(Math.random() * 1_000_000),
       players: opts.players
@@ -170,14 +174,26 @@ export function useGameController() {
     return { initialState: gameState, actions: [] };
   }, [gameState]);
 
-  // Automatic AI Bot turn driver in Local Mode!
+  // Automatic AI Bot turn driver in Local Mode (handles gameplay, draw offers, and Bo3 play/draw choices)!
   useEffect(() => {
-    if (mode !== 'LOCAL' || screen !== 'table' || !gameState || gameState.winnerSeat !== null) return;
-    const aiSeats = gameState.players.filter(p => p.isAI && !p.lost).map(p => p.seatIdx);
+    if (mode !== 'LOCAL' || screen !== 'table' || !gameState || gameState.match.status === 'COMPLETE') return;
+    const aiSeats = gameState.players.filter(p => p.isAI).map(p => p.seatIdx);
     if (!aiSeats.length) return;
 
     let actingAiSeat: number | null = null;
     for (const sIdx of aiSeats) {
+      if (gameState.match.drawOffer && !gameState.match.drawOffer.acceptedSeats.includes(sIdx)) {
+        actingAiSeat = sIdx;
+        break;
+      }
+      if (gameState.match.status === 'BETWEEN_GAMES') {
+        if (gameState.match.playDrawChooserSeat === sIdx) {
+          actingAiSeat = sIdx;
+          break;
+        }
+        continue;
+      }
+      if (gameState.players[sIdx]?.lost || gameState.winnerSeat !== null || gameState.gameIsDraw) continue;
       const hasPrompt = gameState.prompts.some(p =>
         (p.kind === 'MULLIGAN_DECISION' && p.seatIdx === sIdx) ||
         (p.kind === 'HAND_CHOICE' && p.seatIdx === sIdx) ||

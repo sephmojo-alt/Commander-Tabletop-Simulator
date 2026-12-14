@@ -8,6 +8,8 @@ import type {
   GameFormat,
   GameState,
   ManaPool,
+  MatchBestOf,
+  MatchState,
   ParsedManaCost,
   PlayerState,
   RulesMode,
@@ -16,117 +18,34 @@ import type {
   ZoneId
 } from './types/index.js';
 
+const constructed60 = (id: GameFormat, label: string): FormatRules => ({
+  id,
+  label,
+  category: 'constructed60',
+  maxSeats: 2,
+  startingLife: 20,
+  hasCommander: false,
+  hasSideboard: true,
+  minDeckSize: 60,
+  singleton: false,
+  maxCopies: 4,
+  firstPlayerSkipsDraw: true,
+  freeMulligans: 0,
+  defaultBestOf: 3
+});
+
 export const FORMAT_RULES: Record<GameFormat, FormatRules> = {
-  COMMANDER_4: {
-    id: 'COMMANDER_4',
-    label: 'Commander (4-Pod)',
-    maxSeats: 4,
-    startingLife: 40,
-    hasCommander: true,
-    hasSideboard: false,
-    minDeckSize: 100,
-    exactDeckSize: 100,
-    singleton: true,
-    maxCopies: 1,
-    firstPlayerSkipsDraw: false,
-    freeMulligans: 1
-  },
-  COMMANDER_1V1: {
-    id: 'COMMANDER_1V1',
-    label: 'Commander 1v1',
-    maxSeats: 2,
-    startingLife: 30,
-    hasCommander: true,
-    hasSideboard: false,
-    minDeckSize: 100,
-    exactDeckSize: 100,
-    singleton: true,
-    maxCopies: 1,
-    firstPlayerSkipsDraw: true,
-    freeMulligans: 0
-  },
-  CALI_COMMANDER: {
-    id: 'CALI_COMMANDER',
-    label: 'Cali Commander (1v1)',
-    maxSeats: 2,
-    startingLife: 30,
-    hasCommander: true,
-    hasSideboard: false,
-    minDeckSize: 100,
-    exactDeckSize: 100,
-    singleton: true,
-    maxCopies: 1,
-    firstPlayerSkipsDraw: true,
-    freeMulligans: 0
-  },
-  MODERN: {
-    id: 'MODERN',
-    label: 'Modern',
-    maxSeats: 2,
-    startingLife: 20,
-    hasCommander: false,
-    hasSideboard: true,
-    minDeckSize: 60,
-    singleton: false,
-    maxCopies: 4,
-    firstPlayerSkipsDraw: true,
-    freeMulligans: 0
-  },
-  STANDARD: {
-    id: 'STANDARD',
-    label: 'Standard',
-    maxSeats: 2,
-    startingLife: 20,
-    hasCommander: false,
-    hasSideboard: true,
-    minDeckSize: 60,
-    singleton: false,
-    maxCopies: 4,
-    firstPlayerSkipsDraw: true,
-    freeMulligans: 0
-  },
-  LEGACY: {
-    id: 'LEGACY',
-    label: 'Legacy',
-    maxSeats: 2,
-    startingLife: 20,
-    hasCommander: false,
-    hasSideboard: true,
-    minDeckSize: 60,
-    singleton: false,
-    maxCopies: 4,
-    firstPlayerSkipsDraw: true,
-    freeMulligans: 0
-  },
-  PREMODERN: {
-    id: 'PREMODERN',
-    label: 'Premodern',
-    maxSeats: 2,
-    startingLife: 20,
-    hasCommander: false,
-    hasSideboard: true,
-    minDeckSize: 60,
-    singleton: false,
-    maxCopies: 4,
-    firstPlayerSkipsDraw: true,
-    freeMulligans: 0
-  },
-  PAUPER: {
-    id: 'PAUPER',
-    label: 'Pauper',
-    maxSeats: 2,
-    startingLife: 20,
-    hasCommander: false,
-    hasSideboard: true,
-    minDeckSize: 60,
-    singleton: false,
-    maxCopies: 4,
-    firstPlayerSkipsDraw: true,
-    freeMulligans: 0
-  },
+  STANDARD: constructed60('STANDARD', 'Standard'),
+  PIONEER: constructed60('PIONEER', 'Pioneer'),
+  MODERN: constructed60('MODERN', 'Modern'),
+  LEGACY: constructed60('LEGACY', 'Legacy'),
+  VINTAGE: constructed60('VINTAGE', 'Vintage'),
+  PREMODERN: constructed60('PREMODERN', 'Premodern'),
+  PAUPER: constructed60('PAUPER', 'Pauper'),
   LIMITED: {
     id: 'LIMITED',
     label: 'Draft / Sealed',
+    category: 'limited',
     maxSeats: 2,
     startingLife: 20,
     hasCommander: false,
@@ -135,11 +54,61 @@ export const FORMAT_RULES: Record<GameFormat, FormatRules> = {
     singleton: false,
     maxCopies: 99,
     firstPlayerSkipsDraw: true,
-    freeMulligans: 0
+    freeMulligans: 0,
+    defaultBestOf: 3
+  },
+  COMMANDER_4: {
+    id: 'COMMANDER_4',
+    label: 'Commander (4-Pod)',
+    category: 'commander',
+    maxSeats: 4,
+    startingLife: 40,
+    hasCommander: true,
+    hasSideboard: false,
+    minDeckSize: 100,
+    exactDeckSize: 100,
+    singleton: true,
+    maxCopies: 1,
+    firstPlayerSkipsDraw: false,
+    freeMulligans: 1,
+    defaultBestOf: 1
+  },
+  COMMANDER_1V1: {
+    id: 'COMMANDER_1V1',
+    label: 'Commander 1v1',
+    category: 'commander',
+    maxSeats: 2,
+    startingLife: 30,
+    hasCommander: true,
+    hasSideboard: false,
+    minDeckSize: 100,
+    exactDeckSize: 100,
+    singleton: true,
+    maxCopies: 1,
+    firstPlayerSkipsDraw: true,
+    freeMulligans: 0,
+    defaultBestOf: 1
+  },
+  CALI_COMMANDER: {
+    id: 'CALI_COMMANDER',
+    label: 'Cali Commander (1v1)',
+    category: 'commander',
+    maxSeats: 2,
+    startingLife: 30,
+    hasCommander: true,
+    hasSideboard: false,
+    minDeckSize: 100,
+    exactDeckSize: 100,
+    singleton: true,
+    maxCopies: 1,
+    firstPlayerSkipsDraw: true,
+    freeMulligans: 0,
+    defaultBestOf: 1
   },
   SANDBOX: {
     id: 'SANDBOX',
     label: 'Sandbox / Goldfish',
+    category: 'sandbox',
     maxSeats: 4,
     startingLife: 40,
     hasCommander: true,
@@ -148,9 +117,28 @@ export const FORMAT_RULES: Record<GameFormat, FormatRules> = {
     singleton: false,
     maxCopies: 99,
     firstPlayerSkipsDraw: false,
-    freeMulligans: 1
+    freeMulligans: 1,
+    defaultBestOf: 1
   }
 };
+
+export function createMatchState(bestOf: MatchBestOf, startingSeat = 0): MatchState {
+  return {
+    bestOf,
+    winsNeeded: Math.floor(bestOf / 2) + 1,
+    gameNumber: 1,
+    wins: {},
+    draws: 0,
+    results: [],
+    status: 'IN_GAME',
+    matchWinnerSeat: null,
+    matchIsDraw: false,
+    startingSeat,
+    playDrawChooserSeat: null,
+    drawOffer: null,
+    deckLists: {}
+  };
+}
 
 export function createEmptyManaPool(): ManaPool {
   return { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 };
@@ -282,12 +270,16 @@ export interface CreateGameOptions {
   id?: string;
   format?: GameFormat;
   rulesMode?: RulesMode;
+  /** Match length; defaults to the format's defaultBestOf (Bo3 for 60-card 1v1 & Limited) */
+  bestOf?: MatchBestOf;
+  /** Seat taking the first turn of Game 1 */
+  startingSeat?: number;
   seed?: number;
   players?: Array<{ id?: string; name: string; isAI?: boolean }>;
 }
 
 export function createInitialGameState(opts: CreateGameOptions = {}): GameState {
-  const format = opts.format || 'MODERN';
+  const format = opts.format || 'STANDARD';
   const rulesMode: RulesMode = opts.rulesMode || (format === 'SANDBOX' ? 'SANDBOX' : 'STRICT');
   const rules = FORMAT_RULES[format];
   const playerInputs = opts.players && opts.players.length
@@ -327,6 +319,11 @@ export function createInitialGameState(opts: CreateGameOptions = {}): GameState 
     yieldedTriggerKeys[p.seatIdx] = [];
   });
 
+  // Multiplayer pods (3+ seats) are always single games
+  const requestedBestOf: MatchBestOf = opts.bestOf ?? rules.defaultBestOf;
+  const bestOf: MatchBestOf = players.length > 2 ? 1 : requestedBestOf;
+  const startingSeat = Math.min(Math.max(0, opts.startingSeat ?? 0), players.length - 1);
+
   return {
     version: 2,
     id: opts.id || 'game_1',
@@ -336,7 +333,7 @@ export function createInitialGameState(opts: CreateGameOptions = {}): GameState 
     seq: 0,
     nextTimestamp: 1,
     turnNumber: 1,
-    activeSeat: 0,
+    activeSeat: startingSeat,
     step: 'MAIN_1',
     players,
     cards: {},
@@ -349,7 +346,7 @@ export function createInitialGameState(opts: CreateGameOptions = {}): GameState 
       regularDamageDealt: false
     },
     priority: {
-      holderSeat: 0,
+      holderSeat: startingSeat,
       passedSeats: [],
       yieldedUntilEotSeats: [],
       yieldedTriggerKeys,
@@ -369,10 +366,12 @@ export function createInitialGameState(opts: CreateGameOptions = {}): GameState 
         timestamp: 0,
         seatIdx: null,
         kind: 'system',
-        message: `Game initialized (${rules.label}, ${rules.startingLife} life).`
+        message: `Game initialized (${rules.label}, ${rules.startingLife} life${bestOf > 1 ? `, Best-of-${bestOf} match` : ''}).`
       }
     ],
-    winnerSeat: null
+    winnerSeat: null,
+    gameIsDraw: false,
+    match: createMatchState(bestOf, startingSeat)
   };
 }
 

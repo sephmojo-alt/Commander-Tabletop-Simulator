@@ -236,7 +236,8 @@ export const DeckbuilderModal: React.FC<{
       const { cards, legalityEntries, missing } = await fetchScryfallDeck(parsed);
       const leg = validateDeckLegality(state.format, legalityEntries);
       setReport(leg);
-      onDispatch({ type: 'LOAD_DECK', seatIdx, cards, shuffle: true, startOpeningHand: drawSeven });
+      const drawOpening = drawSeven && state.match.status === 'IN_GAME';
+      onDispatch({ type: 'LOAD_DECK', seatIdx, cards, shuffle: true, startOpeningHand: drawOpening });
       onToast(`Loaded ${cards.length} cards to Seat ${seatIdx + 1}${missing.length ? ` (${missing.length} proxy)` : ''}.`);
       if (leg.valid || drawSeven) onClose();
     } finally {
@@ -271,7 +272,11 @@ export const DeckbuilderModal: React.FC<{
         <div className="modal-foot">
           <button type="button" onClick={onClose}>Cancel</button>
           <button type="button" className="primary" disabled={loading} onClick={() => importAndValidate(true)}>
-            {loading ? 'Fetching Scryfall...' : 'Import & Opening Hand (7)'}
+            {loading
+              ? 'Fetching Scryfall...'
+              : state.match.status === 'BETWEEN_GAMES'
+                ? `Save Deck for Game ${state.match.gameNumber + 1}`
+                : 'Import & Opening Hand (7)'}
           </button>
         </div>
       </div>
@@ -1311,6 +1316,211 @@ export const ChoicePromptModal: React.FC<{
           >
             💔 Pay {prompt.lifeCost} Life (Untapped)
           </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const MatchControlModal: React.FC<{
+  state: GameState;
+  activeControlSeat: number;
+  isLocal: boolean;
+  onDispatch: (a: GameAction) => void;
+  onOpenDeckbuilder: () => void;
+  onRematch: () => void;
+  onLeaveToLobby: () => void;
+  onClose: () => void;
+}> = ({
+  state,
+  activeControlSeat,
+  isLocal,
+  onDispatch,
+  onOpenDeckbuilder,
+  onRematch,
+  onLeaveToLobby,
+  onClose
+}) => {
+  const m = state.match;
+  const rules = FORMAT_RULES[state.format];
+  const lastResult = m.results[m.results.length - 1];
+  const chooserSeat = m.playDrawChooserSeat;
+  const chooserPlayer = chooserSeat !== null ? state.players[chooserSeat] : null;
+  const canChoosePlayDraw =
+    m.status === 'BETWEEN_GAMES' &&
+    chooserSeat !== null &&
+    (chooserSeat === activeControlSeat || (isLocal && !chooserPlayer?.isAI));
+
+  const title =
+    m.status === 'COMPLETE'
+      ? m.matchIsDraw
+        ? '🤝 Match Ended in a Draw'
+        : `🏆 Match Winner: ${state.players[m.matchWinnerSeat ?? 0]?.name || 'Winner'}`
+      : m.status === 'BETWEEN_GAMES'
+        ? lastResult?.isDraw
+          ? `🤝 Game ${lastResult.gameNumber} Drawn — Next Game`
+          : `🏆 ${state.players[lastResult?.winnerSeat ?? 0]?.name || 'Player'} Won Game ${lastResult?.gameNumber ?? m.gameNumber}`
+        : `🏆 Match Controls — Game ${m.gameNumber}`;
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" style={{ maxWidth: 560 }} onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>{title}</h3>
+          <button type="button" onClick={onClose} title="Close">&times;</button>
+        </div>
+
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {/* Live Match Scoreboard */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', background: '#0b1220', borderRadius: 10, border: '1px solid var(--border)' }}>
+            <div>
+              <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                {rules.label} &bull; {m.bestOf > 1 ? `Best of ${m.bestOf} (First to ${m.winsNeeded})` : 'Single Game'}
+              </div>
+              <div style={{ fontSize: 16, fontWeight: 800, color: '#f8fafc', marginTop: 2 }}>
+                {state.players.map((p, idx) => (
+                  <span key={p.seatIdx}>
+                    {idx > 0 ? '  —  ' : ''}
+                    {p.name}: <span style={{ color: '#38bdf8' }}>{m.wins[p.seatIdx] || 0}</span>
+                  </span>
+                ))}
+                {m.draws > 0 && <span style={{ color: '#fbbf24', marginLeft: 10 }}>({m.draws} Draw{m.draws === 1 ? '' : 's'})</span>}
+              </div>
+            </div>
+            <span className={`badge ${m.status === 'COMPLETE' ? 'warn' : m.status === 'BETWEEN_GAMES' ? 'accent' : 'live'}`}>
+              {m.status === 'COMPLETE' ? 'COMPLETE' : m.status === 'BETWEEN_GAMES' ? `NEXT: GAME ${m.gameNumber + 1}` : `GAME ${m.gameNumber}`}
+            </span>
+          </div>
+
+          {/* Game-by-Game History */}
+          {m.results.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>Game History</div>
+              {m.results.map(r => (
+                <div key={r.gameNumber} style={{ fontSize: 12, padding: '5px 8px', background: 'rgba(15, 23, 42, 0.7)', borderRadius: 6, display: 'flex', justifyContent: 'space-between' }}>
+                  <span>
+                    <strong>Game {r.gameNumber}:</strong>{' '}
+                    {r.isDraw
+                      ? 'Draw'
+                      : `${state.players[r.winnerSeat ?? 0]?.name || `Seat ${(r.winnerSeat ?? 0) + 1}`} won`}
+                  </span>
+                  <span style={{ color: 'var(--muted)' }}>Turn {r.turns} &bull; {r.reason}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Between-Games Play/Draw Selection (MTR 2.2) */}
+          {m.status === 'BETWEEN_GAMES' && (
+            <div style={{ padding: 12, background: 'rgba(30, 58, 138, 0.25)', border: '1px solid rgba(56, 189, 248, 0.45)', borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontSize: 12.5, color: '#e0f2fe', fontWeight: 700 }}>
+                {chooserPlayer
+                  ? `${chooserPlayer.name} chooses Play or Draw for Game ${m.gameNumber + 1} (MTR 2.2)`
+                  : `Ready to start Game ${m.gameNumber + 1}`}
+              </div>
+              {canChoosePlayDraw && chooserSeat !== null ? (
+                <div className="lobby-row">
+                  <button
+                    type="button"
+                    className="primary"
+                    style={{ flex: 1 }}
+                    onClick={() => {
+                      onDispatch({ type: 'CHOOSE_PLAY_DRAW', seatIdx: chooserSeat, play: true });
+                      onClose();
+                    }}
+                  >
+                    ⚡ Play First (On the Play)
+                  </button>
+                  <button
+                    type="button"
+                    className="success"
+                    style={{ flex: 1 }}
+                    onClick={() => {
+                      onDispatch({ type: 'CHOOSE_PLAY_DRAW', seatIdx: chooserSeat, play: false });
+                      onClose();
+                    }}
+                  >
+                    🃏 Draw First (On the Draw)
+                  </button>
+                </div>
+              ) : (
+                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                  Waiting for {chooserPlayer?.name || 'opponent'} to choose Play or Draw...
+                </div>
+              )}
+              {rules.hasSideboard && (
+                <button type="button" onClick={onOpenDeckbuilder}>
+                  📚 Sideboard / Update Deck for Game {m.gameNumber + 1}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* In-Game or Between-Games Concede / Draw Controls */}
+          {m.status !== 'COMPLETE' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>
+                Match Actions ({state.players[activeControlSeat]?.name})
+              </div>
+              <div className="lobby-row" style={{ flexWrap: 'wrap' }}>
+                {m.status === 'IN_GAME' && m.bestOf > 1 && (
+                  <button
+                    type="button"
+                    className="warn"
+                    onClick={() => {
+                      onDispatch({ type: 'CONCEDE', seatIdx: activeControlSeat, scope: 'game' });
+                    }}
+                  >
+                    🏳️ Concede Game {m.gameNumber}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="danger"
+                  onClick={() => {
+                    onDispatch({ type: 'CONCEDE', seatIdx: activeControlSeat, scope: 'match' });
+                  }}
+                >
+                  🏳️ Concede Match
+                </button>
+                {m.status === 'IN_GAME' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDispatch({ type: 'OFFER_DRAW', seatIdx: activeControlSeat, scope: 'game' });
+                      onClose();
+                    }}
+                  >
+                    🤝 Offer Game Draw
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDispatch({ type: 'OFFER_DRAW', seatIdx: activeControlSeat, scope: 'match' });
+                    onClose();
+                  }}
+                >
+                  🤝 Offer Match Draw
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="modal-foot">
+          {m.status === 'COMPLETE' ? (
+            <>
+              <button type="button" onClick={onLeaveToLobby}>🚪 Back to Lobby</button>
+              {isLocal && (
+                <button type="button" className="primary" onClick={onRematch}>
+                  🔄 Rematch ({rules.label}{m.bestOf > 1 ? ` Bo${m.bestOf}` : ''})
+                </button>
+              )}
+            </>
+          ) : (
+            <button type="button" onClick={onClose}>Close</button>
+          )}
         </div>
       </div>
     </div>

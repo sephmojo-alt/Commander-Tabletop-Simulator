@@ -36,7 +36,9 @@ const SCRYFALL_LEGALITY_KEY: Partial<Record<GameFormat, string>> = {
   COMMANDER_1V1: 'commander',
   MODERN: 'modern',
   STANDARD: 'standard',
+  PIONEER: 'pioneer',
   LEGACY: 'legacy',
+  VINTAGE: 'vintage',
   PREMODERN: 'premodern',
   PAUPER: 'pauper'
 };
@@ -106,6 +108,7 @@ export function validateDeckLegality(format: GameFormat, entries: DeckCardEntry[
 
   // Copy limit & Scryfall format legality checks
   const countsByName = new Map<string, number>();
+  const restrictedNames = new Set<string>();
   const legalityKey = SCRYFALL_LEGALITY_KEY[format];
 
   for (const e of entries) {
@@ -129,6 +132,15 @@ export function validateDeckLegality(format: GameFormat, entries: DeckCardEntry[
       }
     } else if (legalityKey && e.legalities && e.legalities[legalityKey] && e.legalities[legalityKey] !== 'legal' && e.legalities[legalityKey] !== 'restricted') {
       errors.push(`${e.name} is ${e.legalities[legalityKey]} in ${rules.label}.`);
+    } else if (legalityKey && e.legalities?.[legalityKey] === 'restricted') {
+      restrictedNames.add(lowName);
+    }
+  }
+
+  for (const lowName of restrictedNames) {
+    const qty = countsByName.get(lowName) || 0;
+    if (qty > 1) {
+      errors.push(`"${lowName}" is restricted in ${rules.label} (max 1 copy, found ${qty}).`);
     }
   }
 

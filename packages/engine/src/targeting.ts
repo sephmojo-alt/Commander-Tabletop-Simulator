@@ -185,7 +185,7 @@ export function getLegalTargetsForCard(
  */
 export function getPlayableHandCardIds(state: GameState, seatIdx: number): string[] {
   const player = state.players[seatIdx];
-  if (!player || player.lost || state.winnerSeat !== null) return [];
+  if (!player || player.lost || state.winnerSeat !== null || state.gameIsDraw || state.match.status !== 'IN_GAME') return [];
   if (state.priority.holderSeat !== seatIdx) return [];
 
   const isOwnTurn = state.activeSeat === seatIdx;
