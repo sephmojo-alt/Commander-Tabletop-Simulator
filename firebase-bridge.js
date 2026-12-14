@@ -146,15 +146,109 @@ function sanitizeCombatForFirebase(rawCombat, rules) {
   return clean;
 }
 
+function sanitizeStackForFirebase(rawStack, rules) {
+  return toCleanArray(rawStack)
+    .slice(0, 60)
+    .map(item => {
+      if (!item || typeof item !== 'object') return null;
+      const cleanId = sanitizeFirebaseKey(item.id);
+      if (!cleanId) return null;
+      const ownerSeat = Number.isInteger(item.ownerSeat) && item.ownerSeat >= 0 && item.ownerSeat < rules.maxSeats ? item.ownerSeat : 0;
+      const controllerSeat = Number.isInteger(item.controllerSeat) && item.controllerSeat >= 0 && item.controllerSeat < rules.maxSeats ? item.controllerSeat : ownerSeat;
+      const img = typeof item.img === 'string' && !item.img.startsWith('data:') ? item.img : '';
+      return {
+        id: cleanId,
+        kind: ['spell', 'ability', 'copy'].includes(item.kind) ? item.kind : 'spell',
+        name: String(item.name || 'Spell / Ability').slice(0, 80),
+        img,
+        meta: typeof item.meta === 'string' ? item.meta.slice(0, 80) : '',
+        typeLine: typeof item.typeLine === 'string' ? item.typeLine.slice(0, 100) : '',
+        row: typeof item.row === 'string' && item.row ? item.row : 'misc',
+        ownerSeat,
+        controllerSeat,
+        sourceZone: typeof item.sourceZone === 'string' ? item.sourceZone : 'hand',
+        targetLabel: typeof item.targetLabel === 'string' ? item.targetLabel.slice(0, 80) : '',
+        card: item.card ? sanitizeCardForFirebase(item.card, rules) : null
+      };
+    })
+    .filter(Boolean);
+}
+
+function sanitizeTargetsForFirebase(rawTargets, rules) {
+  return toCleanArray(rawTargets)
+    .slice(0, 60)
+    .map(t => {
+      if (!t || typeof t !== 'object') return null;
+      const cleanId = sanitizeFirebaseKey(t.id);
+      const sourceId = sanitizeFirebaseKey(t.sourceId);
+      if (!cleanId || !sourceId) return null;
+      const sourceSeat = Number.isInteger(t.sourceSeat) && t.sourceSeat >= 0 && t.sourceSeat < rules.maxSeats ? t.sourceSeat : 0;
+      const targetSeat = Number.isInteger(t.targetSeat) && t.targetSeat >= 0 && t.targetSeat < rules.maxSeats ? t.targetSeat : null;
+      return {
+        id: cleanId,
+        sourceType: t.sourceType === 'stack' ? 'stack' : 'card',
+        sourceId,
+        sourceSeat,
+        targetType: t.targetType === 'player' ? 'player' : 'card',
+        targetSeat,
+        targetCardId: t.targetCardId ? sanitizeFirebaseKey(t.targetCardId) : null,
+        label: typeof t.label === 'string' ? t.label.slice(0, 80) : ''
+      };
+    })
+    .filter(Boolean);
+}
+
+function sanitizePriorityForFirebase(rawPrio, rules) {
+  const holder = rawPrio && Number.isInteger(rawPrio.holderSeat) && rawPrio.holderSeat >= 0 && rawPrio.holderSeat < rules.maxSeats
+    ? rawPrio.holderSeat
+    : 0;
+  const passedSeats = rawPrio
+    ? toCleanArray(rawPrio.passedSeats).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < rules.maxSeats)
+    : [];
+  const yieldedSeats = rawPrio
+    ? toCleanArray(rawPrio.yieldedSeats).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < rules.maxSeats)
+    : [];
+  return { holderSeat: holder, passedSeats, yieldedSeats };
+}
+
+function sanitizeLastRevealForFirebase(rawRev, rules) {
+  if (!rawRev || typeof rawRev !== 'object' || !rawRev.id || !rawRev.cardName) return null;
+  const img = typeof rawRev.cardImg === 'string' && !rawRev.cardImg.startsWith('data:') ? rawRev.cardImg : '';
+  return {
+    id: sanitizeFirebaseKey(rawRev.id),
+    seatIdx: Number.isInteger(rawRev.seatIdx) && rawRev.seatIdx >= 0 && rawRev.seatIdx < rules.maxSeats ? rawRev.seatIdx : 0,
+    playerName: String(rawRev.playerName || 'Player').slice(0, 40),
+    cardName: String(rawRev.cardName || 'Card').slice(0, 80),
+    cardImg: img,
+    zone: String(rawRev.zone || 'hand').slice(0, 24),
+    ts: Number(rawRev.ts) || 0
+  };
+}
+
 function sanitizeCardForFirebase(card, rules) {
   if (!card || typeof card !== 'object') return null;
   const img = typeof card.img === 'string' && !card.img.startsWith('data:') ? card.img : '';
+  const backImg = typeof card.backImg === 'string' && !card.backImg.startsWith('data:') ? card.backImg : '';
   const isToken = Boolean(card.isToken || card.meta === 'Token');
   const counterMap = sanitizeCounterMapForFirebase(card.counterMap);
+  const ownerSeat = (typeof card.ownerSeat === 'number' && Number.isInteger(card.ownerSeat) && card.ownerSeat >= 0 && card.ownerSeat < rules.maxSeats)
+    ? card.ownerSeat
+    : null;
   return {
     id: String(card.id || ''),
     name: String(card.name || 'Card'),
     img,
+    backImg,
+    backName: typeof card.backName === 'string' ? card.backName.slice(0, 80) : '',
+    backTypeLine: typeof card.backTypeLine === 'string' ? card.backTypeLine.slice(0, 100) : '',
+    transformed: Boolean(card.transformed),
+    faceDown: Boolean(card.faceDown),
+    faceDownKind: typeof card.faceDownKind === 'string' ? card.faceDownKind.slice(0, 24) : '',
+    ownerSeat,
+    attachedTo: card.attachedTo ? sanitizeFirebaseKey(card.attachedTo) : null,
+    noUntap: Boolean(card.noUntap),
+    ptMod: typeof card.ptMod === 'string' ? card.ptMod.slice(0, 32) : '',
+    damage: (typeof card.damage === 'number' && Number.isFinite(card.damage)) ? Math.max(0, Math.trunc(card.damage)) : 0,
     meta: typeof card.meta === 'string' ? card.meta : (isToken ? 'Token' : ''),
     typeLine: typeof card.typeLine === 'string' ? card.typeLine : '',
     row: typeof card.row === 'string' && card.row ? card.row : 'misc',
@@ -216,8 +310,12 @@ export function sanitizeGameStateForFirebase(payload, fallbackFormat = 'EDH4') {
   const rawPhase = Number(payload.phaseIdx);
   const phaseIdx = (Number.isInteger(rawPhase) && rawPhase >= 0 && rawPhase < TURN_PHASE_COUNT) ? rawPhase : 0;
   const combat = sanitizeCombatForFirebase(payload.combat, rules);
+  const stack = sanitizeStackForFirebase(payload.stack, rules);
+  const targets = sanitizeTargetsForFirebase(payload.targets, rules);
+  const priority = sanitizePriorityForFirebase(payload.priority, rules);
+  const lastReveal = sanitizeLastRevealForFirebase(payload.lastReveal, rules);
 
-  return { format: rules.id, seats, phaseIdx, combat };
+  return { format: rules.id, seats, phaseIdx, combat, stack, targets, priority, lastReveal };
 }
 
 function normalizeTurnValues(turnSeat, turnCount, formatId) {

@@ -11,7 +11,7 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>Commander Tabletop Simulator</title>
-  <link rel="stylesheet" href="./tabletop.css?v=43" />
+  <link rel="stylesheet" href="./tabletop.css?v=44" />
 </head>
 <body>
   <div id="diagBanner" style="display:none; position:fixed; bottom:0; left:0; right:0; background:#7f1d1d; color:#fecaca; padding:8px 12px; font-size:12px; z-index:99999; text-align:center;"></div>
@@ -35,6 +35,7 @@
     <div class="lib-ctx-sep" role="separator"></div>
     <div class="lib-ctx-group-label">Display</div>
     <button type="button" id="btnFullscreenToggle" class="lib-ctx-item" role="menuitem" title="Toggle Fullscreen Mode"><span>&#x26F6; Enter Fullscreen</span><span class="lib-ctx-meta">View</span></button>
+    <button type="button" id="btnToggleSound" class="lib-ctx-item" role="menuitem" title="Toggle MTGO-style audio cues"><span>&#128266; Sound Cues</span><span id="soundToggleMeta" class="lib-ctx-meta">On</span></button>
     <div class="lib-ctx-sep" role="separator"></div>
     <div class="lib-ctx-group-label">Session</div>
     <button type="button" id="btnNewGameReRoll" class="lib-ctx-item" role="menuitem" style="display:none;"><span>&#127922; New Game / Re-Seat</span></button>
@@ -53,7 +54,7 @@
         <div class="lobby-header-actions">
           <span id="deviceProfileBadge" class="badge" style="display:none;">Desktop</span>
           <button type="button" id="btnLobbyFullscreen" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
-          <span class="badge live">v43</span>
+          <span class="badge live">v44</span>
         </div>
       </div>
 
@@ -171,6 +172,7 @@
       </div>
 
       <div id="podViewControls" class="topbar-group">
+        <button type="button" id="btnToggleBoardLayout" class="pill" style="display:none;" title="Switch between MTGO Primary Board and 2x2 Grid layout">&#9707; MTGO View</button>
         <button type="button" id="btnViewAll" class="pill active-pill">All</button>
         <button type="button" class="pill focus-seat-btn" data-seat="0">Focus S1</button>
         <button type="button" class="pill focus-seat-btn" data-seat="1">Focus S2</button>
@@ -186,6 +188,8 @@
         <button type="button" id="btnCreateToken" class="pill">+ Token</button>
         <button type="button" id="btnScryTop" class="pill" title="Scry or Surveil top X cards of your library">Scry / Surveil</button>
         <button type="button" id="btnRollDice" class="pill" title="Click to Roll • Right-click (or hold) to change die type">🎲 d20</button>
+        <button type="button" id="btnUndo" class="pill" disabled title="Undo last action (Ctrl+Z)">&#8617; Undo</button>
+        <button type="button" id="btnToggleStack" class="pill" title="Show or hide The Stack panel">&#128218; Stack (0)</button>
         <button type="button" id="btnCmdDmg" class="pill">Cmd Dmg</button>
         <button type="button" id="btnToggleActivityBar" class="pill" style="display:none;" title="Show or hide live session activity log">&#128203; Log</button>
         <button type="button" id="btnSettingsMenu" class="pill gear-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="tableSettingsMenu" title="Table Settings, Import, Fullscreen, Reset &amp; Leave">&#9881;</button>
@@ -206,6 +210,10 @@
       </div>
       <div id="activityLogDrawer" class="activity-log-drawer" style="display:none;">
         <div id="activityLogList" class="activity-log-list"></div>
+        <div class="activity-chat-row">
+          <input id="tableChatInput" type="text" placeholder="Table chat (e.g. 'In response...', 'Trigger on stack')..." maxlength="180" autocomplete="off" />
+          <button type="button" id="btnSendTableChat" class="primary">Send</button>
+        </div>
       </div>
     </div>
 
@@ -221,28 +229,56 @@
       <div id="tableViewport" class="table-viewport">
         <main id="podGrid" class="pod-grid"></main>
       </div>
+      <svg id="tableArrowsSvg" class="table-arrows-svg" aria-hidden="true">
+        <defs>
+          <marker id="arrowHeadAttack" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto">
+            <path d="M0,0 L8,3.5 L0,7 Z" fill="#ef4444" />
+          </marker>
+          <marker id="arrowHeadBlock" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto">
+            <path d="M0,0 L8,3.5 L0,7 Z" fill="#38bdf8" />
+          </marker>
+          <marker id="arrowHeadTarget" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto">
+            <path d="M0,0 L8,3.5 L0,7 Z" fill="#f59e0b" />
+          </marker>
+        </defs>
+      </svg>
+      <aside id="stackPanel" class="stack-panel" style="display:none;" aria-label="The Stack">
+        <div class="stack-panel-header">
+          <strong id="stackPanelTitle">The Stack (0)</strong>
+          <div class="stack-panel-header-actions">
+            <button type="button" id="btnAddStackAbility" class="pill" title="Put a triggered or activated ability on the stack">+ Trigger</button>
+            <button type="button" id="btnResolveTopStack" class="success" title="Resolve top item on the stack">Resolve Top</button>
+            <button type="button" id="btnCloseStackPanel" class="pill" title="Hide stack panel">&times;</button>
+          </div>
+        </div>
+        <div id="stackList" class="stack-list"></div>
+      </aside>
+      <div id="cardRevealPopup" class="card-reveal-popup" style="display:none;"></div>
     </div>
 
     <div id="phaseBar" class="phase-bar" aria-label="Turn Steps and Phases">
       <div class="phase-bar-left">
         <span id="phaseTurnLabel" class="badge live">T1 &bull; S1</span>
+        <span id="phasePriorityBadge" class="badge priority-badge" title="Current priority holder">Prio: S1</span>
       </div>
-      <div id="phaseStepsTrack" class="phase-steps-track" role="tablist" aria-label="Turn steps">
-        <button type="button" class="phase-step-btn" data-phase="0" title="Untap Step">Untap</button>
-        <button type="button" class="phase-step-btn" data-phase="1" title="Upkeep Step">Upkeep</button>
-        <button type="button" class="phase-step-btn" data-phase="2" title="Draw Step">Draw</button>
-        <button type="button" class="phase-step-btn" data-phase="3" title="Precombat Main Phase">Main 1</button>
-        <button type="button" class="phase-step-btn is-combat" data-phase="4" title="Beginning of Combat">Combat</button>
-        <button type="button" class="phase-step-btn is-combat" data-phase="5" title="Declare Attackers Step">Attackers</button>
-        <button type="button" class="phase-step-btn is-combat" data-phase="6" title="Declare Blockers Step">Blockers</button>
-        <button type="button" class="phase-step-btn is-combat" data-phase="7" title="Combat Damage Step">Damage</button>
-        <button type="button" class="phase-step-btn is-combat" data-phase="8" title="End of Combat Step">End Cbt</button>
-        <button type="button" class="phase-step-btn" data-phase="9" title="Postcombat Main Phase">Main 2</button>
-        <button type="button" class="phase-step-btn" data-phase="10" title="End Step">End</button>
-        <button type="button" class="phase-step-btn" data-phase="11" title="Cleanup Step (clears combat targets)">Cleanup</button>
+      <div id="phaseStepsTrack" class="phase-steps-track" role="tablist" aria-label="Turn steps (right-click any step to toggle a stop)">
+        <button type="button" class="phase-step-btn" data-phase="0" title="Untap Step (Right-click to toggle stop)">Untap<span class="phase-stop-dot"></span></button>
+        <button type="button" class="phase-step-btn" data-phase="1" title="Upkeep Step (Right-click to toggle stop)">Upkeep<span class="phase-stop-dot"></span></button>
+        <button type="button" class="phase-step-btn" data-phase="2" title="Draw Step (Right-click to toggle stop)">Draw<span class="phase-stop-dot"></span></button>
+        <button type="button" class="phase-step-btn" data-phase="3" title="Precombat Main Phase (Right-click to toggle stop)">Main 1<span class="phase-stop-dot"></span></button>
+        <button type="button" class="phase-step-btn is-combat" data-phase="4" title="Beginning of Combat (Right-click to toggle stop)">Combat<span class="phase-stop-dot"></span></button>
+        <button type="button" class="phase-step-btn is-combat" data-phase="5" title="Declare Attackers Step (Right-click to toggle stop)">Attackers<span class="phase-stop-dot"></span></button>
+        <button type="button" class="phase-step-btn is-combat" data-phase="6" title="Declare Blockers Step (Right-click to toggle stop)">Blockers<span class="phase-stop-dot"></span></button>
+        <button type="button" class="phase-step-btn is-combat" data-phase="7" title="Combat Damage Step (Right-click to toggle stop)">Damage<span class="phase-stop-dot"></span></button>
+        <button type="button" class="phase-step-btn is-combat" data-phase="8" title="End of Combat Step (Right-click to toggle stop)">End Cbt<span class="phase-stop-dot"></span></button>
+        <button type="button" class="phase-step-btn" data-phase="9" title="Postcombat Main Phase (Right-click to toggle stop)">Main 2<span class="phase-stop-dot"></span></button>
+        <button type="button" class="phase-step-btn" data-phase="10" title="End Step (Right-click to toggle stop)">End<span class="phase-stop-dot"></span></button>
+        <button type="button" class="phase-step-btn" data-phase="11" title="Cleanup Step (clears combat targets &amp; temp buffs)">Cleanup<span class="phase-stop-dot"></span></button>
       </div>
       <div class="phase-bar-right">
-        <button type="button" id="btnCleanupCombat" class="pill combat-cleanup-btn" style="display:none;" title="Clear all attack and block targets">&#129529; Clear Targets</button>
+        <button type="button" id="btnPassPriority" class="pill priority-pass-btn" title="Pass Priority / OK (F2)">OK (F2)</button>
+        <button type="button" id="btnYieldTurn" class="pill priority-yield-btn" title="Yield until End of Turn (F6)">F6 Yield</button>
+        <button type="button" id="btnCleanupCombat" class="pill combat-cleanup-btn" style="display:none;" title="Clear all attack, block, and target arrows">&#129529; Clear Targets</button>
         <button type="button" id="btnNextPhase" class="primary phase-next-btn" title="Advance to the next step or phase">Next Step &rarr;</button>
       </div>
     </div>
@@ -661,6 +697,89 @@
     </div>
   </div>
 
+  <!-- Put Trigger / Ability on Stack Modal -->
+  <div id="stackAbilityModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 class="modal-title">&#9889; Put Trigger / Ability on Stack</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="stackAbilityModal">&times;</button>
+      </div>
+      <p class="look-top-sub">Add a triggered or activated ability to The Stack so everyone can respond in LIFO order.</p>
+      <div class="modal-stack">
+        <input id="stackAbilityNameInput" type="text" placeholder="e.g. Rhystic Study trigger, Fetchland activation..." maxlength="80" />
+        <input id="stackAbilityTargetInput" type="text" placeholder="Optional target note (e.g. Target Sol Ring)..." maxlength="60" />
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="pill close-modal-btn" data-modal="stackAbilityModal">Cancel</button>
+        <button type="button" id="btnConfirmStackAbility" class="primary">Put on Stack</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Creature P/T Buff & Marked Damage Modal -->
+  <div id="cardCombatStatsModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="cardCombatStatsTitle" class="modal-title">Buffs &amp; Marked Damage</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="cardCombatStatsModal">&times;</button>
+      </div>
+      <p class="look-top-sub">Temporary P/T buffs and marked damage automatically clear on Cleanup or Pass Turn.</p>
+      <div class="look-top-presets">
+        <button type="button" class="pill pt-preset-btn" data-pt="+1/+1">+1/+1</button>
+        <button type="button" class="pill pt-preset-btn" data-pt="+2/+2">+2/+2</button>
+        <button type="button" class="pill pt-preset-btn" data-pt="+3/+3">+3/+3</button>
+        <button type="button" class="pill pt-preset-btn" data-pt="-1/-1">-1/-1</button>
+        <button type="button" class="pill pt-preset-btn" data-pt="-2/-2">-2/-2</button>
+        <button type="button" class="pill pt-preset-btn" data-pt="">Clear Buff</button>
+      </div>
+      <div class="modal-stack">
+        <label class="dice-field">
+          <span>Temporary Buff / P/T Override</span>
+          <input id="cardPtModInput" type="text" placeholder="e.g. +3/+3, 4/4, +2/+0 First Strike" maxlength="32" />
+        </label>
+        <label class="dice-field">
+          <span>Marked Damage on Creature</span>
+          <div class="look-top-stepper">
+            <button type="button" id="btnCardDmgDec" class="look-top-step-btn">&minus;</button>
+            <input id="cardDamageInput" type="number" min="0" max="999" value="0" inputmode="numeric" />
+            <button type="button" id="btnCardDmgInc" class="look-top-step-btn">+</button>
+          </div>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="pill close-modal-btn" data-modal="cardCombatStatsModal">Cancel</button>
+        <button type="button" id="btnSaveCardCombatStats" class="primary">Apply</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fast Life / Damage Editor Modal -->
+  <div id="lifeEditModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="lifeEditTitle" class="modal-title">Adjust Life Total</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="lifeEditModal">&times;</button>
+      </div>
+      <div class="look-top-presets">
+        <button type="button" class="pill life-delta-btn" data-delta="-10">-10</button>
+        <button type="button" class="pill life-delta-btn" data-delta="-5">-5</button>
+        <button type="button" class="pill life-delta-btn" data-delta="-1">-1</button>
+        <button type="button" class="pill life-delta-btn" data-delta="1">+1</button>
+        <button type="button" class="pill life-delta-btn" data-delta="5">+5</button>
+        <button type="button" class="pill life-delta-btn" data-delta="10">+10</button>
+      </div>
+      <div class="look-top-stepper">
+        <button type="button" id="btnLifeModalDec" class="look-top-step-btn">&minus;</button>
+        <input id="lifeEditInput" type="number" value="40" inputmode="numeric" aria-label="Exact life total" />
+        <button type="button" id="btnLifeModalInc" class="look-top-step-btn">+</button>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="pill close-modal-btn" data-modal="lifeEditModal">Cancel</button>
+        <button type="button" id="btnSaveLifeEdit" class="primary">Set Life</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Card Zoom Modal -->
   <div id="cardZoomModal" class="modal-backdrop" style="display:none;">
     <div style="position:relative; max-width:92vw; max-height:90vh;">
@@ -669,6 +788,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=43"></script>
+  <script type="module" src="./app.js?v=44"></script>
 </body>
 </html>
