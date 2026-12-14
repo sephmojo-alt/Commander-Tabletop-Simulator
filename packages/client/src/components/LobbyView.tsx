@@ -174,21 +174,6 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               >
                 🐟 Fishbowl (Solo Test &mdash; {rules.label})
               </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onLaunchLocal({
-                    format,
-                    bestOf: effectiveBestOf,
-                    players: Array.from({ length: rules.maxSeats }, (_, i) => ({
-                      name: i === 0 ? (playerName || 'Seat 1') : `Seat ${i + 1}`,
-                      isAI: false
-                    }))
-                  })
-                }
-              >
-                Local Multi-Seat Table ({rules.label}, {rules.maxSeats} seats)
-              </button>
             </div>
           </div>
 
