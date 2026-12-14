@@ -22,6 +22,9 @@ interface RightRailProps {
   onDropHover?: (key: string | null) => void;
   onDropOnStack?: (dragged: DraggedCardInfo) => void;
   onDropOnStackItem?: (dragged: DraggedCardInfo, item: StackItem) => void;
+  hoverZoomEnabled?: boolean;
+  onToggleHoverZoom?: () => void;
+  onMagnifyInspectorCard?: (card: CardObject | null) => void;
   onSelectTarget?: (target: TargetRef) => void;
   onActivateAbility?: (card: CardObject, status: ActivatableAbilityStatus) => void;
   onOpenPrompt?: (promptId: string) => void;
@@ -42,6 +45,9 @@ export const RightRail: React.FC<RightRailProps> = ({
   onDropHover,
   onDropOnStack,
   onDropOnStackItem,
+  hoverZoomEnabled = true,
+  onToggleHoverZoom,
+  onMagnifyInspectorCard,
   onSelectTarget,
   onActivateAbility,
   onOpenPrompt,
@@ -95,9 +101,29 @@ export const RightRail: React.FC<RightRailProps> = ({
         <div className="rail-header">
           <span>Card Inspector</span>
           <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+            {onToggleHoverZoom && (
+              <button
+                type="button"
+                className={hoverZoomEnabled ? 'active-pill' : ''}
+                onClick={onToggleHoverZoom}
+                title="Toggle floating magnified hover preview"
+              >
+                🔍 {hoverZoomEnabled ? 'Hover On' : 'Hover Off'}
+              </button>
+            )}
+            {liveCard && (
+              <button
+                type="button"
+                className={largeInspector ? 'active-pill' : ''}
+                onClick={() => setLargeInspector(v => !v)}
+                title="Toggle large card preview inside Card Inspector"
+              >
+                {largeInspector ? '⊟ Compact' : '⊞ Magnify'}
+              </button>
+            )}
             {liveCard ? (
               <button type="button" onClick={() => onReportBug(liveCard)} title="Report broken interaction for this card">
-                🐛 Flag Card
+                🐛
               </button>
             ) : (
               <span style={{ fontWeight: 500, color: 'var(--muted)', fontSize: 10 }}>Hover any card</span>
@@ -115,13 +141,17 @@ export const RightRail: React.FC<RightRailProps> = ({
                 className="inspector-art"
                 src={liveCard.img}
                 alt={liveCard.name}
-                title="Click to toggle large art inside inspector"
+                title="Hover to magnify • Click to toggle large preview"
+                onMouseEnter={() => onMagnifyInspectorCard?.(liveCard)}
+                onMouseLeave={() => onMagnifyInspectorCard?.(null)}
                 onClick={() => setLargeInspector(v => !v)}
               />
             ) : (
               <div
                 className="inspector-art"
                 style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, padding: 6, textAlign: 'center' }}
+                onMouseEnter={() => onMagnifyInspectorCard?.(liveCard)}
+                onMouseLeave={() => onMagnifyInspectorCard?.(null)}
                 onClick={() => setLargeInspector(v => !v)}
               >
                 {liveDerived?.name || liveCard.name}

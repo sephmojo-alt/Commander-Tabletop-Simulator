@@ -45,6 +45,7 @@ interface BattlefieldProps {
   onDropOnZone?: (dragged: DraggedCardInfo, targetSeat: number, zone: ZoneId) => void;
   onSelectTarget?: (target: TargetRef) => void;
   onInspect: (card: CardObject) => void;
+  onCardHover?: (card: CardObject | null, clientX?: number) => void;
   onCardClick: (card: CardObject, seatIdx: number) => void;
   onCardContext: (e: React.MouseEvent, card: CardObject, seatIdx: number) => void;
   onZoneContext?: (e: React.MouseEvent, seatIdx: number, zone: ZoneId) => void;
@@ -107,6 +108,7 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
   onDropOnZone,
   onSelectTarget,
   onInspect,
+  onCardHover,
   onCardClick,
   onCardContext,
   onZoneContext,
@@ -298,7 +300,11 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                           onDropOnCard?.(payload, top, player.seatIdx);
                         }
                       }}
-                      onMouseEnter={() => onInspect(top)}
+                      onMouseEnter={e => {
+                        onInspect(top);
+                        onCardHover?.(top, e.clientX);
+                      }}
+                      onMouseLeave={() => onCardHover?.(null)}
                       onClick={() => {
                         if (isValidTgt && onSelectTarget) {
                           onSelectTarget({ kind: 'card', id: top.id, seatIdx: player.seatIdx, label: d?.name || top.name });
@@ -506,9 +512,13 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                         const payload = parseDragPayload(e);
                         if (payload) onDropOnZone?.(payload, player.seatIdx, zoneId);
                       }}
-                      onMouseEnter={() => {
-                        if (bgCard) onInspect(bgCard);
+                      onMouseEnter={e => {
+                        if (bgCard) {
+                          onInspect(bgCard);
+                          onCardHover?.(bgCard, e.clientX);
+                        }
                       }}
+                      onMouseLeave={() => onCardHover?.(null)}
                       title={tooltip}
                     >
                       {bgCard?.img && <img className="zone-pile-bg" src={bgCard.img} alt="" draggable={false} />}
