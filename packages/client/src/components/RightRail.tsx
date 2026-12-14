@@ -9,6 +9,7 @@ import {
   type StackItem,
   type TargetRef
 } from '@mind-sculptor/engine';
+import type { DraggedCardInfo } from './Battlefield.js';
 
 interface RightRailProps {
   state: GameState;
@@ -16,6 +17,11 @@ interface RightRailProps {
   inspectedCard: CardObject | null;
   hoveredStackId: string | null;
   validTargetStackIds: Set<string>;
+  draggingCard?: DraggedCardInfo | null;
+  dropHoverKey?: string | null;
+  onDropHover?: (key: string | null) => void;
+  onDropOnStack?: (dragged: DraggedCardInfo) => void;
+  onDropOnStackItem?: (dragged: DraggedCardInfo, item: StackItem) => void;
   onSelectTarget?: (target: TargetRef) => void;
   onActivateAbility?: (card: CardObject, status: ActivatableAbilityStatus) => void;
   onOpenPrompt?: (promptId: string) => void;
@@ -31,6 +37,11 @@ export const RightRail: React.FC<RightRailProps> = ({
   inspectedCard,
   hoveredStackId,
   validTargetStackIds,
+  draggingCard,
+  dropHoverKey,
+  onDropHover,
+  onDropOnStack,
+  onDropOnStackItem,
   onSelectTarget,
   onActivateAbility,
   onOpenPrompt,
@@ -305,7 +316,32 @@ export const RightRail: React.FC<RightRailProps> = ({
       )}
 
       {/* 4. Docked Stack (LIFO) */}
-      <section className="rail-card is-stack">
+      <section
+        className={`rail-card is-stack ${draggingCard?.fromZone === 'hand' ? 'is-drop-ready' : ''} ${dropHoverKey === 'stack' ? 'is-drop-over' : ''}`}
+        onDragOver={e => {
+          if (!draggingCard || draggingCard.fromZone !== 'hand') return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          if (dropHoverKey !== 'stack') onDropHover?.('stack');
+        }}
+        onDragLeave={e => {
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          if (dropHoverKey === 'stack') onDropHover?.(null);
+        }}
+        onDrop={e => {
+          e.preventDefault();
+          e.stopPropagation();
+          onDropHover?.(null);
+          let payload = draggingCard || null;
+          if (!payload) {
+            try {
+              const raw = e.dataTransfer.getData('application/x-mind-sculptor-card');
+              if (raw) payload = JSON.parse(raw) as DraggedCardInfo;
+            } catch {}
+          }
+          if (payload) onDropOnStack?.(payload);
+        }}
+      >
         <div className="rail-header">
           <span>The Stack ({state.stack.length})</span>
           <button
@@ -320,18 +356,43 @@ export const RightRail: React.FC<RightRailProps> = ({
         <div className="rail-list">
           {state.stack.length === 0 ? (
             <div style={{ fontSize: 10.5, color: 'var(--muted)', textAlign: 'center', padding: 4 }}>
-              Empty &mdash; click a spell in hand to cast onto The Stack.
+              Empty &mdash; click or drag a spell from hand to cast onto The Stack.
             </div>
           ) : (
             [...state.stack].reverse().map((item, idx) => {
               const isYielded = Boolean(item.triggerKey && yieldedKeys.includes(item.triggerKey));
               const isValidStackTarget = validTargetStackIds.has(item.id);
+              const sk = `stack_item_${item.id}`;
               return (
                 <div
                   key={item.id}
                   data-stack-id={item.id}
-                  className={`stack-row ${idx === 0 ? 'is-top' : ''} ${isValidStackTarget ? 'is-valid-target' : ''}`}
+                  className={`stack-row ${idx === 0 ? 'is-top' : ''} ${isValidStackTarget ? 'is-valid-target' : ''} ${dropHoverKey === sk ? 'is-drop-over' : ''}`}
                   style={hoveredStackId === item.id ? { borderColor: '#f59e0b' } : undefined}
+                  onDragOver={e => {
+                    if (!draggingCard || draggingCard.fromZone !== 'hand') return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dropHoverKey !== sk) onDropHover?.(sk);
+                  }}
+                  onDragLeave={e => {
+                    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                    if (dropHoverKey === sk) onDropHover?.(null);
+                  }}
+                  onDrop={e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onDropHover?.(null);
+                    let payload = draggingCard || null;
+                    if (!payload) {
+                      try {
+                        const raw = e.dataTransfer.getData('application/x-mind-sculptor-card');
+                        if (raw) payload = JSON.parse(raw) as DraggedCardInfo;
+                      } catch {}
+                    }
+                    if (payload) onDropOnStackItem?.(payload, item);
+                  }}
                   onMouseEnter={() => onHoverStack(item.id)}
                   onMouseLeave={() => onHoverStack(null)}
                   onContextMenu={e => {

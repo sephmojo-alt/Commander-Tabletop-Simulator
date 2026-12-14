@@ -20,6 +20,12 @@ const KW_ICON: Record<string, string> = {
   Prowess: '🔥'
 };
 
+export interface DraggedCardInfo {
+  cardId: string;
+  seatIdx: number;
+  fromZone: ZoneId;
+}
+
 interface BattlefieldProps {
   state: GameState;
   primarySeat: number;
@@ -28,6 +34,15 @@ interface BattlefieldProps {
   legalBlockerIds: Set<string>;
   validTargetCardIds: Set<string>;
   validTargetPlayerSeats: Set<number>;
+  draggingCard?: DraggedCardInfo | null;
+  dropHoverKey?: string | null;
+  onCardDragStart?: (e: React.DragEvent, info: DraggedCardInfo) => void;
+  onCardDragEnd?: () => void;
+  onDropHover?: (key: string | null) => void;
+  onDropOnCard?: (dragged: DraggedCardInfo, targetCard: CardObject, targetSeat: number) => void;
+  onDropOnPlayer?: (dragged: DraggedCardInfo, targetSeat: number) => void;
+  onDropOnBattlefield?: (dragged: DraggedCardInfo, targetSeat: number) => void;
+  onDropOnZone?: (dragged: DraggedCardInfo, targetSeat: number, zone: ZoneId) => void;
   onSelectTarget?: (target: TargetRef) => void;
   onInspect: (card: CardObject) => void;
   onCardClick: (card: CardObject, seatIdx: number) => void;
@@ -81,6 +96,15 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
   legalBlockerIds,
   validTargetCardIds,
   validTargetPlayerSeats,
+  draggingCard,
+  dropHoverKey,
+  onCardDragStart,
+  onCardDragEnd,
+  onDropHover,
+  onDropOnCard,
+  onDropOnPlayer,
+  onDropOnBattlefield,
+  onDropOnZone,
   onSelectTarget,
   onInspect,
   onCardClick,
@@ -143,10 +167,48 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
 
         const cmdDmgTotal = Object.values(player.commanderDamageTaken).reduce((a, b) => a + b, 0);
 
+        const parseDragPayload = (e: React.DragEvent): DraggedCardInfo | null => {
+          if (draggingCard) return draggingCard;
+          try {
+            const raw = e.dataTransfer.getData('application/x-mind-sculptor-card');
+            if (raw) return JSON.parse(raw) as DraggedCardInfo;
+          } catch {}
+          return null;
+        };
+
         const renderLane = (id: string, label: string, cards: CardObject[]) => {
           const groups = groupLaneCards(cards, state);
+          const laneDropKey = `lane_${player.seatIdx}_${id}`;
+          const canDropOnLane = Boolean(
+            draggingCard &&
+            (draggingCard.fromZone === 'hand' ||
+              (draggingCard.fromZone === 'battlefield' &&
+                player.seatIdx !== draggingCard.seatIdx &&
+                state.step === 'DECLARE_ATTACKERS' &&
+                legalAttackerIds.has(draggingCard.cardId)))
+          );
           return (
-            <div key={id} className={`bf-lane lane-${id}`}>
+            <div
+              key={id}
+              className={`bf-lane lane-${id} ${canDropOnLane ? 'is-drop-ready' : ''} ${dropHoverKey === laneDropKey ? 'is-drop-over' : ''}`}
+              onDragOver={e => {
+                if (!canDropOnLane) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (dropHoverKey !== laneDropKey) onDropHover?.(laneDropKey);
+              }}
+              onDragLeave={e => {
+                if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                if (dropHoverKey === laneDropKey) onDropHover?.(null);
+              }}
+              onDrop={e => {
+                e.preventDefault();
+                e.stopPropagation();
+                onDropHover?.(null);
+                const payload = parseDragPayload(e);
+                if (payload) onDropOnBattlefield?.(payload, player.seatIdx);
+              }}
+            >
               <span className="bf-lane-label">{label}</span>
               {groups.map(group => {
                 const top = group.cards[0];
@@ -160,6 +222,19 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                 const isDebuffed = Boolean(d?.hasPT && ((d.basePower !== null && (d.power || 0) < d.basePower) || (d.baseToughness !== null && (d.toughness || 0) < d.baseToughness) || (d.damage || 0) > 0));
                 const counterPairs = Object.entries(top.counters).filter(([, n]) => n > 0);
                 const extraCount = Math.min(group.cards.length - 1, 3);
+
+                const isCardDropReady = Boolean(
+                  draggingCard &&
+                  draggingCard.cardId !== top.id &&
+                  ((draggingCard.fromZone === 'battlefield' &&
+                    player.seatIdx === draggingCard.seatIdx &&
+                    d?.isCreature &&
+                    /\bequipment\b/i.test(state.cards[draggingCard.cardId]?.typeLine || '')) ||
+                    (draggingCard.fromZone === 'battlefield' &&
+                      state.step === 'DECLARE_BLOCKERS' &&
+                      legalBlockerIds.has(draggingCard.cardId) &&
+                      state.combat.attackers[top.id]?.targetSeat === draggingCard.seatIdx))
+                );
 
                 return (
                   <div
@@ -183,6 +258,7 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                       })}
                     <div
                       data-card-id={top.id}
+                      draggable={player.seatIdx === primarySeat}
                       className={
                         'card-tile' +
                         (top.tapped ? ' is-tapped' : '') +
@@ -191,9 +267,37 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                         (canAtk ? ' is-can-attack' : '') +
                         (canBlk ? ' is-can-block' : '') +
                         (isValidTgt ? ' is-valid-target' : '') +
-                        (top.isCommander ? ' is-commander' : '')
+                        (top.isCommander ? ' is-commander' : '') +
+                        (draggingCard?.cardId === top.id ? ' is-dragging' : '') +
+                        (isCardDropReady ? ' is-drop-ready' : '') +
+                        (dropHoverKey === `card_${top.id}` ? ' is-drop-over' : '')
                       }
                       style={{ zIndex: 3 }}
+                      onDragStart={e => {
+                        onCardDragStart?.(e, { cardId: top.id, seatIdx: player.seatIdx, fromZone: 'battlefield' });
+                      }}
+                      onDragEnd={() => onCardDragEnd?.()}
+                      onDragOver={e => {
+                        if (!draggingCard || draggingCard.cardId === top.id) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        e.dataTransfer.dropEffect = 'move';
+                        const ck = `card_${top.id}`;
+                        if (dropHoverKey !== ck) onDropHover?.(ck);
+                      }}
+                      onDragLeave={e => {
+                        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                        if (dropHoverKey === `card_${top.id}`) onDropHover?.(null);
+                      }}
+                      onDrop={e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onDropHover?.(null);
+                        const payload = parseDragPayload(e);
+                        if (payload && payload.cardId !== top.id) {
+                          onDropOnCard?.(payload, top, player.seatIdx);
+                        }
+                      }}
                       onMouseEnter={() => onInspect(top)}
                       onClick={() => {
                         if (isValidTgt && onSelectTarget) {
@@ -207,10 +311,10 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                         e.stopPropagation();
                         onCardContext(e, top, player.seatIdx);
                       }}
-                      title={`${d?.name || top.name} — Click to tap/act, Right-click for menu`}
+                      title={`${d?.name || top.name} — Click to tap/act, Drag to move/equip/attack, Right-click for menu`}
                     >
                       {top.img ? (
-                        <img src={top.img} alt={d?.name || top.name} />
+                        <img src={top.img} alt={d?.name || top.name} draggable={false} />
                       ) : (
                         <div className="card-fallback">
                           <strong>{d?.name || top.name}</strong>
@@ -278,8 +382,26 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
             }}
           >
             <div
-              className={`seat-header ${validTargetPlayerSeats.has(player.seatIdx) ? 'is-valid-target-header' : ''}`}
+              className={`seat-header ${validTargetPlayerSeats.has(player.seatIdx) ? 'is-valid-target-header' : ''} ${dropHoverKey === `player_${player.seatIdx}` ? 'is-drop-over' : ''}`}
               data-seat-header={player.seatIdx}
+              onDragOver={e => {
+                if (!draggingCard) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                const pk = `player_${player.seatIdx}`;
+                if (dropHoverKey !== pk) onDropHover?.(pk);
+              }}
+              onDragLeave={e => {
+                if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                if (dropHoverKey === `player_${player.seatIdx}`) onDropHover?.(null);
+              }}
+              onDrop={e => {
+                e.preventDefault();
+                e.stopPropagation();
+                onDropHover?.(null);
+                const payload = parseDragPayload(e);
+                if (payload) onDropOnPlayer?.(payload, player.seatIdx);
+              }}
               onClick={() => {
                 if (validTargetPlayerSeats.has(player.seatIdx) && onSelectTarget) {
                   onSelectTarget({ kind: 'player', seatIdx: player.seatIdx, label: player.name });
@@ -331,90 +453,72 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
 
               {/* Visual Tabletop Zone Piles Column (Library, Graveyard, Exile, Command) */}
               <div className="seat-zones-col">
-                <button
-                  type="button"
-                  className="zone-pile is-library"
-                  onClick={() => onOpenZones(player.seatIdx, 'library')}
-                  onContextMenu={e => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onZoneContext?.(e, player.seatIdx, 'library');
-                  }}
-                  title="Click to search Library • Right-click for Library actions (Draw, Scry, Surveil, Shuffle, Mill)"
-                >
-                  <div className="zone-pile-info">
-                    <span className="zone-pile-title">LIB</span>
-                    <span className="zone-pile-count">{player.zones.library.length}</span>
-                  </div>
-                </button>
+                {(['library', 'graveyard', 'exile', ...(showCommandPile ? (['command'] as const) : [])] as const).map(zoneId => {
+                  const zoneKey = `zone_${player.seatIdx}_${zoneId}`;
+                  const isOwnDrop = Boolean(draggingCard && draggingCard.seatIdx === player.seatIdx);
+                  const bgCard =
+                    zoneId === 'graveyard' ? topGyCard :
+                    zoneId === 'exile' ? topExileCard :
+                    zoneId === 'command' ? topCmdCard : null;
+                  const title =
+                    zoneId === 'library' ? 'LIB' :
+                    zoneId === 'graveyard' ? 'GY' :
+                    zoneId === 'exile' ? 'EXILE' : 'CMD';
+                  const countText =
+                    zoneId === 'command' && player.commanderTax > 0
+                      ? `${player.zones.command.length} (+${player.commanderTax})`
+                      : String(player.zones[zoneId].length);
+                  const tooltip =
+                    zoneId === 'library'
+                      ? 'Click to search Library • Drag card here for Top of Library • Right-click for actions'
+                      : zoneId === 'graveyard'
+                      ? `${topGyCard ? `Graveyard (Top: ${topGyCard.name})` : 'Graveyard'} • Drag card here to discard/destroy • Right-click for actions`
+                      : zoneId === 'exile'
+                      ? `${topExileCard ? `Exile (Top: ${topExileCard.name})` : 'Exile'} • Drag card here to exile • Right-click for actions`
+                      : `Command Zone (Tax +${player.commanderTax}) • Drag Commander here • Right-click for actions`;
 
-                <button
-                  type="button"
-                  className="zone-pile is-graveyard"
-                  onClick={() => onOpenZones(player.seatIdx, 'graveyard')}
-                  onContextMenu={e => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onZoneContext?.(e, player.seatIdx, 'graveyard');
-                  }}
-                  onMouseEnter={() => {
-                    if (topGyCard) onInspect(topGyCard);
-                  }}
-                  title={topGyCard ? `Graveyard (Top: ${topGyCard.name}) • Right-click for actions` : 'Graveyard (Empty) • Right-click for actions'}
-                >
-                  {topGyCard?.img && <img className="zone-pile-bg" src={topGyCard.img} alt="" />}
-                  <div className="zone-pile-info">
-                    <span className="zone-pile-title">GY</span>
-                    <span className="zone-pile-count">{player.zones.graveyard.length}</span>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  className="zone-pile is-exile"
-                  onClick={() => onOpenZones(player.seatIdx, 'exile')}
-                  onContextMenu={e => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onZoneContext?.(e, player.seatIdx, 'exile');
-                  }}
-                  onMouseEnter={() => {
-                    if (topExileCard) onInspect(topExileCard);
-                  }}
-                  title={topExileCard ? `Exile (Top: ${topExileCard.name}) • Right-click for actions` : 'Exile (Empty) • Right-click for actions'}
-                >
-                  {topExileCard?.img && <img className="zone-pile-bg" src={topExileCard.img} alt="" />}
-                  <div className="zone-pile-info">
-                    <span className="zone-pile-title">EXILE</span>
-                    <span className="zone-pile-count">{player.zones.exile.length}</span>
-                  </div>
-                </button>
-
-                {showCommandPile && (
-                  <button
-                    type="button"
-                    className="zone-pile is-command"
-                    onClick={() => onOpenZones(player.seatIdx, 'command')}
-                    onContextMenu={e => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onZoneContext?.(e, player.seatIdx, 'command');
-                    }}
-                    onMouseEnter={() => {
-                      if (topCmdCard) onInspect(topCmdCard);
-                    }}
-                    title={`Command Zone (Tax +${player.commanderTax}) • Right-click for actions`}
-                  >
-                    {topCmdCard?.img && <img className="zone-pile-bg" src={topCmdCard.img} alt="" />}
-                    <div className="zone-pile-info">
-                      <span className="zone-pile-title">CMD</span>
-                      <span className="zone-pile-count">
-                        {player.zones.command.length}
-                        {player.commanderTax > 0 ? ` (+${player.commanderTax})` : ''}
-                      </span>
-                    </div>
-                  </button>
-                )}
+                  return (
+                    <button
+                      key={zoneId}
+                      type="button"
+                      className={`zone-pile is-${zoneId} ${isOwnDrop ? 'is-drop-ready' : ''} ${dropHoverKey === zoneKey ? 'is-drop-over' : ''}`}
+                      onClick={() => onOpenZones(player.seatIdx, zoneId)}
+                      onContextMenu={e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onZoneContext?.(e, player.seatIdx, zoneId);
+                      }}
+                      onDragOver={e => {
+                        if (!isOwnDrop) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        e.dataTransfer.dropEffect = 'move';
+                        if (dropHoverKey !== zoneKey) onDropHover?.(zoneKey);
+                      }}
+                      onDragLeave={e => {
+                        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                        if (dropHoverKey === zoneKey) onDropHover?.(null);
+                      }}
+                      onDrop={e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onDropHover?.(null);
+                        const payload = parseDragPayload(e);
+                        if (payload) onDropOnZone?.(payload, player.seatIdx, zoneId);
+                      }}
+                      onMouseEnter={() => {
+                        if (bgCard) onInspect(bgCard);
+                      }}
+                      title={tooltip}
+                    >
+                      {bgCard?.img && <img className="zone-pile-bg" src={bgCard.img} alt="" draggable={false} />}
+                      <div className="zone-pile-info">
+                        <span className="zone-pile-title">{title}</span>
+                        <span className="zone-pile-count">{countText}</span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </section>

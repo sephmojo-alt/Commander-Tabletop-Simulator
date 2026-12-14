@@ -19,7 +19,7 @@ import {
   type TargetRef,
   type ZoneId
 } from '@mind-sculptor/engine';
-import { Battlefield } from './components/Battlefield.js';
+import { Battlefield, type DraggedCardInfo } from './components/Battlefield.js';
 import { LobbyView } from './components/LobbyView.js';
 import {
   BugReporterModal,
@@ -151,6 +151,9 @@ export const App: React.FC = () => {
   const [pendingAbility, setPendingAbility] = useState<{ card: CardObject; abilityIdx: number; label: string; targets: TargetRef[] } | null>(null);
   const [pendingModalSpell, setPendingModalSpell] = useState<{ card: CardObject; options: ModalSpellOption[] } | null>(null);
   const [pendingBlockerId, setPendingBlockerId] = useState<string | null>(null);
+  const [draggingCard, setDraggingCard] = useState<DraggedCardInfo | null>(null);
+  const draggingCardRef = useRef<DraggedCardInfo | null>(null);
+  const [dropHoverKey, setDropHoverKey] = useState<string | null>(null);
   const [dismissedPromptIds, setDismissedPromptIds] = useState<Set<string>>(() => new Set());
   const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => Boolean(typeof document !== 'undefined' && document.fullscreenElement));
@@ -680,6 +683,242 @@ export const App: React.FC = () => {
     ctrl.dispatch({ type: 'CAST_SPELL', seatIdx: ctrl.activeControlSeat, cardId: c.id, autoTap: true });
   };
 
+  const handleCardDragStart = (e: React.DragEvent, info: DraggedCardInfo) => {
+    setCtxMenu(null);
+    draggingCardRef.current = info;
+    setDraggingCard(info);
+    e.dataTransfer.effectAllowed = 'move';
+    try {
+      e.dataTransfer.setData('application/x-mind-sculptor-card', JSON.stringify(info));
+      e.dataTransfer.setData('text/plain', info.cardId);
+    } catch {}
+  };
+
+  const handleCardDragEnd = () => {
+    draggingCardRef.current = null;
+    setDraggingCard(null);
+    setDropHoverKey(null);
+  };
+
+  const handleDropOnCard = (dragged: DraggedCardInfo, targetCard: CardObject, targetSeat: number) => {
+    const info = dragged || draggingCardRef.current;
+    draggingCardRef.current = null;
+    setDraggingCard(null);
+    setDropHoverKey(null);
+    if (!info) return;
+    const dragCard = state.cards[info.cardId];
+    if (!dragCard || dragCard.id === targetCard.id) return;
+
+    // 1. Dragging a spell from Hand directly onto a target permanent!
+    if (info.fromZone === 'hand') {
+      const dsl = compileCardDSL(dragCard);
+      if (dsl.modalOptions && dsl.modalOptions.length > 0) {
+        // Check if exactly one modal option legally targets this specific card!
+        const matchingModes = dsl.modalOptions.filter(opt => {
+          const { targets } = getLegalTargetsForCard(state, ctrl.activeControlSeat, dragCard.id, opt.idx);
+          return targets.some(t => t.kind === 'card' && t.id === targetCard.id);
+        });
+        if (matchingModes.length === 1) {
+          ctrl.dispatch({
+            type: 'CAST_SPELL',
+            seatIdx: ctrl.activeControlSeat,
+            cardId: dragCard.id,
+            chosenModeIdx: matchingModes[0].idx,
+            targets: [{ kind: 'card', id: targetCard.id, seatIdx: targetSeat, label: targetCard.name }],
+            autoTap: true
+          });
+          return;
+        }
+        setPendingModalSpell({ card: dragCard, options: dsl.modalOptions });
+        return;
+      }
+
+      const { requiresTarget, targets } = getLegalTargetsForCard(state, ctrl.activeControlSeat, dragCard.id);
+      if (requiresTarget && targets.some(t => t.kind === 'card' && t.id === targetCard.id)) {
+        ctrl.dispatch({
+          type: 'CAST_SPELL',
+          seatIdx: ctrl.activeControlSeat,
+          cardId: dragCard.id,
+          targets: [{ kind: 'card', id: targetCard.id, seatIdx: targetSeat, label: targetCard.name }],
+          autoTap: true
+        });
+        return;
+      }
+      if (targetSeat === info.seatIdx) {
+        handleHandCardClick(dragCard);
+      }
+      return;
+    }
+
+    // 2. Dragging a Battlefield permanent onto another Battlefield permanent!
+    if (info.fromZone === 'battlefield') {
+      // 2a. Blocking during DECLARE_BLOCKERS
+      if (
+        state.step === 'DECLARE_BLOCKERS' &&
+        legalBlockerIds.has(dragCard.id) &&
+        state.combat.attackers[targetCard.id]?.targetSeat === info.seatIdx
+      ) {
+        ctrl.dispatch({
+          type: 'DECLARE_BLOCKER',
+          seatIdx: info.seatIdx,
+          blockerId: dragCard.id,
+          attackerId: targetCard.id
+        });
+        return;
+      }
+
+      // 2b. Equipping Equipment directly onto a creature you control!
+      const equipAb = getActivatableAbilities(state, info.seatIdx, dragCard.id).find(
+        a => a.ability.kind === 'EQUIP' && a.legalTargets.some(t => t.kind === 'card' && t.id === targetCard.id)
+      );
+      if (equipAb) {
+        if (!equipAb.canActivate) {
+          ctrl.showToast(equipAb.reason || `Cannot equip ${dragCard.name} right now.`);
+          return;
+        }
+        ctrl.dispatch({
+          type: 'ACTIVATE_ABILITY',
+          seatIdx: info.seatIdx,
+          cardId: dragCard.id,
+          abilityIdx: equipAb.ability.actIdx,
+          targets: [{ kind: 'card', id: targetCard.id, seatIdx: targetSeat, label: targetCard.name }],
+          autoTap: true
+        });
+        return;
+      }
+
+      // 2c. Attacking an opponent's Planeswalker during DECLARE_ATTACKERS!
+      const td = state.derived.byCardId[targetCard.id];
+      if (
+        state.step === 'DECLARE_ATTACKERS' &&
+        legalAttackerIds.has(dragCard.id) &&
+        targetSeat !== info.seatIdx &&
+        td?.isPlaneswalker
+      ) {
+        ctrl.dispatch({
+          type: 'DECLARE_ATTACKER',
+          seatIdx: info.seatIdx,
+          cardId: dragCard.id,
+          targetKind: 'planeswalker',
+          targetSeat,
+          targetCardId: targetCard.id
+        });
+      }
+    }
+  };
+
+  const handleDropOnPlayer = (dragged: DraggedCardInfo, targetSeat: number) => {
+    setDraggingCard(null);
+    setDropHoverKey(null);
+    const dragCard = state.cards[dragged.cardId];
+    const targetPlayer = state.players[targetSeat];
+    if (!dragCard || !targetPlayer) return;
+
+    if (dragged.fromZone === 'hand') {
+      const { requiresTarget, targets } = getLegalTargetsForCard(state, ctrl.activeControlSeat, dragCard.id);
+      if (requiresTarget && targets.some(t => t.kind === 'player' && t.seatIdx === targetSeat)) {
+        ctrl.dispatch({
+          type: 'CAST_SPELL',
+          seatIdx: ctrl.activeControlSeat,
+          cardId: dragCard.id,
+          targets: [{ kind: 'player', seatIdx: targetSeat, label: targetPlayer.name }],
+          autoTap: true
+        });
+        return;
+      }
+    } else if (
+      dragged.fromZone === 'battlefield' &&
+      state.step === 'DECLARE_ATTACKERS' &&
+      legalAttackerIds.has(dragCard.id) &&
+      targetSeat !== dragged.seatIdx
+    ) {
+      ctrl.dispatch({
+        type: 'DECLARE_ATTACKER',
+        seatIdx: dragged.seatIdx,
+        cardId: dragCard.id,
+        targetKind: 'player',
+        targetSeat
+      });
+    }
+  };
+
+  const handleDropOnBattlefield = (dragged: DraggedCardInfo, targetSeat: number) => {
+    setDraggingCard(null);
+    setDropHoverKey(null);
+    const dragCard = state.cards[dragged.cardId];
+    if (!dragCard) return;
+
+    if (dragged.fromZone === 'hand') {
+      handleHandCardClick(dragCard);
+    } else if (
+      dragged.fromZone === 'battlefield' &&
+      targetSeat !== dragged.seatIdx &&
+      state.step === 'DECLARE_ATTACKERS' &&
+      legalAttackerIds.has(dragCard.id)
+    ) {
+      ctrl.dispatch({
+        type: 'DECLARE_ATTACKER',
+        seatIdx: dragged.seatIdx,
+        cardId: dragCard.id,
+        targetKind: 'player',
+        targetSeat
+      });
+    }
+  };
+
+  const handleDropOnZone = (dragged: DraggedCardInfo, targetSeat: number, zone: ZoneId) => {
+    setDraggingCard(null);
+    setDropHoverKey(null);
+    if (dragged.seatIdx !== targetSeat) return;
+    if (dragged.fromZone === zone) return;
+    ctrl.dispatch({
+      type: 'MOVE_CARD',
+      seatIdx: dragged.seatIdx,
+      cardId: dragged.cardId,
+      toZone: zone,
+      position: zone === 'library' ? 'top' : undefined
+    });
+  };
+
+  const handleDropOnHand = (dragged: DraggedCardInfo) => {
+    setDraggingCard(null);
+    setDropHoverKey(null);
+    if (dragged.fromZone === 'hand') return;
+    ctrl.dispatch({
+      type: 'MOVE_CARD',
+      seatIdx: dragged.seatIdx,
+      cardId: dragged.cardId,
+      toZone: 'hand'
+    });
+  };
+
+  const handleDropOnStack = (dragged: DraggedCardInfo) => {
+    setDraggingCard(null);
+    setDropHoverKey(null);
+    const dragCard = state.cards[dragged.cardId];
+    if (!dragCard || dragged.fromZone !== 'hand') return;
+    handleHandCardClick(dragCard);
+  };
+
+  const handleDropOnStackItem = (dragged: DraggedCardInfo, item: StackItem) => {
+    setDraggingCard(null);
+    setDropHoverKey(null);
+    const dragCard = state.cards[dragged.cardId];
+    if (!dragCard || dragged.fromZone !== 'hand') return;
+    const { requiresTarget, targets } = getLegalTargetsForCard(state, ctrl.activeControlSeat, dragCard.id);
+    if (requiresTarget && targets.some(t => t.kind === 'stack' && t.id === item.id)) {
+      ctrl.dispatch({
+        type: 'CAST_SPELL',
+        seatIdx: ctrl.activeControlSeat,
+        cardId: dragCard.id,
+        targets: [{ kind: 'stack', id: item.id, seatIdx: item.controllerSeat, label: item.name }],
+        autoTap: true
+      });
+      return;
+    }
+    handleHandCardClick(dragCard);
+  };
+
   // Active interactive Scry/Surveil or Library Tutor prompt for the current player
   const activeScryPrompt = state.prompts.find(
     (p): p is Extract<typeof state.prompts[number], { kind: 'SCRY_SURVEIL' }> =>
@@ -845,6 +1084,15 @@ export const App: React.FC = () => {
             legalBlockerIds={legalBlockerIds}
             validTargetCardIds={validTargetCardIds}
             validTargetPlayerSeats={validTargetPlayerSeats}
+            draggingCard={draggingCard}
+            dropHoverKey={dropHoverKey}
+            onCardDragStart={handleCardDragStart}
+            onCardDragEnd={handleCardDragEnd}
+            onDropHover={setDropHoverKey}
+            onDropOnCard={handleDropOnCard}
+            onDropOnPlayer={handleDropOnPlayer}
+            onDropOnBattlefield={handleDropOnBattlefield}
+            onDropOnZone={handleDropOnZone}
             onSelectTarget={handleSelectTarget}
             onInspect={setInspectedCard}
             onCardClick={handleBattlefieldCardClick}
@@ -964,19 +1212,47 @@ export const App: React.FC = () => {
                 </button>
               </div>
               <div className="topbar-group">
-                <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>Click hand card to Play Land / Cast Spell</span>
+                <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>Click or drag cards to play, target, equip, attack, or move zones</span>
               </div>
             </div>
 
             <div className="hand-main">
-              <div className="hand-cards">
+              <div
+                className={`hand-cards ${draggingCard && draggingCard.fromZone !== 'hand' ? 'is-drop-ready' : ''} ${dropHoverKey === 'hand' ? 'is-drop-over' : ''}`}
+                onDragOver={e => {
+                  if (!draggingCard || draggingCard.fromZone === 'hand') return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dropHoverKey !== 'hand') setDropHoverKey('hand');
+                }}
+                onDragLeave={e => {
+                  if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                  if (dropHoverKey === 'hand') setDropHoverKey(null);
+                }}
+                onDrop={e => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDropHoverKey(null);
+                  let payload = draggingCard;
+                  if (!payload) {
+                    try {
+                      const raw = e.dataTransfer.getData('application/x-mind-sculptor-card');
+                      if (raw) payload = JSON.parse(raw) as DraggedCardInfo;
+                    } catch {}
+                  }
+                  if (payload) handleDropOnHand(payload);
+                }}
+              >
                 {handCards.map(c => {
                   const isPlayable = playableCardIds.has(c.id);
                   return (
                     <div
                       key={c.id}
-                      className={`card-tile ${isPlayable ? 'is-playable' : ''}`}
+                      draggable
+                      className={`card-tile ${isPlayable ? 'is-playable' : ''} ${draggingCard?.cardId === c.id ? 'is-dragging' : ''}`}
                       style={{ height: 118 }}
+                      onDragStart={e => handleCardDragStart(e, { cardId: c.id, seatIdx: ctrl.activeControlSeat, fromZone: 'hand' })}
+                      onDragEnd={handleCardDragEnd}
                       onMouseEnter={() => setInspectedCard(c)}
                       onClick={() => handleHandCardClick(c)}
                       onContextMenu={e => {
@@ -986,7 +1262,7 @@ export const App: React.FC = () => {
                       }}
                     >
                       {c.img ? (
-                        <img src={c.img} alt={c.name} />
+                        <img src={c.img} alt={c.name} draggable={false} />
                       ) : (
                         <div className="card-fallback">
                           <strong>{c.name}</strong>
@@ -1064,6 +1340,11 @@ export const App: React.FC = () => {
             inspectedCard={inspectedCard}
             hoveredStackId={hoveredStackId}
             validTargetStackIds={validTargetStackIds}
+            draggingCard={draggingCard}
+            dropHoverKey={dropHoverKey}
+            onDropHover={setDropHoverKey}
+            onDropOnStack={handleDropOnStack}
+            onDropOnStackItem={handleDropOnStackItem}
             onSelectTarget={handleSelectTarget}
             onActivateAbility={handleActivateAbility}
             onOpenPrompt={pid => {
