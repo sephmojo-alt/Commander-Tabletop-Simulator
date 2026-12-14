@@ -204,7 +204,15 @@ export function shouldAutoPassPriority(state: GameState, seatIdx: number): boole
     return false;
   }
 
-  // 3. Empty stack: check configured step stops!
+  // 3. Empty stack: never auto-pass a defending player who has incoming attackers in DECLARE_BLOCKERS (CR 509.1)
+  if (
+    state.step === 'DECLARE_BLOCKERS' &&
+    Object.values(state.combat.attackers).some(a => a.targetSeat === seatIdx)
+  ) {
+    return false;
+  }
+
+  // 4. Empty stack: check configured step stops!
   const stepStop = state.priority.stops[seatIdx]?.[state.step as StepId];
   const isOwnTurn = seatIdx === state.activeSeat;
   if (!stepStop) return true; // No stop configured -> auto-pass!

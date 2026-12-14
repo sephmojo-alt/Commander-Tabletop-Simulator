@@ -1233,7 +1233,48 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
       return;
     }
 
-    // 6. Standard Mana Ability ("{T}: Add {G}" or "{T}: Add {C}{C}")
+    // 6. Standard Mana Ability ("{T}: Add {G}", "{T}: Add {C}{C}", "{T}: Add {R} or {W}", "{T}: Add one mana of any color")
+    const anyColorMana = /^add\s+one\s+mana\s+of\s+any\s+color\b/i.test(effectText);
+    const choiceManaMatch = effectText.match(/^add\s+(\{[WUBRGC]\}(?:(?:,\s*|\s+or\s+|\s*,\s*or\s+)\{[WUBRGC]\})+)/i);
+    if (anyColorMana && !/target/i.test(effectText)) {
+      (['W', 'U', 'B', 'R', 'G'] as ManaType[]).forEach((ch, mIdx) => {
+        abilities.push({
+          actIdx: idx * 10 + mIdx,
+          kind: 'MANA',
+          label: `Add {${ch}}`,
+          costText,
+          manaCost: manaCostSyms || undefined,
+          tapCost,
+          sacSelf,
+          lifeCost,
+          isManaAbility: true,
+          producesMana: [ch],
+          effectText
+        });
+      });
+      return;
+    }
+    if (choiceManaMatch && !/target/i.test(effectText)) {
+      const syms = choiceManaMatch[1].match(/\{([WUBRGC])\}/gi) || [];
+      const uniq = Array.from(new Set(syms.map(s => s.slice(1, -1).toUpperCase() as ManaType)));
+      uniq.forEach((ch, mIdx) => {
+        abilities.push({
+          actIdx: idx * 10 + mIdx,
+          kind: 'MANA',
+          label: `Add {${ch}}`,
+          costText,
+          manaCost: manaCostSyms || undefined,
+          tapCost,
+          sacSelf,
+          lifeCost,
+          isManaAbility: true,
+          producesMana: [ch],
+          effectText
+        });
+      });
+      return;
+    }
+
     const manaAddMatch = effectText.match(/^add\s+((?:\{[WUBRGC]\})+)/i);
     const producesMana: ManaType[] = [];
     if (manaAddMatch) {

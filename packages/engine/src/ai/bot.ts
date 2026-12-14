@@ -196,8 +196,9 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
       for (const atk of unblockedThreats) {
         const atkD = state.derived.byCardId[atk.attackerId];
         if (!atkD) continue;
-        // Find a profitable blocker (kills attacker & survives, or trades up, or prevents lethal)
         const legalBlks = availableBlockers.filter(b => checkBlockLegality(atkD, b.derived, false).legal);
+        // CR 702.110: Menace requires 2+ blockers — don't assign 1 illegal blocker if we only have 1!
+        if (atkD.keywords.includes('Menace') && legalBlks.length < 2) continue;
         const profitable = legalBlks.find(b => {
           const killsAtk = (b.derived.power || 0) >= (atkD.toughness || 0) || b.derived.keywords.includes('Deathtouch');
           const survives = (atkD.power || 0) < (b.derived.toughness || 0) && !atkD.keywords.includes('Deathtouch');
@@ -245,6 +246,26 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
       const landInHand = player.zones.hand.find(cid => /\bland\b/i.test(state.cards[cid]?.typeLine || ''));
       if (landInHand) {
         return { type: 'PLAY_LAND', seatIdx, cardId: landInHand };
+      }
+    }
+
+    // 4a2. Crack untapped Fetchlands (Arid Mesa, Flooded Strand, Scalding Tarn, etc.) when life > 2
+    if (player.life > 2) {
+      for (const cid of player.zones.battlefield) {
+        const c = state.cards[cid];
+        if (!c || c.tapped) continue;
+        const dsl = compileCardDSL(c);
+        const fetchAb = dsl.activatedAbilities.find(a => a.kind === 'FETCH_LAND');
+        if (fetchAb && (!fetchAb.lifeCost || player.life > fetchAb.lifeCost + 1)) {
+          const subs = fetchAb.fetchSubtypes || [];
+          const hasMatch = player.zones.library.some(lid => {
+            const lc = state.cards[lid];
+            return Boolean(lc && subs.some(sub => new RegExp(`\\b${sub}\\b`, 'i').test(lc.typeLine)));
+          });
+          if (hasMatch) {
+            return { type: 'ACTIVATE_ABILITY', seatIdx, cardId: c.id, abilityIdx: fetchAb.actIdx };
+          }
+        }
       }
     }
 

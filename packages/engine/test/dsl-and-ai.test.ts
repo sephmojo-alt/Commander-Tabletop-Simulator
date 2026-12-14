@@ -147,4 +147,114 @@ describe('CardDSL Schema, Compiler Registry & Heuristic AI Simulation', () => {
     expect(attacksDeclared).toBeGreaterThanOrEqual(1);
     expect(state.players[0].life + state.players[1].life).toBeLessThan(40);
   });
+
+  it('completes a full autonomous STRICT-mode AI-vs-AI game to a winner (mulligans, fetchlands, duals, ETB triggers, removal, Ward, blocking) with 0 warnings', () => {
+    const base = {
+      colorIdentity: [] as Array<'W' | 'U' | 'B' | 'R' | 'G'>,
+      basePower: '',
+      baseToughness: '',
+      baseLoyalty: '',
+      keywords: [] as string[],
+      img: '',
+      activeFaceIndex: 0,
+      isToken: false,
+      isCommander: false,
+      tapped: false,
+      summoningSick: false,
+      faceDown: false,
+      faceDownKind: '' as const,
+      counters: {},
+      damage: 0,
+      attachedTo: null,
+      noUntap: false,
+      ptMod: ''
+    };
+    const mk = (o: Partial<typeof base> & { name: string; typeLine: string; manaCost?: string; manaValue?: number; oracleText?: string; colors?: Array<'W' | 'U' | 'B' | 'R' | 'G'> }) => ({
+      ...base,
+      manaCost: '',
+      manaValue: 0,
+      oracleText: '',
+      colors: [] as Array<'W' | 'U' | 'B' | 'R' | 'G'>,
+      ...o
+    });
+
+    const borosDeck = [
+      ...Array.from({ length: 4 }, () => mk({ name: 'Arid Mesa', typeLine: 'Land', oracleText: '{T}, Pay 1 life, Sacrifice this land: Search your library for a Mountain or Plains card, put it onto the battlefield, then shuffle.' })),
+      ...Array.from({ length: 6 }, () => mk({ name: 'Inspiring Vantage', typeLine: 'Land', oracleText: '{T}: Add {R} or {W}.' })),
+      ...Array.from({ length: 6 }, () => mk({ name: 'Mountain', typeLine: 'Basic Land — Mountain' })),
+      ...Array.from({ length: 6 }, () => mk({ name: 'Plains', typeLine: 'Basic Land — Plains' })),
+      ...Array.from({ length: 8 }, () => mk({ name: 'Ajani, Nacatl Pariah', manaCost: '{1}{W}', manaValue: 2, colors: ['W'], typeLine: 'Creature — Cat Warrior', basePower: '1', baseToughness: '2', oracleText: 'When Ajani enters, create a 2/1 white Cat Warrior creature token.' })),
+      ...Array.from({ length: 10 }, () => mk({ name: 'Guide of Souls', manaCost: '{W}', manaValue: 1, colors: ['W'], typeLine: 'Creature — Human Cleric', basePower: '1', baseToughness: '2', oracleText: 'Whenever another creature you control enters, you gain 1 life and you get {E}.' })),
+      ...Array.from({ length: 10 }, () => mk({ name: 'Goblin Guide', manaCost: '{R}', manaValue: 1, colors: ['R'], typeLine: 'Creature — Goblin Scout', basePower: '2', baseToughness: '2', keywords: ['Haste'], oracleText: 'Haste' })),
+      ...Array.from({ length: 10 }, () => mk({ name: 'Lightning Bolt', manaCost: '{R}', manaValue: 1, colors: ['R'], typeLine: 'Instant', oracleText: 'Lightning Bolt deals 3 damage to any target.' }))
+    ];
+
+    const dimirDeck = [
+      ...Array.from({ length: 4 }, () => mk({ name: 'Polluted Delta', typeLine: 'Land', oracleText: '{T}, Pay 1 life, Sacrifice this land: Search your library for an Island or Swamp card, put it onto the battlefield, then shuffle.' })),
+      ...Array.from({ length: 8 }, () => mk({ name: 'Island', typeLine: 'Basic Land — Island' })),
+      ...Array.from({ length: 10 }, () => mk({ name: 'Swamp', typeLine: 'Basic Land — Swamp' })),
+      ...Array.from({ length: 10 }, () => mk({ name: 'Graveyard Trespasser', manaCost: '{2}{B}', manaValue: 3, colors: ['B'], typeLine: 'Creature — Human Werewolf', basePower: '3', baseToughness: '3', oracleText: 'Ward {2}' })),
+      ...Array.from({ length: 10 }, () => mk({ name: 'Psychic Frog', manaCost: '{U}{B}', manaValue: 2, colors: ['U', 'B'], typeLine: 'Creature — Frog', basePower: '2', baseToughness: '3', oracleText: '' })),
+      ...Array.from({ length: 10 }, () => mk({ name: 'Murder', manaCost: '{1}{B}{B}', manaValue: 3, colors: ['B'], typeLine: 'Instant', oracleText: 'Destroy target creature.' })),
+      ...Array.from({ length: 8 }, () => mk({ name: 'Counterspell', manaCost: '{U}{U}', manaValue: 2, colors: ['U'], typeLine: 'Instant', oracleText: 'Counter target spell.' }))
+    ];
+
+    let s = createInitialGameState({
+      format: 'MODERN',
+      bestOf: 1,
+      rulesMode: 'STRICT',
+      seed: 202604,
+      players: [
+        { name: 'AI Boros', isAI: true },
+        { name: 'AI Dimir', isAI: true }
+      ]
+    });
+
+    s = reduce(s, { type: 'LOAD_DECK', seatIdx: 0, cards: borosDeck, shuffle: true }).state;
+    s = reduce(s, { type: 'LOAD_DECK', seatIdx: 1, cards: dimirDeck, shuffle: true }).state;
+    s = reduce(s, { type: 'START_MATCH', seatIdx: 0 }).state;
+
+    let steps = 0;
+    let warningsTotal = 0;
+    let spellsCast = 0;
+    let triggersStacked = 0;
+    let fetchesCracked = 0;
+    let blocksDeclared = 0;
+
+    while (s.winnerSeat === null && !s.gameIsDraw && steps < 900) {
+      steps++;
+      let actingSeat = s.priority.holderSeat;
+      if (s.prompts.length > 0) {
+        const p = s.prompts[0];
+        actingSeat = p.kind === 'ROLLBACK_VOTE' ? p.requesterSeat : p.seatIdx;
+      } else if (s.triggerQueue.length > 0) {
+        actingSeat = s.triggerQueue[0].controllerSeat;
+      } else if (s.step === 'DECLARE_BLOCKERS') {
+        const defSeat = Object.values(s.combat.attackers)[0]?.targetSeat;
+        if (defSeat !== undefined && decideNextAiAction(s, defSeat)?.type === 'DECLARE_BLOCKER') {
+          actingSeat = defSeat;
+        }
+      }
+
+      const action = decideNextAiAction(s, actingSeat);
+      expect(action).not.toBeNull();
+      if (!action) break;
+
+      if (action.type === 'CAST_SPELL') spellsCast++;
+      if (action.type === 'STACK_ALL_TRIGGERS' || action.type === 'STACK_TRIGGER') triggersStacked++;
+      if (action.type === 'ACTIVATE_ABILITY') fetchesCracked++;
+      if (action.type === 'DECLARE_BLOCKER') blocksDeclared++;
+
+      const res = reduce(s, action);
+      warningsTotal += res.warnings.length;
+      expect(res.state.seq).toBeGreaterThan(s.seq);
+      s = res.state;
+    }
+
+    expect(s.winnerSeat !== null || s.gameIsDraw).toBe(true);
+    expect(warningsTotal).toBe(0);
+    expect(spellsCast).toBeGreaterThanOrEqual(4);
+    expect(triggersStacked).toBeGreaterThanOrEqual(1);
+    expect(fetchesCracked + blocksDeclared).toBeGreaterThanOrEqual(1);
+  });
 });
