@@ -182,11 +182,11 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   grid-template-columns: 1fr;
   grid-template-rows: minmax(0, 48fr) minmax(0, 52fr);
 }
-.battlefield-stage.layout-4pod-mtgo {
+.battlefield-stage.layout-4pod-focus {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-template-rows: minmax(0, 40fr) minmax(0, 60fr);
 }
-.battlefield-stage.layout-4pod-mtgo .seat-panel.is-primary {
+.battlefield-stage.layout-4pod-focus .seat-panel.is-primary {
   grid-column: 1 / -1;
   grid-row: 2;
 }
@@ -218,11 +218,11 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   flex-wrap: wrap;
   flex-shrink: 0;
 }
-.battlefield-stage.layout-4pod-mtgo .seat-panel:not(.is-primary) .seat-title {
+.battlefield-stage.layout-4pod-focus .seat-panel:not(.is-primary) .seat-title {
   font-size: 11px;
 }
-.battlefield-stage.layout-4pod-mtgo .seat-panel:not(.is-primary) .life-controls button,
-.battlefield-stage.layout-4pod-mtgo .seat-panel:not(.is-primary) .seat-zone-pills button {
+.battlefield-stage.layout-4pod-focus .seat-panel:not(.is-primary) .life-controls button,
+.battlefield-stage.layout-4pod-focus .seat-panel:not(.is-primary) .seat-zone-pills button {
   padding: 1px 4px;
   font-size: 9.5px;
 }

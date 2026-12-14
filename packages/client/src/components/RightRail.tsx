@@ -54,7 +54,7 @@ export const RightRail: React.FC<RightRailProps> = ({
   };
 
   return (
-    <aside className="right-rail" aria-label="MTGO Inspector, Prompts, Stack and Log">
+    <aside className="right-rail" aria-label="Mind Sculptor Inspector, Prompts, Stack and Log">
       {/* 1. Pinned Card Inspector */}
       <section className="rail-card">
         <div className="rail-header">

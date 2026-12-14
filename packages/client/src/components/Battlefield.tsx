@@ -23,7 +23,7 @@ const KW_ICON: Record<string, string> = {
 interface BattlefieldProps {
   state: GameState;
   primarySeat: number;
-  fourPodMode: 'mtgo' | 'grid';
+  fourPodMode: 'focus' | 'grid';
   onInspect: (card: CardObject) => void;
   onCardClick: (card: CardObject, seatIdx: number) => void;
   onCardContext: (e: React.MouseEvent, card: CardObject, seatIdx: number) => void;
@@ -79,7 +79,7 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
   const is1v1 = seatCount === 2;
   const stageClass = is1v1
     ? 'battlefield-stage layout-1v1'
-    : (fourPodMode === 'mtgo' ? 'battlefield-stage layout-4pod-mtgo' : 'battlefield-stage layout-4pod-grid');
+    : (fourPodMode === 'focus' ? 'battlefield-stage layout-4pod-focus' : 'battlefield-stage layout-4pod-grid');
 
   // Order seats so opponents appear on top and `primarySeat` appears on bottom!
   const orderedSeats: PlayerState[] = [];

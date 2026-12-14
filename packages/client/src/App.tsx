@@ -47,7 +47,7 @@ interface ArrowLine {
 export const App: React.FC = () => {
   const ctrl = useGameController();
   const [railOpen, setRailOpen] = useState(true);
-  const [fourPodMode, setFourPodMode] = useState<'mtgo' | 'grid'>('mtgo');
+  const [fourPodMode, setFourPodMode] = useState<'focus' | 'grid'>('focus');
   const [inspectedCard, setInspectedCard] = useState<CardObject | null>(null);
   const [hoveredStackId, setHoveredStackId] = useState<string | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; card: CardObject; seatIdx: number } | null>(null);
@@ -284,8 +284,8 @@ export const App: React.FC = () => {
 
         <div className="topbar-group">
           {state.players.length > 2 && (
-            <button type="button" onClick={() => setFourPodMode(m => m === 'mtgo' ? 'grid' : 'mtgo')}>
-              {fourPodMode === 'mtgo' ? '◫ MTGO Focus' : '⊞ 2×2 Grid'}
+            <button type="button" onClick={() => setFourPodMode(m => m === 'focus' ? 'grid' : 'focus')}>
+              {fourPodMode === 'focus' ? '◫ Primary Focus' : '⊞ 2×2 Grid'}
             </button>
           )}
           <button
