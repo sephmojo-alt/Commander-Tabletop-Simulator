@@ -36,6 +36,7 @@ import {
   deterministicShuffle,
   FORMAT_RULES,
   makeCardObject,
+  nextRandom,
   parseManaCost,
   payManaCostFromPool
 } from './state.js';
@@ -1550,8 +1551,9 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
   // Ensure derived board is always warm before processing the action
   state.derived = evaluateLayers(state);
 
-  // While between games or after a match is complete, block in-game actions cleanly
+  // While pre-game, between games, or after a match is complete, block in-game actions cleanly
   const ALLOWED_OUTSIDE_GAME = new Set<GameAction['type']>([
+    'START_MATCH',
     'CHOOSE_PLAY_DRAW',
     'CONCEDE',
     'OFFER_DRAW',
@@ -1564,9 +1566,11 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
   ]);
   if (state.match.status !== 'IN_GAME' && !ALLOWED_OUTSIDE_GAME.has(action.type)) {
     warnings.push(
-      state.match.status === 'BETWEEN_GAMES'
-        ? `Game ${state.match.gameNumber} has ended — choose Play or Draw to begin Game ${state.match.gameNumber + 1}.`
-        : `Match is complete (${formatMatchScore(state)}).`
+      state.match.status === 'PRE_GAME'
+        ? 'Load decks for all players and click Start Match to begin.'
+        : state.match.status === 'BETWEEN_GAMES'
+          ? `Game ${state.match.gameNumber} has ended — choose Play or Draw to begin Game ${state.match.gameNumber + 1}.`
+          : `Match is complete (${formatMatchScore(state)}).`
     );
     return { state: prevState, events, warnings };
   }
@@ -3164,6 +3168,85 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       const otherSeat = state.players.find(p => p.seatIdx !== action.seatIdx)?.seatIdx ?? 0;
       const nextStartingSeat = action.play ? action.seatIdx : otherSeat;
       startNextMatchGame(state, nextStartingSeat, events);
+      break;
+    }
+
+    case 'START_MATCH': {
+      if (state.match.status !== 'PRE_GAME') {
+        warnings.push('Match has already started.');
+        return { state: prevState, events, warnings };
+      }
+      const missingSeats = state.players.filter(
+        p => p.zones.library.length + p.zones.command.length + p.zones.hand.length === 0
+      );
+      if (missingSeats.length > 0) {
+        warnings.push(
+          `Load decks for all players before starting the match (waiting on: ${missingSeats.map(p => p.name).join(', ')}).`
+        );
+        return { state: prevState, events, warnings };
+      }
+
+      // Deterministic random coin flip / die roll to select starting player!
+      const [nextSeed, roll] = nextRandom(state.rngSeed);
+      state.rngSeed = nextSeed;
+      const startingSeat = Math.floor(roll * state.players.length);
+
+      state.match.status = 'IN_GAME';
+      state.match.startingSeat = startingSeat;
+      state.activeSeat = startingSeat;
+      state.priority.holderSeat = startingSeat;
+      state.priority.passedSeats = [];
+      state.turnNumber = 1;
+      state.step = 'MAIN_1';
+      state.prompts = [];
+
+      const rules = FORMAT_RULES[state.format];
+      for (const p of state.players) {
+        // Ensure any cards in hand are returned to library before shuffling & dealing fresh 7
+        for (const cid of [...p.zones.hand]) {
+          const c = state.cards[cid];
+          if (c) {
+            c.zone = 'library';
+            p.zones.library.push(cid);
+          }
+        }
+        p.zones.hand = [];
+        p.mulligansTaken = 0;
+        p.openingHandKept = false;
+
+        if (p.zones.library.length > 0) {
+          const shuffled = deterministicShuffle(p.zones.library, state.rngSeed);
+          p.zones.library = shuffled.items;
+          state.rngSeed = shuffled.seed;
+
+          const drawCount = Math.min(7, p.zones.library.length);
+          for (let i = 0; i < drawCount; i++) {
+            const cid = p.zones.library.pop();
+            if (cid && state.cards[cid]) {
+              state.cards[cid].zone = 'hand';
+              p.zones.hand.push(cid);
+            }
+          }
+          state.prompts.push({
+            id: `mull_g1_${state.seq}_${p.seatIdx}`,
+            kind: 'MULLIGAN_DECISION',
+            seatIdx: p.seatIdx,
+            mulligansTaken: 0,
+            freeMulligans: rules.freeMulligans,
+            cardsToBottom: 0,
+            phase: 'decide'
+          });
+        }
+      }
+
+      const starterName = state.players[startingSeat]?.name || `Seat ${startingSeat + 1}`;
+      appendLog(
+        state,
+        startingSeat,
+        'system',
+        `🎲 Coin flip: ${starterName} goes first! Opening hands (7) dealt to all players.`
+      );
+      events.push({ type: 'MATCH_STARTED', detail: { startingSeat } });
       break;
     }
 

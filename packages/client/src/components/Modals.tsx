@@ -310,9 +310,11 @@ export const DeckbuilderModal: React.FC<{
           <button type="button" className="primary" disabled={loading} onClick={() => importAndValidate(true)}>
             {loading
               ? 'Fetching Scryfall...'
-              : state.match.status === 'BETWEEN_GAMES'
-                ? `Save Deck for Game ${state.match.gameNumber + 1}`
-                : 'Import & Opening Hand (7)'}
+              : state.match.status === 'PRE_GAME'
+                ? '📥 Load Deck'
+                : state.match.status === 'BETWEEN_GAMES'
+                  ? `Save Deck for Game ${state.match.gameNumber + 1}`
+                  : 'Import & Opening Hand (7)'}
           </button>
         </div>
       </div>
@@ -1038,6 +1040,13 @@ export const OpeningHandModal: React.FC<{
         <div className="opening-rule-banner">
           <div className="lobby-row">
             <span className="badge accent">{rules.label}</span>
+            {state.players.length > 1 && (
+              <span className={`badge ${state.match.startingSeat === prompt.seatIdx ? 'live' : 'warn'}`}>
+                {state.match.startingSeat === prompt.seatIdx
+                  ? '⚡ On the Play (You Go First)'
+                  : `🃏 On the Draw (${state.players[state.match.startingSeat]?.name || `Seat ${state.match.startingSeat + 1}`} Goes First)`}
+              </span>
+            )}
             <span className="badge">{landCount} Land{landCount === 1 ? '' : 's'} &bull; {spellCount} Spell{spellCount === 1 ? '' : 's'}</span>
             {prompt.freeMulligans > 0 ? (
               <span className="badge live">

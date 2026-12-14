@@ -127,12 +127,14 @@ export function useGameController() {
     format: GameFormat;
     players: Array<{ name: string; isAI?: boolean }>;
     bestOf?: MatchBestOf;
+    preGame?: boolean;
     rulesMode?: 'STRICT' | 'SANDBOX';
     seed?: number;
   }) => {
     const init = createInitialGameState({
       format: opts.format,
       bestOf: opts.bestOf,
+      preGame: opts.preGame ?? true,
       rulesMode: opts.rulesMode,
       seed: opts.seed ?? Math.floor(Math.random() * 1_000_000),
       players: opts.players

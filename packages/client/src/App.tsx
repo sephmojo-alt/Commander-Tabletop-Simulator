@@ -39,6 +39,8 @@ import {
   ZoneDrawerModal
 } from './components/Modals.js';
 import { RightRail } from './components/RightRail.js';
+import { getMetaDecksForFormat } from './data/metaDecks.js';
+import { fetchScryfallDeck, parseDecklistText } from './services/scryfall.js';
 import { isSoundEnabled, toggleSound } from './services/sound.js';
 import { useGameController } from './store/useGameController.js';
 
@@ -154,6 +156,7 @@ export const App: React.FC = () => {
   };
   const [modal, setModal] = useState<null | { kind: 'layers' | 'deck' | 'sandbox' | 'bug' | 'token' | 'match'; card?: CardObject } | { kind: 'zones'; seatIdx: number; tab: ZoneId }>(null);
   const [dismissedMatchKey, setDismissedMatchKey] = useState<string | null>(null);
+  const [startingMatch, setStartingMatch] = useState(false);
   const [pendingCast, setPendingCast] = useState<{ card: CardObject; targets: TargetRef[]; chosenModeIdx?: number } | null>(null);
   const [pendingAbility, setPendingAbility] = useState<{ card: CardObject; abilityIdx: number; label: string; targets: TargetRef[] } | null>(null);
   const [pendingTrigger, setPendingTrigger] = useState<{ tr: QueuedTrigger; targets: TargetRef[] } | null>(null);
@@ -1079,7 +1082,80 @@ export const App: React.FC = () => {
             );
           })()}
 
-          {state.match.status !== 'IN_GAME' && !modal && (
+          {state.match.status === 'PRE_GAME' && (() => {
+            const seatStatus = state.players.map(p => ({
+              seatIdx: p.seatIdx,
+              name: p.name,
+              isAI: p.isAI,
+              count: p.zones.library.length + p.zones.command.length + p.zones.hand.length
+            }));
+            const humanMissing = seatStatus.filter(s => !s.isAI && s.count === 0);
+            const aiMissing = seatStatus.filter(s => s.isAI && s.count === 0);
+            const allHumansLoaded = humanMissing.length === 0;
+            const canClickStart =
+              !startingMatch &&
+              (ctrl.mode === 'LOCAL' ? allHumansLoaded : seatStatus.every(s => s.count > 0));
+
+            const handleStartMatchClick = async () => {
+              if (!canClickStart) return;
+              setStartingMatch(true);
+              try {
+                // In local Play vs AI, automatically load a random legal meta deck for any AI seat without a deck!
+                if (ctrl.mode === 'LOCAL' && aiMissing.length > 0) {
+                  const pool = getMetaDecksForFormat(state.format);
+                  const hasCmd = FORMAT_RULES[state.format].hasCommander;
+                  for (const ai of aiMissing) {
+                    const pick = pool[Math.floor(Math.random() * pool.length)];
+                    if (pick) {
+                      const parsed = parseDecklistText(pick.decklist, hasCmd);
+                      const { cards } = await fetchScryfallDeck(parsed);
+                      ctrl.dispatch({ type: 'LOAD_DECK', seatIdx: ai.seatIdx, cards, shuffle: true, startOpeningHand: false });
+                    }
+                  }
+                }
+                ctrl.dispatch({ type: 'START_MATCH', seatIdx: ctrl.activeControlSeat });
+              } finally {
+                setStartingMatch(false);
+              }
+            };
+
+            return (
+              <div className="action-mode-banner" style={{ background: 'rgba(15, 23, 42, 0.95)', borderColor: '#38bdf8', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <strong>🎴 Pre-Game Setup:</strong>
+                  {seatStatus.map(s => (
+                    <span key={s.seatIdx} className={`badge ${s.count > 0 ? 'live' : 'warn'}`}>
+                      {s.name}: {s.count > 0 ? `✓ ${s.count} cards` : s.isAI ? '🤖 Auto-Deck Ready' : '⏳ Load Deck'}
+                    </span>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button type="button" onClick={() => setModal({ kind: 'deck' })}>
+                    📚 Load Deck
+                  </button>
+                  <button
+                    type="button"
+                    className="success"
+                    disabled={!canClickStart}
+                    title={
+                      canClickStart
+                        ? 'Randomly select who goes first and deal opening hands to all players'
+                        : 'All human players must load a deck first'
+                    }
+                    onClick={handleStartMatchClick}
+                  >
+                    {startingMatch
+                      ? '⏳ Loading AI Deck...'
+                      : state.players.length > 1
+                        ? '🎲 Start Match (Random First Player)'
+                        : '🎲 Start Fishbowl'}
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {(state.match.status === 'BETWEEN_GAMES' || state.match.status === 'COMPLETE') && !modal && (
             <div className="action-mode-banner" style={{ background: 'rgba(30, 58, 138, 0.92)' }}>
               <span>
                 {state.match.status === 'COMPLETE'
@@ -2036,7 +2112,7 @@ export const App: React.FC = () => {
       {(() => {
         const matchAutoKey = `${state.id}_${state.match.gameNumber}_${state.match.status}`;
         const autoOpenMatch =
-          state.match.status !== 'IN_GAME' &&
+          (state.match.status === 'BETWEEN_GAMES' || state.match.status === 'COMPLETE') &&
           !modal &&
           dismissedMatchKey !== matchAutoKey;
         if (modal?.kind !== 'match' && !autoOpenMatch) return null;

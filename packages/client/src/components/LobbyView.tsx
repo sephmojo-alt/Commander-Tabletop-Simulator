@@ -227,6 +227,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                         name: roomName,
                         format,
                         bestOf: effectiveBestOf,
+                        preGame: true,
                         bracket,
                         turnTimerSec,
                         allowSpectators: true

@@ -213,4 +213,51 @@ describe('Best-of-3 Match Logic, Draws & Multi-Format 60-Card Selection', () => 
     expect(s3.match.matchWinnerSeat).toBe(1);
     expect(s3.match.wins[1]).toBe(2);
   });
+
+  it('waits in PRE_GAME until all decks are loaded, then START_MATCH rolls random first player and deals opening hands', () => {
+    let s = createInitialGameState({
+      format: 'MODERN',
+      preGame: true,
+      seed: 12345,
+      players: [{ name: 'Alice' }, { name: 'Bob' }]
+    });
+    expect(s.match.status).toBe('PRE_GAME');
+
+    // Load Seat 0 deck -> NO opening hand yet!
+    s = reduce(s, { type: 'LOAD_DECK', seatIdx: 0, cards: makeBasicDeck('Mountain', 60), startOpeningHand: true }).state;
+    expect(s.players[0].zones.hand.length).toBe(0);
+    expect(s.prompts.length).toBe(0);
+
+    // Trying to START_MATCH before Seat 1 loads a deck fails!
+    const earlyStart = reduce(s, { type: 'START_MATCH', seatIdx: 0 });
+    expect(earlyStart.warnings.length).toBeGreaterThan(0);
+    expect(earlyStart.state.match.status).toBe('PRE_GAME');
+
+    // Load Seat 1 deck -> still waits in PRE_GAME until START_MATCH!
+    s = reduce(s, { type: 'LOAD_DECK', seatIdx: 1, cards: makeBasicDeck('Island', 60), startOpeningHand: true }).state;
+    expect(s.players[1].zones.hand.length).toBe(0);
+    expect(s.prompts.length).toBe(0);
+
+    // START_MATCH -> transitions to IN_GAME, rolls first player, deals 7 to both players & prompts Mulligan!
+    s = reduce(s, { type: 'START_MATCH', seatIdx: 0 }).state;
+    expect(s.match.status).toBe('IN_GAME');
+    expect([0, 1]).toContain(s.match.startingSeat);
+    expect(s.activeSeat).toBe(s.match.startingSeat);
+    expect(s.priority.holderSeat).toBe(s.match.startingSeat);
+    expect(s.players[0].zones.hand.length).toBe(7);
+    expect(s.players[1].zones.hand.length).toBe(7);
+    expect(s.prompts.filter(p => p.kind === 'MULLIGAN_DECISION').length).toBe(2);
+
+    // Verify different seeds produce both Seat 0 and Seat 1 as starting player
+    const starters = new Set<number>();
+    for (let seed = 1; seed <= 30; seed++) {
+      let g = createInitialGameState({ format: 'MODERN', preGame: true, seed, players: [{ name: 'A' }, { name: 'B' }] });
+      g = reduce(g, { type: 'LOAD_DECK', seatIdx: 0, cards: makeBasicDeck('Mountain', 20) }).state;
+      g = reduce(g, { type: 'LOAD_DECK', seatIdx: 1, cards: makeBasicDeck('Island', 20) }).state;
+      g = reduce(g, { type: 'START_MATCH', seatIdx: 0 }).state;
+      starters.add(g.match.startingSeat);
+    }
+    expect(starters.has(0)).toBe(true);
+    expect(starters.has(1)).toBe(true);
+  });
 });

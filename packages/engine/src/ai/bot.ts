@@ -53,7 +53,7 @@ function getPotentialManaPool(state: GameState, seatIdx: number): { pool: ManaPo
  */
 export function decideNextAiAction(state: GameState, seatIdx: number): GameAction | null {
   const player = state.players[seatIdx];
-  if (!player || state.match.status === 'COMPLETE') return null;
+  if (!player || state.match.status === 'COMPLETE' || state.match.status === 'PRE_GAME') return null;
 
   // 0a. Respond to pending intentional draw offer
   if (state.match.drawOffer && !state.match.drawOffer.acceptedSeats.includes(seatIdx)) {

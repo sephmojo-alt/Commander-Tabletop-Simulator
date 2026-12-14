@@ -662,7 +662,7 @@ export interface MatchState {
   wins: Record<number, number>;
   draws: number;
   results: MatchGameResult[];
-  status: 'IN_GAME' | 'BETWEEN_GAMES' | 'COMPLETE';
+  status: 'PRE_GAME' | 'IN_GAME' | 'BETWEEN_GAMES' | 'COMPLETE';
   matchWinnerSeat: number | null;
   matchIsDraw: boolean;
   /** Seat that took the first turn of the current game */
@@ -764,7 +764,8 @@ export type GameAction =
   | { type: 'CONCEDE'; seatIdx: number; scope: 'game' | 'match' }
   | { type: 'OFFER_DRAW'; seatIdx: number; scope: 'game' | 'match' }
   | { type: 'RESPOND_DRAW'; seatIdx: number; accept: boolean }
-  | { type: 'CHOOSE_PLAY_DRAW'; seatIdx: number; play: boolean };
+  | { type: 'CHOOSE_PLAY_DRAW'; seatIdx: number; play: boolean }
+  | { type: 'START_MATCH'; seatIdx: number };
 
 export interface ReduceResult {
   state: GameState;

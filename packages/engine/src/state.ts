@@ -122,7 +122,11 @@ export const FORMAT_RULES: Record<GameFormat, FormatRules> = {
   }
 };
 
-export function createMatchState(bestOf: MatchBestOf, startingSeat = 0): MatchState {
+export function createMatchState(
+  bestOf: MatchBestOf,
+  startingSeat = 0,
+  preGame = false
+): MatchState {
   return {
     bestOf,
     winsNeeded: Math.floor(bestOf / 2) + 1,
@@ -130,7 +134,7 @@ export function createMatchState(bestOf: MatchBestOf, startingSeat = 0): MatchSt
     wins: {},
     draws: 0,
     results: [],
-    status: 'IN_GAME',
+    status: preGame ? 'PRE_GAME' : 'IN_GAME',
     matchWinnerSeat: null,
     matchIsDraw: false,
     startingSeat,
@@ -274,6 +278,8 @@ export interface CreateGameOptions {
   bestOf?: MatchBestOf;
   /** Seat taking the first turn of Game 1 */
   startingSeat?: number;
+  /** Start in PRE_GAME awaiting decks from all seats before START_MATCH rolls first player & deals hands */
+  preGame?: boolean;
   seed?: number;
   players?: Array<{ id?: string; name: string; isAI?: boolean }>;
 }
@@ -372,7 +378,7 @@ export function createInitialGameState(opts: CreateGameOptions = {}): GameState 
     ],
     winnerSeat: null,
     gameIsDraw: false,
-    match: createMatchState(bestOf, startingSeat)
+    match: createMatchState(bestOf, startingSeat, Boolean(opts.preGame))
   };
 }
 

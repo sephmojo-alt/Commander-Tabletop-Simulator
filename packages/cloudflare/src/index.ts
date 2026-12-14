@@ -480,6 +480,7 @@ export class MindSculptorHub implements DurableObject {
           id: roomId,
           format,
           bestOf,
+          preGame: Boolean(msg.preGame),
           rulesMode,
           seed: typeof msg.seed === 'number' ? msg.seed : Date.now(),
           players: Array.from({ length: rules.maxSeats }, (_, i) => ({
