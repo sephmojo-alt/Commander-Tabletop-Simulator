@@ -1,0 +1,561 @@
+// ============================================================================
+// @xmage/engine — Core Deterministic MTG Types & Declarative Card DSL Schema
+// ============================================================================
+
+export type Color = 'W' | 'U' | 'B' | 'R' | 'G';
+export type ManaType = Color | 'C';
+export type ManaPool = Record<ManaType, number>;
+
+export type ZoneId =
+  | 'library'
+  | 'hand'
+  | 'battlefield'
+  | 'graveyard'
+  | 'exile'
+  | 'command'
+  | 'stack'
+  | 'sideboard';
+
+export type StepId =
+  | 'UNTAP'
+  | 'UPKEEP'
+  | 'DRAW'
+  | 'MAIN_1'
+  | 'BEGIN_COMBAT'
+  | 'DECLARE_ATTACKERS'
+  | 'DECLARE_BLOCKERS'
+  | 'FIRST_STRIKE_DAMAGE'
+  | 'COMBAT_DAMAGE'
+  | 'END_COMBAT'
+  | 'MAIN_2'
+  | 'END_STEP'
+  | 'CLEANUP';
+
+export const TURN_STEPS: readonly StepId[] = [
+  'UNTAP',
+  'UPKEEP',
+  'DRAW',
+  'MAIN_1',
+  'BEGIN_COMBAT',
+  'DECLARE_ATTACKERS',
+  'DECLARE_BLOCKERS',
+  'FIRST_STRIKE_DAMAGE',
+  'COMBAT_DAMAGE',
+  'END_COMBAT',
+  'MAIN_2',
+  'END_STEP',
+  'CLEANUP'
+] as const;
+
+export type GameFormat =
+  | 'COMMANDER_4'
+  | 'COMMANDER_1V1'
+  | 'MODERN'
+  | 'STANDARD'
+  | 'LEGACY'
+  | 'PREMODERN'
+  | 'PAUPER'
+  | 'LIMITED'
+  | 'SANDBOX';
+
+export interface FormatRules {
+  id: GameFormat;
+  label: string;
+  maxSeats: number;
+  startingLife: number;
+  hasCommander: boolean;
+  hasSideboard: boolean;
+  minDeckSize: number;
+  exactDeckSize?: number;
+  singleton: boolean;
+  maxCopies: number;
+  firstPlayerSkipsDraw: boolean;
+}
+
+export interface ParsedManaCost {
+  raw: string;
+  generic: number;
+  W: number;
+  U: number;
+  B: number;
+  R: number;
+  G: number;
+  C: number;
+  X: number;
+  mv: number;
+}
+
+export interface CardFaceData {
+  name: string;
+  manaCost: string;
+  typeLine: string;
+  oracleText: string;
+  power?: string;
+  toughness?: string;
+  loyalty?: string;
+  colors: Color[];
+  img: string;
+}
+
+// ============================================================================
+// Declarative Card Schema (DSL)
+// ============================================================================
+
+export type EffectScope =
+  | 'self'
+  | 'attached_host'
+  | 'your_creatures'
+  | 'other_your_creatures'
+  | 'opponent_creatures'
+  | 'all_creatures'
+  | 'nonbasic_lands'
+  | 'all_lands'
+  | 'all_permanents'
+  | 'other_non_aura_enchantments'
+  | 'specific_card';
+
+export interface ContinuousEffectSpec {
+  subId: string;
+  layer: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  sublayer?: '1a' | '1b' | '7a' | '7b' | '7c' | '7d';
+  scope: EffectScope;
+  subtype?: string | null;
+  summary: string;
+  // Layer 1
+  copySourceId?: string;
+  // Layer 2
+  setControllerSeat?: number;
+  // Layer 4
+  setLandSubtype?: string;
+  addLandSubtype?: string;
+  removeLandAbilities?: boolean;
+  addType?: string;
+  addSubtype?: string;
+  // Layer 5
+  setColors?: Color[];
+  // Layer 6
+  addKeywords?: string[];
+  removeAllAbilities?: boolean;
+  // Layer 7
+  setPower?: number;
+  setToughness?: number;
+  ptEqualsManaValue?: boolean; // Opalescence / Starfield of Nyx
+  modPower?: number;
+  modToughness?: number;
+  switchPT?: boolean;
+}
+
+export interface ActiveContinuousEffect extends ContinuousEffectSpec {
+  id: string;
+  auto: boolean;
+  enabled: boolean;
+  sourceCardId?: string;
+  sourceName: string;
+  sourceSeat: number;
+  targetCardId?: string;
+  attachedHostId?: string | null;
+  duration: 'static' | 'eot' | 'permanent';
+  timestamp: number;
+}
+
+export type ReplacementEventKind =
+  | 'DRAW'
+  | 'DAMAGE'
+  | 'CREATE_TOKEN'
+  | 'ADD_COUNTERS'
+  | 'ZONE_CHANGE';
+
+export type ReplacementActionKind =
+  | 'EXILE_INSTEAD'
+  | 'DOUBLE'
+  | 'ADD_ONE'
+  | 'PREVENT_ALL'
+  | 'HALVE_ROUND_UP'
+  | 'SKIP_EVENT';
+
+export interface ReplacementEffectSpec {
+  subId: string;
+  eventKind: ReplacementEventKind;
+  appliesTo: 'you' | 'opponents' | 'any' | 'self';
+  action: ReplacementActionKind;
+  fromZone?: ZoneId;
+  toZone?: ZoneId;
+  counterType?: string;
+  summary: string;
+}
+
+export interface ActiveReplacementEffect extends ReplacementEffectSpec {
+  id: string;
+  sourceCardId: string;
+  sourceName: string;
+  sourceSeat: number;
+  timestamp: number;
+}
+
+export type TriggerEventType =
+  | 'PHASE_UPKEEP'
+  | 'PHASE_DRAW'
+  | 'PHASE_BEGIN_COMBAT'
+  | 'PHASE_END_STEP'
+  | 'ENTERS_BATTLEFIELD'
+  | 'LANDFALL'
+  | 'DIES'
+  | 'LEAVES_BATTLEFIELD'
+  | 'SPELL_CAST'
+  | 'CARD_DRAWN'
+  | 'ATTACKS'
+  | 'BLOCKS'
+  | 'COMBAT_DAMAGE_PLAYER'
+  | 'LIFE_GAINED'
+  | 'LIFE_LOST'
+  | 'TOKEN_CREATED';
+
+export interface QuickEffectSpec {
+  type:
+    | 'draw'
+    | 'token'
+    | 'gainLife'
+    | 'opponentsLoseLife'
+    | 'selfLoseLife'
+    | 'plusCounter'
+    | 'scrySurveil'
+    | 'mill'
+    | 'energy'
+    | 'tempBuff';
+  count?: number;
+  amount?: number;
+  tokenName?: string;
+  ptMod?: string;
+  label: string;
+}
+
+export interface TriggeredAbilitySpec {
+  trigIdx: number;
+  triggerKey: string; // Stable key for "Always yield to this trigger"
+  event: TriggerEventType;
+  scope: string;
+  optional: boolean;
+  fullText: string;
+  effectText: string;
+  quickEffects: QuickEffectSpec[];
+}
+
+export interface ActivatedAbilitySpec {
+  actIdx: number;
+  costText: string;
+  manaCost?: string;
+  tapCost: boolean;
+  sacSelf: boolean;
+  isManaAbility: boolean;
+  producesMana?: ManaType[];
+  effectText: string;
+}
+
+export interface CardDSL {
+  schemaVersion: 1;
+  keywords: string[];
+  toxicValue: number;
+  cantBeBlocked: boolean;
+  continuousEffects: ContinuousEffectSpec[];
+  replacementEffects: ReplacementEffectSpec[];
+  triggers: TriggeredAbilitySpec[];
+  activatedAbilities: ActivatedAbilitySpec[];
+}
+
+// ============================================================================
+// Canonical Game Objects & Derived Layer State
+// ============================================================================
+
+export interface CardObject {
+  id: string;
+  oracleId?: string;
+  name: string;
+  manaCost: string;
+  manaValue: number;
+  typeLine: string;
+  oracleText: string;
+  colors: Color[];
+  colorIdentity: Color[];
+  basePower: string;
+  baseToughness: string;
+  baseLoyalty: string;
+  keywords: string[];
+  img: string;
+  faces?: CardFaceData[];
+  activeFaceIndex: number;
+  isToken: boolean;
+  isCommander: boolean;
+  ownerSeat: number;
+  controllerSeat: number;
+  zone: ZoneId;
+  timestamp: number;
+  tapped: boolean;
+  summoningSick: boolean;
+  faceDown: boolean;
+  faceDownKind: '' | 'morph' | 'manifest' | 'foretell';
+  counters: Record<string, number>;
+  damage: number;
+  deathtouchDamageReceived?: boolean;
+  attachedTo: string | null;
+  noUntap: boolean;
+  ptMod: string;
+  dsl?: CardDSL;
+  rulings?: string[];
+  legalities?: Record<string, string>;
+}
+
+export interface DerivedCardState {
+  cardId: string;
+  controllerSeat: number;
+  name: string;
+  typeLine: string;
+  colors: Color[];
+  basePower: number | null;
+  baseToughness: number | null;
+  power: number | null;
+  toughness: number | null;
+  hasPT: boolean;
+  keywords: string[];
+  toxicValue: number;
+  cantBeBlocked: boolean;
+  abilitiesRemoved: boolean;
+  loyalty: number;
+  damage: number;
+  appliedEffects: string[];
+  isCreature: boolean;
+  isLand: boolean;
+  isArtifact: boolean;
+  isEnchantment: boolean;
+  isPlaneswalker: boolean;
+  isLegendary: boolean;
+  isAura: boolean;
+  isBasicLand: boolean;
+}
+
+export interface DerivedBoardState {
+  byCardId: Record<string, DerivedCardState>;
+  activeEffects: ActiveContinuousEffect[];
+  activeReplacements: ActiveReplacementEffect[];
+}
+
+// ============================================================================
+// Stack, Triggers, Combat, Priority, Prompts & Game State
+// ============================================================================
+
+export interface TargetRef {
+  kind: 'card' | 'player' | 'stack';
+  seatIdx?: number;
+  id?: string;
+  label: string;
+}
+
+export interface StackItem {
+  id: string;
+  kind: 'spell' | 'trigger' | 'ability' | 'copy';
+  name: string;
+  img: string;
+  controllerSeat: number;
+  ownerSeat: number;
+  sourceCardId?: string;
+  cardId?: string; // If kind === 'spell', points to card in state.cards with zone === 'stack'
+  triggerKey?: string;
+  oracleText: string;
+  optional: boolean;
+  targets: TargetRef[];
+  quickEffects: QuickEffectSpec[];
+}
+
+export interface QueuedTrigger {
+  id: string;
+  sourceCardId: string;
+  sourceName: string;
+  sourceImg: string;
+  controllerSeat: number;
+  triggerKey: string;
+  eventType: TriggerEventType;
+  optional: boolean;
+  fullText: string;
+  effectText: string;
+  quickEffects: QuickEffectSpec[];
+}
+
+export interface AttackerDeclaration {
+  attackerId: string;
+  attackerSeat: number;
+  targetKind: 'player' | 'planeswalker';
+  targetSeat: number;
+  targetCardId?: string;
+}
+
+export interface BlockerDeclaration {
+  blockerId: string;
+  blockerSeat: number;
+  attackerId: string;
+  orderIndex: number;
+}
+
+export interface CombatState {
+  attackers: Record<string, AttackerDeclaration>;
+  blockers: Record<string, BlockerDeclaration>;
+  firstStrikeDealt: boolean;
+  regularDamageDealt: boolean;
+}
+
+export interface StepStopConfig {
+  ownTurn: boolean;
+  oppTurn: boolean;
+}
+
+export interface PriorityState {
+  holderSeat: number;
+  passedSeats: number[];
+  yieldedUntilEotSeats: number[];
+  yieldedTriggerKeys: Record<number, string[]>; // seatIdx -> triggerKey[]
+  stops: Record<number, Partial<Record<StepId, StepStopConfig>>>;
+}
+
+export interface PlayerState {
+  seatIdx: number;
+  id: string;
+  name: string;
+  isAI: boolean;
+  life: number;
+  lost: boolean;
+  lostReason?: string;
+  manaPool: ManaPool;
+  counters: Record<string, number>; // poison, energy, experience, rad, storm...
+  commanderTax: number;
+  commanderDamageTaken: Record<number, number>; // sourceSeat -> damage
+  monarch: boolean;
+  initiative: boolean;
+  landsPlayedThisTurn: number;
+  maxLandsPerTurn: number;
+  handRevealedToAll: boolean;
+  playWithTopRevealed: boolean;
+  zones: Record<ZoneId, string[]>; // Ordered arrays of card IDs
+}
+
+export type EnginePrompt =
+  | {
+      id: string;
+      kind: 'REPLACEMENT_CHOICE';
+      seatIdx: number;
+      description: string;
+      eventPayload: ReplaceableEvent;
+      candidateEffectIds: string[];
+    }
+  | {
+      id: string;
+      kind: 'LEGEND_RULE';
+      seatIdx: number;
+      legendName: string;
+      cardIds: string[];
+    }
+  | {
+      id: string;
+      kind: 'ROLLBACK_VOTE';
+      requesterSeat: number;
+      targetSeq: number;
+      reason: string;
+      approvals: number[];
+      requiredSeats: number[];
+    };
+
+export interface ReplaceableEvent {
+  kind: ReplacementEventKind;
+  seatIdx: number;
+  cardId?: string;
+  amount?: number;
+  tokenName?: string;
+  counterType?: string;
+  fromZone?: ZoneId;
+  toZone?: ZoneId;
+  sourceSeat?: number;
+  appliedReplacementIds: string[];
+  prevented?: boolean;
+  isCommander?: boolean;
+}
+
+export interface GameLogEntry {
+  seq: number;
+  timestamp: number;
+  seatIdx: number | null;
+  kind: 'system' | 'action' | 'trigger' | 'sba' | 'replacement' | 'combat' | 'chat';
+  message: string;
+}
+
+export interface GameState {
+  version: 2;
+  id: string;
+  format: GameFormat;
+  rngSeed: number;
+  seq: number;
+  nextTimestamp: number;
+  turnNumber: number;
+  activeSeat: number;
+  step: StepId;
+  players: PlayerState[];
+  cards: Record<string, CardObject>;
+  stack: StackItem[];
+  triggerQueue: QueuedTrigger[];
+  combat: CombatState;
+  priority: PriorityState;
+  manualContinuousEffects: ActiveContinuousEffect[];
+  disabledEffectIds: string[];
+  prompts: EnginePrompt[];
+  derived: DerivedBoardState;
+  log: GameLogEntry[];
+  winnerSeat: number | null;
+}
+
+// ============================================================================
+// Pure Action Discriminated Union
+// ============================================================================
+
+export type GameAction =
+  | { type: 'LOAD_DECK'; seatIdx: number; cards: Omit<CardObject, 'id' | 'ownerSeat' | 'controllerSeat' | 'zone' | 'timestamp'>[]; shuffle?: boolean }
+  | { type: 'DRAW_CARD'; seatIdx: number; count?: number }
+  | { type: 'PLAY_LAND'; seatIdx: number; cardId: string }
+  | { type: 'CAST_SPELL'; seatIdx: number; cardId: string; targets?: TargetRef[]; payMana?: boolean }
+  | { type: 'ACTIVATE_MANA_ABILITY'; seatIdx: number; cardId: string; manaType?: ManaType }
+  | { type: 'ADD_MANA'; seatIdx: number; manaType: ManaType; amount: number }
+  | { type: 'EMPTY_MANA_POOL'; seatIdx: number }
+  | { type: 'PASS_PRIORITY'; seatIdx: number }
+  | { type: 'TOGGLE_YIELD_TURN'; seatIdx: number }
+  | { type: 'TOGGLE_YIELD_TRIGGER'; seatIdx: number; triggerKey: string }
+  | { type: 'SET_STEP_STOP'; seatIdx: number; step: StepId; ownTurn?: boolean; oppTurn?: boolean }
+  | { type: 'ADVANCE_STEP'; seatIdx: number }
+  | { type: 'PASS_TURN'; seatIdx: number }
+  | { type: 'STACK_TRIGGER'; seatIdx: number; triggerId: string; targets?: TargetRef[] }
+  | { type: 'STACK_ALL_TRIGGERS'; seatIdx: number }
+  | { type: 'DECLINE_TRIGGER'; seatIdx: number; triggerId: string }
+  | { type: 'RESOLVE_TOP_STACK'; seatIdx: number }
+  | { type: 'COUNTER_STACK_ITEM'; seatIdx: number; stackId: string; toExile?: boolean }
+  | { type: 'DECLARE_ATTACKER'; seatIdx: number; cardId: string; targetKind: 'player' | 'planeswalker'; targetSeat: number; targetCardId?: string }
+  | { type: 'REMOVE_ATTACKER'; seatIdx: number; cardId: string }
+  | { type: 'DECLARE_BLOCKER'; seatIdx: number; blockerId: string; attackerId: string }
+  | { type: 'REMOVE_BLOCKER'; seatIdx: number; blockerId: string }
+  | { type: 'RESOLVE_COMBAT_DAMAGE'; seatIdx: number }
+  | { type: 'TAP_CARD'; seatIdx: number; cardId: string; tapped?: boolean }
+  | { type: 'MOVE_CARD'; seatIdx: number; cardId: string; toZone: ZoneId; position?: 'top' | 'bottom' }
+  | { type: 'ADJUST_LIFE'; seatIdx: number; targetSeat: number; delta: number }
+  | { type: 'DEAL_DAMAGE'; seatIdx: number; sourceSeat: number; targetKind: 'player' | 'card'; targetSeat?: number; targetCardId?: string; amount: number; isCombat?: boolean; isInfect?: boolean; isDeathtouch?: boolean; isLifelink?: boolean; isCommander?: boolean }
+  | { type: 'ADD_COUNTERS'; seatIdx: number; cardId: string; counterType: string; amount: number }
+  | { type: 'ADD_PLAYER_COUNTERS'; seatIdx: number; targetSeat: number; counterType: string; amount: number }
+  | { type: 'CREATE_TOKEN'; seatIdx: number; name: string; typeLine: string; power?: string; toughness?: string; colors?: Color[]; keywords?: string[]; oracleText?: string; img?: string; count?: number }
+  | { type: 'ATTACH_CARD'; seatIdx: number; cardId: string; hostCardId: string | null }
+  | { type: 'TRANSFORM_CARD'; seatIdx: number; cardId: string }
+  | { type: 'ADD_MANUAL_CONTINUOUS_EFFECT'; seatIdx: number; effect: Omit<ActiveContinuousEffect, 'id' | 'auto' | 'timestamp'> }
+  | { type: 'TOGGLE_CONTINUOUS_EFFECT'; seatIdx: number; effectId: string }
+  | { type: 'REMOVE_MANUAL_CONTINUOUS_EFFECT'; seatIdx: number; effectId: string }
+  | { type: 'RESOLVE_PROMPT'; seatIdx: number; promptId: string; choice: string }
+  | { type: 'SPAWN_SANDBOX_CARD'; seatIdx: number; targetSeat: number; zone: ZoneId; card: Omit<CardObject, 'id' | 'ownerSeat' | 'controllerSeat' | 'zone' | 'timestamp'> }
+  | { type: 'CHAT_MESSAGE'; seatIdx: number; text: string }
+  | { type: 'REQUEST_ROLLBACK'; seatIdx: number; targetSeq: number; reason?: string }
+  | { type: 'VOTE_ROLLBACK'; seatIdx: number; promptId: string; approve: boolean };
+
+export interface ReduceResult {
+  state: GameState;
+  events: Array<{ type: string; detail: Record<string, unknown> }>;
+  warnings: string[];
+}

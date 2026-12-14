@@ -1,0 +1,1146 @@
+// ============================================================================
+// @xmage/engine — Pure Deterministic State Machine: (State, Action) => NewState
+// Strict 4-Pipeline Evaluation Loop:
+//   1. CR 614 Replacement Effects
+//   2. CR 613 Continuous Effects & Layers (+ CR 613.8 Dependency Graph)
+//   3. CR 704 Iterative SBA Loop (until fixed point)
+//   4. APNAP Trigger Queue, Stack & Smart Auto-Pass Priority Manager
+// ============================================================================
+
+import {
+  applyCombatDamageStep,
+  checkAttackLegality,
+  checkBlockLegality,
+  combatHasFirstOrDoubleStrike
+} from './combat.js';
+import { compileCardDSL, parseBasePTNumber } from './dsl/compiler.js';
+import { evaluateLayers } from './pipeline/layers.js';
+import {
+  detectApnapTriggers,
+  getAliveSeats,
+  getNextAliveSeat,
+  shouldAutoPassPriority
+} from './pipeline/priority.js';
+import { runReplacementPipeline } from './pipeline/replacement.js';
+import { runSbaLoop } from './pipeline/sba.js';
+import {
+  cloneGameState,
+  createEmptyManaPool,
+  deterministicShuffle,
+  FORMAT_RULES,
+  makeCardObject,
+  parseManaCost,
+  payManaCostFromPool
+} from './state.js';
+import {
+  TURN_STEPS,
+  type CardObject,
+  type GameAction,
+  type GameState,
+  type QueuedTrigger,
+  type ReduceResult,
+  type StepId,
+  type TriggerEventType,
+  type ZoneId
+} from './types/index.js';
+
+function appendLog(
+  state: GameState,
+  seatIdx: number | null,
+  kind: GameState['log'][number]['kind'],
+  message: string
+): void {
+  state.log.push({
+    seq: state.seq,
+    timestamp: state.nextTimestamp++,
+    seatIdx,
+    kind,
+    message
+  });
+  if (state.log.length > 250) {
+    state.log = state.log.slice(state.log.length - 250);
+  }
+}
+
+function enqueueTriggersForEvent(
+  state: GameState,
+  type: TriggerEventType,
+  seatIdx: number,
+  card?: CardObject,
+  amount?: number
+): QueuedTrigger[] {
+  const detected = detectApnapTriggers(state, { type, seatIdx, card, amount });
+  for (const tr of detected) {
+    state.triggerQueue.push(tr);
+    appendLog(state, tr.controllerSeat, 'trigger', `Trigger detected: ${tr.sourceName} (${tr.eventType}).`);
+  }
+  return detected;
+}
+
+function removeCardFromCurrentZone(state: GameState, card: CardObject): void {
+  if (card.zone === 'stack') return;
+  for (const p of state.players) {
+    const arr = p.zones[card.zone];
+    const idx = arr.indexOf(card.id);
+    if (idx !== -1) arr.splice(idx, 1);
+  }
+}
+
+function resetPriorityToActivePlayer(state: GameState): void {
+  state.priority.holderSeat = state.activeSeat;
+  state.priority.passedSeats = [];
+}
+
+function runPostActionPipelines(
+  state: GameState,
+  events: ReduceResult['events']
+): void {
+  // Pipeline 2 + 3: Iterative Layers -> SBA fixed-point loop
+  const sbaRes = runSbaLoop(state);
+  for (const ev of sbaRes.sbaEvents) {
+    appendLog(state, ev.seatIdx, 'sba', ev.message);
+    events.push({ type: ev.kind, detail: { seatIdx: ev.seatIdx, cardId: ev.cardId, message: ev.message } });
+    // Fire DIES / LEAVES_BATTLEFIELD triggers for creatures that died during SBA!
+    if (ev.kind === 'CREATURE_DIED' && ev.cardSnapshot) {
+      if (ev.destination === 'graveyard') {
+        enqueueTriggersForEvent(state, 'DIES', ev.seatIdx, ev.cardSnapshot);
+      }
+      enqueueTriggersForEvent(state, 'LEAVES_BATTLEFIELD', ev.seatIdx, ev.cardSnapshot);
+    }
+  }
+}
+
+function executeMoveCardWithReplacement(
+  state: GameState,
+  card: CardObject,
+  requestedZone: ZoneId,
+  events: ReduceResult['events'],
+  position: 'top' | 'bottom' = 'top',
+  chosenReplacementId?: string
+): boolean {
+  const fromZone = card.zone;
+  const repRes = runReplacementPipeline(
+    state,
+    {
+      kind: 'ZONE_CHANGE',
+      seatIdx: card.ownerSeat,
+      cardId: card.id,
+      fromZone,
+      toZone: requestedZone,
+      appliedReplacementIds: []
+    },
+    { chosenFirstEffectId: chosenReplacementId }
+  );
+  repRes.logs.forEach(m => appendLog(state, card.ownerSeat, 'replacement', m));
+  if (repRes.prompt) {
+    state.prompts.push(repRes.prompt);
+    return false;
+  }
+  if (repRes.event.prevented) return true;
+
+  const finalZone = repRes.event.toZone || requestedZone;
+  const snapshot = structuredClone(card);
+  const prevController = card.controllerSeat;
+
+  // Before removing from battlefield, trigger DIES/LTB (preserves attachedTo for Skullclamp!)
+  const leavingBf = fromZone === 'battlefield' && finalZone !== 'battlefield';
+
+  removeCardFromCurrentZone(state, card);
+
+  if (finalZone === 'battlefield') {
+    card.zone = 'battlefield';
+    card.timestamp = state.nextTimestamp++;
+    card.summoningSick = true;
+    // Auto-init Planeswalker starting loyalty
+    const startLoy = parseBasePTNumber(card.baseLoyalty);
+    if (/\bplaneswalker\b/i.test(card.typeLine) && startLoy && !card.counters.Loyalty) {
+      card.counters.Loyalty = startLoy;
+    }
+    state.players[card.controllerSeat]?.zones.battlefield.push(card.id);
+  } else {
+    // MTG Rule 400.3: card leaving battlefield returns to owner's zone
+    card.zone = finalZone;
+    card.controllerSeat = card.ownerSeat;
+    card.timestamp = state.nextTimestamp++;
+    card.tapped = false;
+    card.summoningSick = false;
+    card.damage = 0;
+    card.deathtouchDamageReceived = false;
+    card.counters = {};
+    card.attachedTo = null;
+    card.ptMod = '';
+    card.noUntap = false;
+    delete state.combat.attackers[card.id];
+    delete state.combat.blockers[card.id];
+    const owner = state.players[card.ownerSeat];
+    if (owner) {
+      if (finalZone === 'library' && position === 'bottom') {
+        owner.zones.library.unshift(card.id);
+      } else {
+        owner.zones[finalZone].push(card.id);
+      }
+    }
+  }
+
+  // Re-evaluate layers immediately so triggers see up-to-date state
+  state.derived = evaluateLayers(state);
+
+  if (leavingBf) {
+    if (finalZone === 'graveyard') {
+      enqueueTriggersForEvent(state, 'DIES', prevController, snapshot);
+    }
+    enqueueTriggersForEvent(state, 'LEAVES_BATTLEFIELD', prevController, snapshot);
+  } else if (finalZone === 'battlefield' && fromZone !== 'battlefield') {
+    enqueueTriggersForEvent(state, 'ENTERS_BATTLEFIELD', card.controllerSeat, card);
+    if (/\bland\b/i.test(card.typeLine)) {
+      enqueueTriggersForEvent(state, 'LANDFALL', card.controllerSeat, card);
+    }
+  }
+
+  events.push({ type: 'ZONE_CHANGED', detail: { cardId: card.id, fromZone, toZone: finalZone } });
+  return true;
+}
+
+function executeDrawCard(
+  state: GameState,
+  seatIdx: number,
+  rawCount: number,
+  events: ReduceResult['events'],
+  chosenReplacementId?: string
+): void {
+  const player = state.players[seatIdx];
+  if (!player) return;
+
+  const repRes = runReplacementPipeline(
+    state,
+    {
+      kind: 'DRAW',
+      seatIdx,
+      amount: rawCount,
+      appliedReplacementIds: []
+    },
+    { chosenFirstEffectId: chosenReplacementId }
+  );
+  repRes.logs.forEach(m => appendLog(state, seatIdx, 'replacement', m));
+  if (repRes.prompt) {
+    state.prompts.push(repRes.prompt);
+    return;
+  }
+  if (repRes.event.prevented) return;
+
+  const finalCount = Math.max(0, repRes.event.amount ?? rawCount);
+  for (let i = 0; i < finalCount; i++) {
+    const topId = player.zones.library.pop();
+    if (!topId) {
+      player.lost = true;
+      player.lostReason = 'Attempted to draw from an empty library';
+      appendLog(state, seatIdx, 'sba', `${player.name} lost (empty library draw).`);
+      break;
+    }
+    const card = state.cards[topId];
+    if (card) {
+      card.zone = 'hand';
+      card.timestamp = state.nextTimestamp++;
+      player.zones.hand.push(card.id);
+      enqueueTriggersForEvent(state, 'CARD_DRAWN', seatIdx, card);
+      events.push({ type: 'CARD_DRAWN', detail: { seatIdx, cardId: card.id } });
+    }
+  }
+  appendLog(state, seatIdx, 'action', `${player.name} drew ${finalCount} card(s).`);
+}
+
+function executeCreateToken(
+  state: GameState,
+  seatIdx: number,
+  params: {
+    name: string;
+    typeLine: string;
+    power?: string;
+    toughness?: string;
+    colors?: CardObject['colors'];
+    keywords?: string[];
+    oracleText?: string;
+    img?: string;
+    count: number;
+  },
+  events: ReduceResult['events'],
+  chosenReplacementId?: string
+): void {
+  const player = state.players[seatIdx];
+  if (!player) return;
+
+  const repRes = runReplacementPipeline(
+    state,
+    {
+      kind: 'CREATE_TOKEN',
+      seatIdx,
+      tokenName: params.name,
+      amount: params.count,
+      appliedReplacementIds: []
+    },
+    { chosenFirstEffectId: chosenReplacementId }
+  );
+  repRes.logs.forEach(m => appendLog(state, seatIdx, 'replacement', m));
+  if (repRes.prompt) {
+    state.prompts.push(repRes.prompt);
+    return;
+  }
+  if (repRes.event.prevented) return;
+
+  const qty = Math.max(0, repRes.event.amount ?? params.count);
+  let firstTok: CardObject | undefined;
+  for (let i = 0; i < qty; i++) {
+    const id = `tok_${state.seq}_${state.nextTimestamp}`;
+    const tok = makeCardObject(id, seatIdx, 'battlefield', state.nextTimestamp++, {
+      name: params.name,
+      typeLine: params.typeLine,
+      basePower: params.power || '',
+      baseToughness: params.toughness || '',
+      colors: params.colors || [],
+      keywords: params.keywords || [],
+      oracleText: params.oracleText || '',
+      img: params.img || '',
+      isToken: true,
+      summoningSick: true
+    });
+    state.cards[id] = tok;
+    player.zones.battlefield.push(id);
+    if (!firstTok) firstTok = tok;
+  }
+  state.derived = evaluateLayers(state);
+  if (firstTok && qty > 0) {
+    enqueueTriggersForEvent(state, 'TOKEN_CREATED', seatIdx, firstTok, qty);
+    enqueueTriggersForEvent(state, 'ENTERS_BATTLEFIELD', seatIdx, firstTok);
+    events.push({ type: 'TOKEN_CREATED', detail: { seatIdx, name: params.name, count: qty } });
+  }
+  appendLog(state, seatIdx, 'action', `${player.name} created ${qty}× ${params.name} token(s).`);
+}
+
+function executeAddCounters(
+  state: GameState,
+  seatIdx: number,
+  cardId: string,
+  counterType: string,
+  rawAmount: number,
+  events: ReduceResult['events'],
+  chosenReplacementId?: string
+): void {
+  const card = state.cards[cardId];
+  if (!card) return;
+  if (rawAmount > 0) {
+    const repRes = runReplacementPipeline(
+      state,
+      {
+        kind: 'ADD_COUNTERS',
+        seatIdx: card.controllerSeat,
+        cardId,
+        counterType,
+        amount: rawAmount,
+        appliedReplacementIds: []
+      },
+      { chosenFirstEffectId: chosenReplacementId }
+    );
+    repRes.logs.forEach(m => appendLog(state, seatIdx, 'replacement', m));
+    if (repRes.prompt) {
+      state.prompts.push(repRes.prompt);
+      return;
+    }
+    if (repRes.event.prevented) return;
+    const finalAmt = Math.max(0, repRes.event.amount ?? rawAmount);
+    card.counters[counterType] = (card.counters[counterType] || 0) + finalAmt;
+    appendLog(state, seatIdx, 'action', `Put ${finalAmt} ${counterType} counter(s) on ${card.name}.`);
+    events.push({ type: 'COUNTERS_ADDED', detail: { cardId, counterType, amount: finalAmt } });
+  } else if (rawAmount < 0) {
+    const next = Math.max(0, (card.counters[counterType] || 0) + rawAmount);
+    if (next === 0) delete card.counters[counterType];
+    else card.counters[counterType] = next;
+    appendLog(state, seatIdx, 'action', `Removed ${Math.abs(rawAmount)} ${counterType} counter(s) from ${card.name}.`);
+  }
+}
+
+function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['events']): void {
+  // Empty floating mana on every step transition (CR 500.4)
+  for (const p of state.players) {
+    p.manaPool = createEmptyManaPool();
+  }
+  state.step = nextStep;
+  resetPriorityToActivePlayer(state);
+
+  const activePlayer = state.players[state.activeSeat];
+  appendLog(state, state.activeSeat, 'system', `Entered ${nextStep} (Turn ${state.turnNumber}, ${activePlayer?.name || 'Seat'}).`);
+
+  switch (nextStep) {
+    case 'UNTAP': {
+      if (activePlayer) {
+        activePlayer.landsPlayedThisTurn = 0;
+        for (const cid of activePlayer.zones.battlefield) {
+          const c = state.cards[cid];
+          if (!c) continue;
+          c.summoningSick = false;
+          if (!c.noUntap) c.tapped = false;
+        }
+      }
+      break;
+    }
+    case 'UPKEEP':
+      enqueueTriggersForEvent(state, 'PHASE_UPKEEP', state.activeSeat);
+      break;
+    case 'DRAW': {
+      const rules = FORMAT_RULES[state.format];
+      const skipFirstDraw = state.turnNumber === 1 && state.activeSeat === 0 && rules.firstPlayerSkipsDraw;
+      if (!skipFirstDraw && activePlayer && activePlayer.zones.library.length > 0) {
+        executeDrawCard(state, state.activeSeat, 1, events);
+      }
+      enqueueTriggersForEvent(state, 'PHASE_DRAW', state.activeSeat);
+      break;
+    }
+    case 'BEGIN_COMBAT':
+      enqueueTriggersForEvent(state, 'PHASE_BEGIN_COMBAT', state.activeSeat);
+      break;
+    case 'FIRST_STRIKE_DAMAGE': {
+      if (combatHasFirstOrDoubleStrike(state)) {
+        const res = applyCombatDamageStep(state, true);
+        state.combat.firstStrikeDealt = true;
+        res.logs.forEach(m => appendLog(state, state.activeSeat, 'combat', m));
+        res.combatDamageToPlayerEvents.forEach(ev => {
+          const src = state.cards[ev.sourceCardId];
+          enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, src, ev.amount);
+        });
+        res.lifeGainSeats.forEach(lg => enqueueTriggersForEvent(state, 'LIFE_GAINED', lg.seatIdx, undefined, lg.amount));
+        res.lifeLossSeats.forEach(ll => enqueueTriggersForEvent(state, 'LIFE_LOST', ll.seatIdx, undefined, ll.amount));
+      }
+      break;
+    }
+    case 'COMBAT_DAMAGE': {
+      const res = applyCombatDamageStep(state, false);
+      state.combat.regularDamageDealt = true;
+      res.logs.forEach(m => appendLog(state, state.activeSeat, 'combat', m));
+      res.combatDamageToPlayerEvents.forEach(ev => {
+        const src = state.cards[ev.sourceCardId];
+        enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, src, ev.amount);
+      });
+      res.lifeGainSeats.forEach(lg => enqueueTriggersForEvent(state, 'LIFE_GAINED', lg.seatIdx, undefined, lg.amount));
+      res.lifeLossSeats.forEach(ll => enqueueTriggersForEvent(state, 'LIFE_LOST', ll.seatIdx, undefined, ll.amount));
+      break;
+    }
+    case 'END_COMBAT':
+      state.combat = { attackers: {}, blockers: {}, firstStrikeDealt: false, regularDamageDealt: false };
+      break;
+    case 'END_STEP':
+      enqueueTriggersForEvent(state, 'PHASE_END_STEP', state.activeSeat);
+      break;
+    case 'CLEANUP': {
+      // Clear damage, temp buffs, EOT continuous effects, and F6 yields
+      for (const c of Object.values(state.cards)) {
+        c.damage = 0;
+        c.deathtouchDamageReceived = false;
+        c.ptMod = '';
+      }
+      state.manualContinuousEffects = state.manualContinuousEffects.filter(e => e.duration !== 'eot');
+      state.combat = { attackers: {}, blockers: {}, firstStrikeDealt: false, regularDamageDealt: false };
+      state.priority.yieldedUntilEotSeats = [];
+      break;
+    }
+  }
+}
+
+function advanceToNextStep(state: GameState, events: ReduceResult['events']): void {
+  const curIdx = TURN_STEPS.indexOf(state.step);
+  if (curIdx === -1 || curIdx >= TURN_STEPS.length - 1) {
+    // Advance to next player's turn!
+    const nextSeat = getNextAliveSeat(state, state.activeSeat);
+    if (nextSeat <= state.activeSeat) state.turnNumber += 1;
+    state.activeSeat = nextSeat;
+    enterStep(state, 'UNTAP', events);
+    return;
+  }
+
+  let nextStep = TURN_STEPS[curIdx + 1];
+  // Skip Declare Blockers / Damage steps if no attackers were declared
+  const hasAttackers = Object.keys(state.combat.attackers).length > 0;
+  if (!hasAttackers && (nextStep === 'DECLARE_BLOCKERS' || nextStep === 'FIRST_STRIKE_DAMAGE' || nextStep === 'COMBAT_DAMAGE')) {
+    nextStep = 'END_COMBAT';
+  }
+  // Skip First Strike Damage step if no combat participant has First/Double Strike
+  if (nextStep === 'FIRST_STRIKE_DAMAGE' && !combatHasFirstOrDoubleStrike(state)) {
+    nextStep = 'COMBAT_DAMAGE';
+  }
+
+  enterStep(state, nextStep, events);
+}
+
+function resolveTopOfStackInternal(state: GameState, events: ReduceResult['events']): void {
+  const item = state.stack.pop();
+  if (!item) return;
+
+  if (item.kind === 'spell' && item.cardId) {
+    const card = state.cards[item.cardId];
+    if (card) {
+      const isInstSorc = /\b(instant|sorcery)\b/i.test(card.typeLine);
+      executeMoveCardWithReplacement(state, card, isInstSorc ? 'graveyard' : 'battlefield', events);
+    }
+  }
+  appendLog(state, item.controllerSeat, 'action', `Resolved ${item.name}.`);
+  events.push({ type: 'STACK_RESOLVED', detail: { stackId: item.id, name: item.name } });
+  resetPriorityToActivePlayer(state);
+}
+
+function processSmartAutoPass(state: GameState, events: ReduceResult['events']): void {
+  let guard = 0;
+  while (guard++ < 20) {
+    if (state.winnerSeat !== null || state.prompts.length > 0 || state.triggerQueue.length > 0) break;
+    const holder = state.priority.holderSeat;
+    if (!shouldAutoPassPriority(state, holder)) break;
+
+    if (!state.priority.passedSeats.includes(holder)) {
+      state.priority.passedSeats.push(holder);
+    }
+
+    const alive = getAliveSeats(state);
+    const allPassed = alive.every(s => state.priority.passedSeats.includes(s));
+    if (allPassed) {
+      if (state.stack.length > 0) {
+        resolveTopOfStackInternal(state, events);
+        runPostActionPipelines(state, events);
+      } else {
+        advanceToNextStep(state, events);
+        runPostActionPipelines(state, events);
+        // Stop auto-advancing once we cycle into active player's MAIN_1 so we never infinite-loop empty games
+        if (state.step === 'MAIN_1') break;
+      }
+    } else {
+      state.priority.holderSeat = getNextAliveSeat(state, holder);
+    }
+  }
+}
+
+/**
+ * Pure deterministic reducer: (prevState, action) => { state, events, warnings }.
+ * Never mutates `prevState`!
+ */
+export function reduce(prevState: GameState, action: GameAction): ReduceResult {
+  const state = cloneGameState(prevState);
+  state.seq += 1;
+  const events: ReduceResult['events'] = [];
+  const warnings: string[] = [];
+
+  // Ensure derived board is always warm before processing the action
+  state.derived = evaluateLayers(state);
+
+  switch (action.type) {
+    case 'LOAD_DECK': {
+      const player = state.players[action.seatIdx];
+      if (!player) break;
+      // Clear existing cards owned by this seat
+      for (const z of Object.keys(player.zones) as ZoneId[]) {
+        for (const cid of player.zones[z]) delete state.cards[cid];
+        player.zones[z] = [];
+      }
+      const libIds: string[] = [];
+      action.cards.forEach((raw, idx) => {
+        const id = `c_${action.seatIdx}_${state.seq}_${idx}`;
+        const destZone: ZoneId = raw.isCommander && FORMAT_RULES[state.format].hasCommander ? 'command' : 'library';
+        const card = makeCardObject(id, action.seatIdx, destZone, state.nextTimestamp++, raw);
+        state.cards[id] = card;
+        if (destZone === 'command') player.zones.command.push(id);
+        else libIds.push(id);
+      });
+      if (action.shuffle !== false) {
+        const shuffled = deterministicShuffle(libIds, state.rngSeed);
+        player.zones.library = shuffled.items;
+        state.rngSeed = shuffled.seed;
+      } else {
+        player.zones.library = libIds;
+      }
+      appendLog(state, action.seatIdx, 'system', `${player.name} loaded a ${action.cards.length}-card deck.`);
+      break;
+    }
+
+    case 'DRAW_CARD': {
+      executeDrawCard(state, action.seatIdx, action.count ?? 1, events);
+      break;
+    }
+
+    case 'PLAY_LAND': {
+      const player = state.players[action.seatIdx];
+      const card = state.cards[action.cardId];
+      if (!player || !card || card.ownerSeat !== action.seatIdx) break;
+      if (player.landsPlayedThisTurn >= player.maxLandsPerTurn) {
+        warnings.push(`${player.name} already played ${player.landsPlayedThisTurn}/${player.maxLandsPerTurn} land(s) this turn.`);
+      }
+      player.landsPlayedThisTurn += 1;
+      card.controllerSeat = action.seatIdx;
+      executeMoveCardWithReplacement(state, card, 'battlefield', events);
+      appendLog(state, action.seatIdx, 'action', `${player.name} played land ${card.name}.`);
+      resetPriorityToActivePlayer(state);
+      break;
+    }
+
+    case 'ACTIVATE_MANA_ABILITY': {
+      const player = state.players[action.seatIdx];
+      const card = state.cards[action.cardId];
+      if (!player || !card || card.zone !== 'battlefield') break;
+      const d = state.derived.byCardId[card.id];
+      if (d?.abilitiesRemoved) {
+        // Basic land subtype granted in Layer 4 (like Blood Moon -> Mountain) still grants its basic mana ability!
+        const tl = d.typeLine;
+        const basicMana =
+          /\bMountain\b/i.test(tl) ? 'R' :
+          /\bSwamp\b/i.test(tl) ? 'B' :
+          /\bIsland\b/i.test(tl) ? 'U' :
+          /\bPlains\b/i.test(tl) ? 'W' :
+          /\bForest\b/i.test(tl) ? 'G' : null;
+        if (basicMana && !card.tapped) {
+          card.tapped = true;
+          player.manaPool[basicMana] += 1;
+          appendLog(state, action.seatIdx, 'action', `${player.name} tapped ${card.name} for {${basicMana}}.`);
+        } else {
+          warnings.push(`${card.name} has no mana ability available.`);
+        }
+        break;
+      }
+
+      const dsl = compileCardDSL(card);
+      const manaAb = dsl.activatedAbilities.find(a => a.isManaAbility);
+      if (manaAb && (!manaAb.tapCost || !card.tapped)) {
+        if (manaAb.tapCost) card.tapped = true;
+        const produced = action.manaType ? [action.manaType] : (manaAb.producesMana || ['C']);
+        for (const m of produced) {
+          player.manaPool[m] += 1;
+        }
+        appendLog(state, action.seatIdx, 'action', `${player.name} tapped ${card.name} for ${produced.map(m => `{${m}}`).join('')}.`);
+      } else {
+        warnings.push(`${card.name} cannot be tapped for mana right now.`);
+      }
+      break;
+    }
+
+    case 'ADD_MANA': {
+      const player = state.players[action.seatIdx];
+      if (!player) break;
+      player.manaPool[action.manaType] = Math.max(0, player.manaPool[action.manaType] + action.amount);
+      break;
+    }
+
+    case 'EMPTY_MANA_POOL': {
+      const player = state.players[action.seatIdx];
+      if (player) player.manaPool = createEmptyManaPool();
+      break;
+    }
+
+    case 'CAST_SPELL': {
+      const player = state.players[action.seatIdx];
+      const card = state.cards[action.cardId];
+      if (!player || !card) break;
+
+      if (action.payMana) {
+        const parsedCost = parseManaCost(card.manaCost);
+        if (card.zone === 'command' && card.isCommander) {
+          parsedCost.generic += player.commanderTax;
+        }
+        const paidPool = payManaCostFromPool(player.manaPool, parsedCost);
+        if (!paidPool) {
+          warnings.push(`Insufficient mana in pool to cast ${card.name} (${card.manaCost}).`);
+          break;
+        }
+        player.manaPool = paidPool;
+      }
+
+      if (card.zone === 'command' && card.isCommander) {
+        player.commanderTax += 2;
+      }
+
+      removeCardFromCurrentZone(state, card);
+      card.zone = 'stack';
+      card.controllerSeat = action.seatIdx;
+      card.timestamp = state.nextTimestamp++;
+
+      state.stack.push({
+        id: `st_${state.seq}_${card.id}`,
+        kind: 'spell',
+        name: card.name,
+        img: card.img,
+        controllerSeat: action.seatIdx,
+        ownerSeat: card.ownerSeat,
+        cardId: card.id,
+        oracleText: card.oracleText,
+        optional: false,
+        targets: action.targets ? [...action.targets] : [],
+        quickEffects: []
+      });
+
+      state.priority.holderSeat = action.seatIdx;
+      state.priority.passedSeats = [];
+      appendLog(state, action.seatIdx, 'action', `${player.name} cast ${card.name}.`);
+      enqueueTriggersForEvent(state, 'SPELL_CAST', action.seatIdx, card);
+      events.push({ type: 'SPELL_CAST', detail: { seatIdx: action.seatIdx, cardId: card.id } });
+      break;
+    }
+
+    case 'STACK_TRIGGER': {
+      const idx = state.triggerQueue.findIndex(t => t.id === action.triggerId);
+      if (idx === -1) break;
+      const [tr] = state.triggerQueue.splice(idx, 1);
+      state.stack.push({
+        id: `st_${state.seq}_${tr.id}`,
+        kind: 'trigger',
+        name: `${tr.sourceName} trigger`,
+        img: tr.sourceImg,
+        controllerSeat: tr.controllerSeat,
+        ownerSeat: tr.controllerSeat,
+        sourceCardId: tr.sourceCardId,
+        triggerKey: tr.triggerKey,
+        oracleText: tr.fullText,
+        optional: tr.optional,
+        targets: action.targets ? [...action.targets] : [],
+        quickEffects: tr.quickEffects
+      });
+      resetPriorityToActivePlayer(state);
+      appendLog(state, tr.controllerSeat, 'trigger', `Put ${tr.sourceName} trigger on The Stack.`);
+      break;
+    }
+
+    case 'STACK_ALL_TRIGGERS': {
+      const batch = state.triggerQueue.splice(0, state.triggerQueue.length);
+      for (const tr of batch) {
+        state.stack.push({
+          id: `st_${state.seq}_${tr.id}`,
+          kind: 'trigger',
+          name: `${tr.sourceName} trigger`,
+          img: tr.sourceImg,
+          controllerSeat: tr.controllerSeat,
+          ownerSeat: tr.controllerSeat,
+          sourceCardId: tr.sourceCardId,
+          triggerKey: tr.triggerKey,
+          oracleText: tr.fullText,
+          optional: tr.optional,
+          targets: [],
+          quickEffects: tr.quickEffects
+        });
+      }
+      if (batch.length) {
+        resetPriorityToActivePlayer(state);
+        appendLog(state, action.seatIdx, 'trigger', `Stacked ${batch.length} trigger(s) in APNAP order.`);
+      }
+      break;
+    }
+
+    case 'DECLINE_TRIGGER': {
+      state.triggerQueue = state.triggerQueue.filter(t => t.id !== action.triggerId);
+      break;
+    }
+
+    case 'RESOLVE_TOP_STACK': {
+      resolveTopOfStackInternal(state, events);
+      break;
+    }
+
+    case 'COUNTER_STACK_ITEM': {
+      const idx = state.stack.findIndex(s => s.id === action.stackId);
+      if (idx === -1) break;
+      const [item] = state.stack.splice(idx, 1);
+      if (item.kind === 'spell' && item.cardId && state.cards[item.cardId]) {
+        executeMoveCardWithReplacement(state, state.cards[item.cardId], action.toExile ? 'exile' : 'graveyard', events);
+      }
+      appendLog(state, action.seatIdx, 'action', `${action.toExile ? 'Exiled' : 'Countered'} ${item.name} from The Stack.`);
+      resetPriorityToActivePlayer(state);
+      break;
+    }
+
+    case 'PASS_PRIORITY': {
+      if (!state.priority.passedSeats.includes(action.seatIdx)) {
+        state.priority.passedSeats.push(action.seatIdx);
+      }
+      const alive = getAliveSeats(state);
+      const allPassed = alive.every(s => state.priority.passedSeats.includes(s));
+      if (allPassed) {
+        if (state.stack.length > 0) {
+          resolveTopOfStackInternal(state, events);
+        } else {
+          advanceToNextStep(state, events);
+        }
+      } else {
+        state.priority.holderSeat = getNextAliveSeat(state, action.seatIdx);
+      }
+      runPostActionPipelines(state, events);
+      processSmartAutoPass(state, events);
+      return { state, events, warnings };
+    }
+
+    case 'TOGGLE_YIELD_TURN': {
+      const list = state.priority.yieldedUntilEotSeats;
+      const idx = list.indexOf(action.seatIdx);
+      if (idx !== -1) list.splice(idx, 1);
+      else list.push(action.seatIdx);
+      runPostActionPipelines(state, events);
+      processSmartAutoPass(state, events);
+      return { state, events, warnings };
+    }
+
+    case 'TOGGLE_YIELD_TRIGGER': {
+      const cur = state.priority.yieldedTriggerKeys[action.seatIdx] || [];
+      const idx = cur.indexOf(action.triggerKey);
+      if (idx !== -1) cur.splice(idx, 1);
+      else cur.push(action.triggerKey);
+      state.priority.yieldedTriggerKeys[action.seatIdx] = cur;
+      runPostActionPipelines(state, events);
+      processSmartAutoPass(state, events);
+      return { state, events, warnings };
+    }
+
+    case 'SET_STEP_STOP': {
+      const seatStops = state.priority.stops[action.seatIdx] || {};
+      const existing = seatStops[action.step] || { ownTurn: false, oppTurn: false };
+      seatStops[action.step] = {
+        ownTurn: action.ownTurn !== undefined ? action.ownTurn : existing.ownTurn,
+        oppTurn: action.oppTurn !== undefined ? action.oppTurn : existing.oppTurn
+      };
+      state.priority.stops[action.seatIdx] = seatStops;
+      break;
+    }
+
+    case 'ADVANCE_STEP': {
+      advanceToNextStep(state, events);
+      break;
+    }
+
+    case 'PASS_TURN': {
+      enterStep(state, 'CLEANUP', events);
+      runPostActionPipelines(state, events);
+      const nextSeat = getNextAliveSeat(state, state.activeSeat);
+      if (nextSeat <= state.activeSeat) state.turnNumber += 1;
+      state.activeSeat = nextSeat;
+      enterStep(state, 'UNTAP', events);
+      break;
+    }
+
+    case 'DECLARE_ATTACKER': {
+      const card = state.cards[action.cardId];
+      const d = state.derived.byCardId[action.cardId];
+      if (!card || card.zone !== 'battlefield') break;
+      const leg = checkAttackLegality(d);
+      warnings.push(...leg.warnings);
+      state.combat.attackers[card.id] = {
+        attackerId: card.id,
+        attackerSeat: action.seatIdx,
+        targetKind: action.targetKind,
+        targetSeat: action.targetSeat,
+        targetCardId: action.targetCardId
+      };
+      if (!d?.keywords.includes('Vigilance')) {
+        card.tapped = true;
+      }
+      enqueueTriggersForEvent(state, 'ATTACKS', action.seatIdx, card);
+      appendLog(state, action.seatIdx, 'combat', `Declared ${card.name} attacking Seat ${action.targetSeat + 1}.`);
+      break;
+    }
+
+    case 'REMOVE_ATTACKER': {
+      delete state.combat.attackers[action.cardId];
+      for (const [bId, b] of Object.entries(state.combat.blockers)) {
+        if (b.attackerId === action.cardId) delete state.combat.blockers[bId];
+      }
+      break;
+    }
+
+    case 'DECLARE_BLOCKER': {
+      const blk = state.cards[action.blockerId];
+      const blkD = state.derived.byCardId[action.blockerId];
+      const atkD = state.derived.byCardId[action.attackerId];
+      if (!blk || blk.zone !== 'battlefield' || !state.combat.attackers[action.attackerId]) break;
+      const leg = checkBlockLegality(atkD, blkD, blk.tapped);
+      warnings.push(...leg.warnings);
+      const existingCount = Object.values(state.combat.blockers).filter(b => b.attackerId === action.attackerId).length;
+      state.combat.blockers[blk.id] = {
+        blockerId: blk.id,
+        blockerSeat: action.seatIdx,
+        attackerId: action.attackerId,
+        orderIndex: existingCount
+      };
+      enqueueTriggersForEvent(state, 'BLOCKS', action.seatIdx, blk);
+      appendLog(state, action.seatIdx, 'combat', `Declared ${blk.name} blocking ${atkD?.name || 'attacker'}.`);
+      break;
+    }
+
+    case 'REMOVE_BLOCKER': {
+      delete state.combat.blockers[action.blockerId];
+      break;
+    }
+
+    case 'RESOLVE_COMBAT_DAMAGE': {
+      if (combatHasFirstOrDoubleStrike(state)) {
+        const fsRes = applyCombatDamageStep(state, true);
+        warnings.push(...fsRes.warnings);
+        fsRes.logs.forEach(m => appendLog(state, state.activeSeat, 'combat', m));
+        fsRes.combatDamageToPlayerEvents.forEach(ev => {
+          enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, state.cards[ev.sourceCardId], ev.amount);
+        });
+        fsRes.lifeGainSeats.forEach(lg => enqueueTriggersForEvent(state, 'LIFE_GAINED', lg.seatIdx, undefined, lg.amount));
+        fsRes.lifeLossSeats.forEach(ll => enqueueTriggersForEvent(state, 'LIFE_LOST', ll.seatIdx, undefined, ll.amount));
+        // Run SBAs between First Strike and Regular Combat Damage steps (CR 510.4)!
+        runPostActionPipelines(state, events);
+      }
+
+      const regRes = applyCombatDamageStep(state, false);
+      warnings.push(...regRes.warnings);
+      regRes.logs.forEach(m => appendLog(state, state.activeSeat, 'combat', m));
+      regRes.combatDamageToPlayerEvents.forEach(ev => {
+        enqueueTriggersForEvent(state, 'COMBAT_DAMAGE_PLAYER', ev.sourceSeat, state.cards[ev.sourceCardId], ev.amount);
+      });
+      regRes.lifeGainSeats.forEach(lg => enqueueTriggersForEvent(state, 'LIFE_GAINED', lg.seatIdx, undefined, lg.amount));
+      regRes.lifeLossSeats.forEach(ll => enqueueTriggersForEvent(state, 'LIFE_LOST', ll.seatIdx, undefined, ll.amount));
+
+      state.combat = { attackers: {}, blockers: {}, firstStrikeDealt: false, regularDamageDealt: false };
+      break;
+    }
+
+    case 'TAP_CARD': {
+      const card = state.cards[action.cardId];
+      if (card) card.tapped = action.tapped !== undefined ? action.tapped : !card.tapped;
+      break;
+    }
+
+    case 'MOVE_CARD': {
+      const card = state.cards[action.cardId];
+      if (!card) break;
+      executeMoveCardWithReplacement(state, card, action.toZone, events, action.position || 'top');
+      break;
+    }
+
+    case 'ADJUST_LIFE': {
+      const p = state.players[action.targetSeat];
+      if (!p) break;
+      p.life += action.delta;
+      appendLog(state, action.seatIdx, 'action', `${p.name} life ${action.delta >= 0 ? '+' : ''}${action.delta} -> ${p.life}.`);
+      if (action.delta > 0) enqueueTriggersForEvent(state, 'LIFE_GAINED', action.targetSeat, undefined, action.delta);
+      else if (action.delta < 0) enqueueTriggersForEvent(state, 'LIFE_LOST', action.targetSeat, undefined, Math.abs(action.delta));
+      break;
+    }
+
+    case 'DEAL_DAMAGE': {
+      const targetSeat = action.targetKind === 'player'
+        ? (action.targetSeat ?? 0)
+        : (action.targetCardId ? state.cards[action.targetCardId]?.controllerSeat ?? 0 : 0);
+
+      const repRes = runReplacementPipeline(state, {
+        kind: 'DAMAGE',
+        seatIdx: targetSeat,
+        cardId: action.targetCardId,
+        sourceSeat: action.sourceSeat,
+        amount: action.amount,
+        isCommander: action.isCommander,
+        appliedReplacementIds: []
+      });
+      repRes.logs.forEach(m => appendLog(state, action.seatIdx, 'replacement', m));
+      if (repRes.prompt) {
+        state.prompts.push(repRes.prompt);
+        break;
+      }
+      const dmg = repRes.event.prevented ? 0 : (repRes.event.amount ?? action.amount);
+      if (dmg <= 0) break;
+
+      if (action.isLifelink && state.players[action.sourceSeat]) {
+        state.players[action.sourceSeat].life += dmg;
+        enqueueTriggersForEvent(state, 'LIFE_GAINED', action.sourceSeat, undefined, dmg);
+      }
+
+      if (action.targetKind === 'player') {
+        const tgt = state.players[targetSeat];
+        if (tgt) {
+          if (action.isInfect) {
+            tgt.counters.poison = (tgt.counters.poison || 0) + dmg;
+          } else {
+            tgt.life -= dmg;
+            if (action.isCommander) {
+              tgt.commanderDamageTaken[action.sourceSeat] = (tgt.commanderDamageTaken[action.sourceSeat] || 0) + dmg;
+            }
+            enqueueTriggersForEvent(state, 'LIFE_LOST', targetSeat, undefined, dmg);
+          }
+          appendLog(state, action.sourceSeat, 'action', `Dealt ${dmg} damage to ${tgt.name}.`);
+        }
+      } else if (action.targetCardId && state.cards[action.targetCardId]) {
+        const tgtCard = state.cards[action.targetCardId];
+        const tgtD = state.derived.byCardId[tgtCard.id];
+        if (tgtD?.isPlaneswalker) {
+          tgtCard.counters.Loyalty = Math.max(0, (tgtCard.counters.Loyalty ?? tgtD.loyalty) - dmg);
+        } else if (action.isInfect) {
+          tgtCard.counters['-1/-1'] = (tgtCard.counters['-1/-1'] || 0) + dmg;
+        } else {
+          tgtCard.damage += dmg;
+          if (action.isDeathtouch) tgtCard.deathtouchDamageReceived = true;
+        }
+        appendLog(state, action.sourceSeat, 'action', `Dealt ${dmg} damage to ${tgtCard.name}.`);
+      }
+      break;
+    }
+
+    case 'ADD_COUNTERS': {
+      executeAddCounters(state, action.seatIdx, action.cardId, action.counterType, action.amount, events);
+      break;
+    }
+
+    case 'ADD_PLAYER_COUNTERS': {
+      const p = state.players[action.targetSeat];
+      if (!p) break;
+      p.counters[action.counterType] = Math.max(0, (p.counters[action.counterType] || 0) + action.amount);
+      break;
+    }
+
+    case 'CREATE_TOKEN': {
+      executeCreateToken(
+        state,
+        action.seatIdx,
+        {
+          name: action.name,
+          typeLine: action.typeLine,
+          power: action.power,
+          toughness: action.toughness,
+          colors: action.colors,
+          keywords: action.keywords,
+          oracleText: action.oracleText,
+          img: action.img,
+          count: action.count ?? 1
+        },
+        events
+      );
+      break;
+    }
+
+    case 'ATTACH_CARD': {
+      const card = state.cards[action.cardId];
+      if (card) {
+        card.attachedTo = action.hostCardId;
+        appendLog(state, action.seatIdx, 'action', action.hostCardId ? `Attached ${card.name}.` : `Detached ${card.name}.`);
+      }
+      break;
+    }
+
+    case 'TRANSFORM_CARD': {
+      const card = state.cards[action.cardId];
+      if (card && card.faces && card.faces.length > 1) {
+        card.activeFaceIndex = (card.activeFaceIndex + 1) % card.faces.length;
+        const face = card.faces[card.activeFaceIndex];
+        appendLog(state, action.seatIdx, 'action', `Transformed ${card.name} -> ${face.name}.`);
+      }
+      break;
+    }
+
+    case 'ADD_MANUAL_CONTINUOUS_EFFECT': {
+      state.manualContinuousEffects.push({
+        ...action.effect,
+        id: `man_${state.seq}_${state.nextTimestamp}`,
+        auto: false,
+        timestamp: state.nextTimestamp++
+      });
+      appendLog(state, action.seatIdx, 'system', `Added continuous effect: ${action.effect.summary}`);
+      break;
+    }
+
+    case 'TOGGLE_CONTINUOUS_EFFECT': {
+      const set = new Set(state.disabledEffectIds);
+      if (set.has(action.effectId)) set.delete(action.effectId);
+      else set.add(action.effectId);
+      state.disabledEffectIds = Array.from(set);
+      break;
+    }
+
+    case 'REMOVE_MANUAL_CONTINUOUS_EFFECT': {
+      state.manualContinuousEffects = state.manualContinuousEffects.filter(e => e.id !== action.effectId);
+      state.disabledEffectIds = state.disabledEffectIds.filter(id => id !== action.effectId);
+      break;
+    }
+
+    case 'RESOLVE_PROMPT': {
+      const pIdx = state.prompts.findIndex(p => p.id === action.promptId);
+      if (pIdx === -1) break;
+      const [prompt] = state.prompts.splice(pIdx, 1);
+
+      if (prompt.kind === 'LEGEND_RULE') {
+        const keepId = prompt.cardIds.includes(action.choice) ? action.choice : prompt.cardIds[0];
+        for (const cid of prompt.cardIds) {
+          if (cid === keepId) continue;
+          const dupCard = state.cards[cid];
+          if (dupCard && dupCard.zone === 'battlefield') {
+            executeMoveCardWithReplacement(state, dupCard, 'graveyard', events);
+          }
+        }
+        appendLog(state, prompt.seatIdx, 'sba', `Legend Rule resolved: kept ${state.cards[keepId]?.name || keepId}.`);
+      } else if (prompt.kind === 'REPLACEMENT_CHOICE') {
+        const ev = prompt.eventPayload;
+        if (ev.kind === 'ADD_COUNTERS' && ev.cardId && ev.counterType && ev.amount !== undefined) {
+          executeAddCounters(state, ev.seatIdx, ev.cardId, ev.counterType, ev.amount, events, action.choice);
+        } else if (ev.kind === 'CREATE_TOKEN' && ev.tokenName && ev.amount !== undefined) {
+          executeCreateToken(
+            state,
+            ev.seatIdx,
+            { name: ev.tokenName, typeLine: 'Token', count: ev.amount },
+            events,
+            action.choice
+          );
+        } else if (ev.kind === 'DRAW' && ev.amount !== undefined) {
+          executeDrawCard(state, ev.seatIdx, ev.amount, events, action.choice);
+        } else if (ev.kind === 'ZONE_CHANGE' && ev.cardId && ev.toZone && state.cards[ev.cardId]) {
+          executeMoveCardWithReplacement(state, state.cards[ev.cardId], ev.toZone, events, 'top', action.choice);
+        }
+      }
+      break;
+    }
+
+    case 'SPAWN_SANDBOX_CARD': {
+      const targetPlayer = state.players[action.targetSeat];
+      if (!targetPlayer) break;
+      const id = `sbx_${state.seq}_${state.nextTimestamp}`;
+      const card = makeCardObject(id, action.targetSeat, action.zone, state.nextTimestamp++, action.card);
+      state.cards[id] = card;
+      if (action.zone !== 'stack') {
+        targetPlayer.zones[action.zone].push(id);
+      }
+      appendLog(state, action.seatIdx, 'system', `Sandbox spawned ${card.name} into Seat ${action.targetSeat + 1} ${action.zone}.`);
+      break;
+    }
+
+    case 'CHAT_MESSAGE': {
+      const p = state.players[action.seatIdx];
+      appendLog(state, action.seatIdx, 'chat', `${p?.name || 'Seat'}: ${action.text}`);
+      break;
+    }
+
+    case 'REQUEST_ROLLBACK': {
+      const alive = getAliveSeats(state);
+      state.prompts.push({
+        id: `rb_${state.seq}_${action.seatIdx}`,
+        kind: 'ROLLBACK_VOTE',
+        requesterSeat: action.seatIdx,
+        targetSeq: action.targetSeq,
+        reason: action.reason || 'Requested rollback',
+        approvals: [action.seatIdx],
+        requiredSeats: alive
+      });
+      appendLog(state, action.seatIdx, 'system', `Seat ${action.seatIdx + 1} requested rollback to seq #${action.targetSeq}.`);
+      break;
+    }
+
+    case 'VOTE_ROLLBACK': {
+      const pIdx = state.prompts.findIndex(p => p.id === action.promptId && p.kind === 'ROLLBACK_VOTE');
+      if (pIdx === -1) break;
+      const prompt = state.prompts[pIdx];
+      if (prompt.kind !== 'ROLLBACK_VOTE') break;
+      if (!action.approve) {
+        state.prompts.splice(pIdx, 1);
+        appendLog(state, action.seatIdx, 'system', `Seat ${action.seatIdx + 1} declined the rollback request.`);
+      } else {
+        if (!prompt.approvals.includes(action.seatIdx)) prompt.approvals.push(action.seatIdx);
+        if (prompt.requiredSeats.every(s => prompt.approvals.includes(s))) {
+          state.prompts.splice(pIdx, 1);
+          events.push({ type: 'ROLLBACK_APPROVED', detail: { targetSeq: prompt.targetSeq } });
+        }
+      }
+      break;
+    }
+  }
+
+  // Always finish with Pipeline 2 (Layers) + Pipeline 3 (Iterative SBA Loop)
+  runPostActionPipelines(state, events);
+
+  return { state, events, warnings };
+}

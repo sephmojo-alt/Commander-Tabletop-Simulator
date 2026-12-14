@@ -1,0 +1,19 @@
+{
+  "name": "better-xmage",
+  "version": "1.0.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "npm --workspace=@xmage/engine run test",
+    "test:watch": "npm --workspace=@xmage/engine run test:watch",
+    "typecheck": "npm --workspace=@xmage/engine run typecheck",
+    "build": "npm run build --workspaces --if-present"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  }
+}
