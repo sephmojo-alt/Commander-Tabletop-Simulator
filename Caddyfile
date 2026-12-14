@@ -1,0 +1,13 @@
+# Mind Sculptor Reverse Proxy (HTTP + WebSockets + Automatic Free HTTPS)
+# - Default (no DOMAIN set): serves on :80 over plain HTTP/WS (http://<PUBLIC_IP>)
+# - With DOMAIN=play.yourdomain.com: automatically provisions & renews Let's Encrypt HTTPS/WSS!
+
+{$DOMAIN::80} {
+	encode zstd gzip
+
+	reverse_proxy mind-sculptor:8787 {
+		# Preserve client IP & WebSocket upgrade headers cleanly
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+	}
+}
