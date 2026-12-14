@@ -11,7 +11,7 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>Commander Tabletop Simulator</title>
-  <link rel="stylesheet" href="./tabletop.css?v=45" />
+  <link rel="stylesheet" href="./tabletop.css?v=46" />
 </head>
 <body>
   <div id="diagBanner" style="display:none; position:fixed; bottom:0; left:0; right:0; background:#7f1d1d; color:#fecaca; padding:8px 12px; font-size:12px; z-index:99999; text-align:center;"></div>
@@ -45,6 +45,17 @@
     <button type="button" id="btnNewGameReRoll" class="lib-ctx-item" role="menuitem" style="display:none;"><span>&#127922; New Game / Re-Seat</span></button>
     <button type="button" id="btnResetTable" class="lib-ctx-item is-danger" role="menuitem"><span>&#8635; Reset Table</span></button>
     <button type="button" id="btnLeaveTable" class="lib-ctx-item is-danger" role="menuitem"><span>&larr; Leave Table</span><span class="lib-ctx-meta">Main Menu</span></button>
+    <div class="lib-ctx-sep" role="separator"></div>
+    <div class="lib-ctx-group-label">MTGO Hotkeys</div>
+    <div class="hotkey-legend">
+      <span><code>Space</code> Resolve / Step</span>
+      <span><code>F2</code> Pass Prio</span>
+      <span><code>F6</code> Yield Turn</span>
+      <span><code>Ctrl+Z</code> Undo</span>
+      <span><code>D</code> Draw &bull; <code>U</code> Untap</span>
+      <span><code>F</code> Library &bull; <code>L</code> Layers</span>
+      <span><code>]</code> Toggle Rail</span>
+    </div>
   </div>
 
   <!-- Lobby Screen -->
@@ -58,7 +69,7 @@
         <div class="lobby-header-actions">
           <span id="deviceProfileBadge" class="badge" style="display:none;">Desktop</span>
           <button type="button" id="btnLobbyFullscreen" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
-          <span class="badge live">v45</span>
+          <span class="badge live">v46</span>
         </div>
       </div>
 
@@ -165,9 +176,9 @@
     </div>
   </div>
 
-  <!-- Main Tabletop Screen -->
-  <div id="app" class="app-shell" style="display:none;">
-    <header class="topbar">
+  <!-- Main Tabletop Screen (Better MTGO Docked Workspace) -->
+  <div id="app" class="app-shell mtgo-app-shell" style="display:none;">
+    <header class="topbar mtgo-topbar">
       <div class="topbar-group">
         <span id="roomBadge" class="badge" title="Tap to copy invite code">LOCAL POD</span>
         <span id="formatBadge" class="badge">EDH 4-Pod (40)</span>
@@ -186,18 +197,12 @@
 
       <div id="topbarActionsGroup" class="topbar-group">
         <button type="button" id="btnLeaveSpectate" class="danger" style="display:none;">&larr; Leave Table</button>
-        <button type="button" id="btnDrawTop" class="pill">Draw</button>
-        <button type="button" id="btnUntapTop" class="pill">Untap All</button>
-        <button type="button" id="btnNextTurn" class="success">Pass Turn &rarr;</button>
-        <button type="button" id="btnCreateToken" class="pill">+ Token</button>
-        <button type="button" id="btnScryTop" class="pill" title="Scry or Surveil top X cards of your library">Scry / Surveil</button>
-        <button type="button" id="btnRollDice" class="pill" title="Click to Roll • Right-click (or hold) to change die type">🎲 d20</button>
         <button type="button" id="btnUndo" class="pill" disabled title="Undo last action (Ctrl+Z)">&#8617; Undo</button>
-        <button type="button" id="btnToggleStack" class="pill" title="Show or hide The Stack panel">&#128218; Stack (0)</button>
-        <button type="button" id="btnOpenLayers" class="pill" title="Inspect or add CR 613 Layer continuous effects">&#10024; Layers (0)</button>
-        <button type="button" id="btnCmdDmg" class="pill">Cmd Dmg</button>
+        <button type="button" id="btnOpenLayers" class="pill" title="Inspect or add CR 613 Layer continuous effects (L)">&#10024; Layers (0)</button>
+        <button type="button" id="btnToggleStack" class="pill" title="Focus The Stack in right rail">&#128218; Stack (0)</button>
+        <button type="button" id="btnToggleMtgoSidebar" class="pill active-pill" title="Show or hide MTGO Inspector, Stack &amp; Log rail (])">&#9707; Rail</button>
         <button type="button" id="btnToggleActivityBar" class="pill" style="display:none;" title="Show or hide live session activity log">&#128203; Log</button>
-        <button type="button" id="btnSettingsMenu" class="pill gear-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="tableSettingsMenu" title="Table Settings, Import, Fullscreen, Reset &amp; Leave">&#9881;</button>
+        <button type="button" id="btnSettingsMenu" class="pill gear-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="tableSettingsMenu" title="Table Settings, Import, Hotkeys, Fullscreen, Reset &amp; Leave">&#9881;</button>
       </div>
     </header>
 
@@ -206,34 +211,221 @@
       <button type="button" id="btnControlAlertAction" class="success">Return Control</button>
     </div>
 
-    <div id="tableActivityBar" class="activity-bar" style="display:none;" aria-live="polite">
-      <div class="activity-bar-main">
-        <span class="activity-live-dot" aria-hidden="true"></span>
-        <div id="activityLiveStatusWrap" class="activity-live-chips" style="display:none;"></div>
-        <span id="activityLatestText" class="activity-latest-text">Table activity log ready — all player actions appear here.</span>
-        <button type="button" id="btnToggleActivityDrawer" class="pill activity-toggle-btn" aria-expanded="false" aria-controls="activityLogDrawer">History (0) &#9662;</button>
-      </div>
-      <div id="activityLogDrawer" class="activity-log-drawer" style="display:none;">
-        <div id="activityLogList" class="activity-log-list"></div>
-        <div class="activity-chat-row">
-          <input id="tableChatInput" type="text" placeholder="Table chat (e.g. 'In response...', 'Trigger on stack')..." maxlength="180" autocomplete="off" />
-          <button type="button" id="btnSendTableChat" class="primary">Send</button>
+    <div id="tableWorkspace" class="mtgo-workspace">
+      <div id="tableMainColumn" class="mtgo-main-col">
+        <div id="combatBanner" class="combat-banner" style="display:none;" aria-live="polite">
+          <div class="combat-banner-main">
+            <span id="combatBannerText" class="combat-banner-text"></span>
+            <div id="combatBannerActions" class="combat-banner-actions"></div>
+          </div>
+          <div id="combatSummaryChips" class="combat-summary-chips" style="display:none;"></div>
         </div>
-      </div>
-    </div>
 
-    <div id="combatBanner" class="combat-banner" style="display:none;" aria-live="polite">
-      <div class="combat-banner-main">
-        <span id="combatBannerText" class="combat-banner-text"></span>
-        <div id="combatBannerActions" class="combat-banner-actions"></div>
-      </div>
-      <div id="combatSummaryChips" class="combat-summary-chips" style="display:none;"></div>
-    </div>
+        <div id="tableStage" class="table-stage is-landscape">
+          <div id="tableViewport" class="table-viewport">
+            <main id="podGrid" class="pod-grid"></main>
+          </div>
+          <div id="cardRevealPopup" class="card-reveal-popup" style="display:none;"></div>
+        </div>
 
-    <div id="tableStage" class="table-stage is-landscape">
-      <div id="tableViewport" class="table-viewport">
-        <main id="podGrid" class="pod-grid"></main>
+        <div id="phaseBar" class="phase-bar mtgo-phase-bar" aria-label="Turn Steps and Phases">
+          <div class="phase-bar-left">
+            <span id="phaseTurnLabel" class="badge live">T1 &bull; S1</span>
+            <span id="phasePriorityBadge" class="badge priority-badge" title="Current priority holder">Prio: S1</span>
+          </div>
+          <div id="phaseStepsTrack" class="phase-steps-track" role="tablist" aria-label="Turn steps (right-click any step to toggle a stop)">
+            <button type="button" class="phase-step-btn" data-phase="0" title="Untap Step (Right-click to toggle stop)">Untap<span class="phase-stop-dot"></span></button>
+            <button type="button" class="phase-step-btn" data-phase="1" title="Upkeep Step (Right-click to toggle stop)">Upk<span class="phase-stop-dot"></span></button>
+            <button type="button" class="phase-step-btn" data-phase="2" title="Draw Step (Right-click to toggle stop)">Draw<span class="phase-stop-dot"></span></button>
+            <button type="button" class="phase-step-btn" data-phase="3" title="Precombat Main Phase (Right-click to toggle stop)">M1<span class="phase-stop-dot"></span></button>
+            <button type="button" class="phase-step-btn is-combat" data-phase="4" title="Beginning of Combat (Right-click to toggle stop)">Cbt<span class="phase-stop-dot"></span></button>
+            <button type="button" class="phase-step-btn is-combat" data-phase="5" title="Declare Attackers Step (Right-click to toggle stop)">Atk<span class="phase-stop-dot"></span></button>
+            <button type="button" class="phase-step-btn is-combat" data-phase="6" title="Declare Blockers Step (Right-click to toggle stop)">Blk<span class="phase-stop-dot"></span></button>
+            <button type="button" class="phase-step-btn is-combat" data-phase="7" title="Combat Damage Step (Right-click to toggle stop)">Dmg<span class="phase-stop-dot"></span></button>
+            <button type="button" class="phase-step-btn is-combat" data-phase="8" title="End of Combat Step (Right-click to toggle stop)">EC<span class="phase-stop-dot"></span></button>
+            <button type="button" class="phase-step-btn" data-phase="9" title="Postcombat Main Phase (Right-click to toggle stop)">M2<span class="phase-stop-dot"></span></button>
+            <button type="button" class="phase-step-btn" data-phase="10" title="End Step (Right-click to toggle stop)">End<span class="phase-stop-dot"></span></button>
+            <button type="button" class="phase-step-btn" data-phase="11" title="Cleanup Step (clears combat targets &amp; temp buffs)">Cln<span class="phase-stop-dot"></span></button>
+          </div>
+          <div class="phase-bar-right">
+            <button type="button" id="btnPassPriority" class="pill priority-pass-btn" title="Pass Priority / OK (F2)">OK (F2)</button>
+            <button type="button" id="btnYieldTurn" class="pill priority-yield-btn" title="Yield until End of Turn (F6)">F6</button>
+            <button type="button" id="btnCleanupCombat" class="pill combat-cleanup-btn" style="display:none;" title="Clear all attack, block, and target arrows">&#129529; Clear</button>
+            <button type="button" id="btnNextPhase" class="primary phase-next-btn" title="Advance to the next step (Space)">Step &rarr;</button>
+            <button type="button" id="btnNextTurn" class="success phase-pass-turn-btn" title="Pass turn to next player">Pass &rarr;</button>
+          </div>
+        </div>
+
+        <section id="handDrawer" class="hand-drawer mtgo-hand-drawer">
+          <div class="hand-bar">
+            <div class="hand-bar-left">
+              <strong id="handOwnerLabel">Seat 1 Hand</strong>
+              <span id="handCountLabel" style="color:var(--muted); font-size:12px;">(0)</span>
+              <span id="handPrivacyBadge" class="badge" style="display:none;">Private</span>
+              <div id="seatSwitchWrap" style="display:flex; gap:4px;">
+                <button type="button" class="pill view-seat-btn" data-seat="0">S1</button>
+                <button type="button" class="pill view-seat-btn" data-seat="1">S2</button>
+                <button type="button" class="pill view-seat-btn" data-seat="2">S3</button>
+                <button type="button" class="pill view-seat-btn" data-seat="3">S4</button>
+              </div>
+              <button type="button" id="btnRevealMyHandAll" class="pill" style="display:none;">Reveal Hand</button>
+              <span class="hand-bar-sep" aria-hidden="true"></span>
+              <button type="button" id="btnDrawTop" class="pill primary-tint" title="Draw a card (D)">Draw</button>
+              <button type="button" id="btnUntapTop" class="pill" title="Untap all permanents (U)">Untap</button>
+              <button type="button" id="btnCreateToken" class="pill" title="Create or search Scryfall tokens">+ Token</button>
+              <button type="button" id="btnScryTop" class="pill" title="Scry or Surveil top X cards">Scry/Surveil</button>
+              <button type="button" id="btnRollDice" class="pill" title="Click to Roll • Right-click to change die">🎲 d20</button>
+              <button type="button" id="btnCmdDmg" class="pill">Cmd Dmg</button>
+            </div>
+            <div class="hand-bar-right">
+              <button type="button" id="btnSearchLibHand" class="pill" title="Search Library (F) • Right-click for quick actions">Search (F)</button>
+              <button type="button" id="btnShuffleHand" class="pill">Shuffle</button>
+              <button type="button" id="btnMillTopHand" class="pill">Mill 1</button>
+              <button type="button" id="btnRandomDiscardHand" class="pill" title="Discard 1 card at random from hand to graveyard">Rand Disc</button>
+              <button type="button" id="btnMulliganHand" class="pill">Mull 7</button>
+              <button type="button" id="btnToggleHandDrawer" class="pill hand-collapse-btn" aria-expanded="true" aria-controls="handMainRow" title="Collapse or expand hand drawer">&#9662;</button>
+            </div>
+          </div>
+          <div id="handMainRow" class="hand-main-row">
+            <div class="hand-scroll-wrap">
+              <button type="button" id="btnHandScrollLeft" class="scroll-nav-btn left" aria-label="Scroll Hand Left">&lsaquo;</button>
+              <div id="handCards" class="hand-cards"></div>
+              <button type="button" id="btnHandScrollRight" class="scroll-nav-btn right" aria-label="Scroll Hand Right">&rsaquo;</button>
+            </div>
+            <aside id="floatingManaPanel" class="floating-mana-panel" aria-label="Floating Mana Pool">
+              <div class="floating-mana-header">
+                <span class="floating-mana-title">Floating Mana</span>
+                <span id="floatingManaTotal" class="floating-mana-total">0</span>
+                <button type="button" id="btnClearManaPool" class="mana-clear-btn" title="Empty floating mana pool">Empty</button>
+              </div>
+              <div id="floatingManaGrid" class="floating-mana-grid">
+                <div class="mana-chip mana-w" data-mana="W" title="White Mana">
+                  <button type="button" class="mana-adj-btn mana-dec" data-mana="W" data-delta="-1" aria-label="Subtract White mana">&minus;</button>
+                  <button type="button" class="mana-symbol-btn" data-mana="W" data-delta="1" aria-label="Add White mana" title="White (+1)">
+                    <span class="mana-pip mana-pip-w" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><circle cx="12" cy="12" r="4.3"/><path d="M12 1.8v3.1M12 19.1v3.1M1.8 12h3.1M19.1 12h3.1M4.8 4.8l2.2 2.2M17 17l2.2 2.2M19.2 4.8L17 7M7 17l-2.2 2.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                    </span>
+                    <span class="mana-count" data-mana-count="W">0</span>
+                  </button>
+                  <button type="button" class="mana-adj-btn mana-inc" data-mana="W" data-delta="1" aria-label="Add White mana">+</button>
+                </div>
+                <div class="mana-chip mana-u" data-mana="U" title="Blue Mana">
+                  <button type="button" class="mana-adj-btn mana-dec" data-mana="U" data-delta="-1" aria-label="Subtract Blue mana">&minus;</button>
+                  <button type="button" class="mana-symbol-btn" data-mana="U" data-delta="1" aria-label="Add Blue mana" title="Blue (+1)">
+                    <span class="mana-pip mana-pip-u" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 2.5C12 2.5 5.5 10.3 5.5 15a6.5 6.5 0 0 0 13 0C18.5 10.3 12 2.5 12 2.5z"/></svg>
+                    </span>
+                    <span class="mana-count" data-mana-count="U">0</span>
+                  </button>
+                  <button type="button" class="mana-adj-btn mana-inc" data-mana="U" data-delta="1" aria-label="Add Blue mana">+</button>
+                </div>
+                <div class="mana-chip mana-b" data-mana="B" title="Black Mana">
+                  <button type="button" class="mana-adj-btn mana-dec" data-mana="B" data-delta="-1" aria-label="Subtract Black mana">&minus;</button>
+                  <button type="button" class="mana-symbol-btn" data-mana="B" data-delta="1" aria-label="Add Black mana" title="Black (+1)">
+                    <span class="mana-pip mana-pip-b" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 3C7.6 3 4.5 6 4.5 10c0 2.5 1.2 4.6 3 5.7V19a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-3.3c1.8-1.1 3-3.2 3-5.7 0-4-3.1-7-7.5-7zm-2.8 8.3a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2zm5.6 0a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2zM10.5 16h3v2h-3v-2z"/></svg>
+                    </span>
+                    <span class="mana-count" data-mana-count="B">0</span>
+                  </button>
+                  <button type="button" class="mana-adj-btn mana-inc" data-mana="B" data-delta="1" aria-label="Add Black mana">+</button>
+                </div>
+                <div class="mana-chip mana-r" data-mana="R" title="Red Mana">
+                  <button type="button" class="mana-adj-btn mana-dec" data-mana="R" data-delta="-1" aria-label="Subtract Red mana">&minus;</button>
+                  <button type="button" class="mana-symbol-btn" data-mana="R" data-delta="1" aria-label="Add Red mana" title="Red (+1)">
+                    <span class="mana-pip mana-pip-r" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M13.5 2.3c.6 3.1-1.2 5.2-2.7 6.8-1.5 1.6-2.8 3.2-2.8 5.5A4 4 0 0 0 12 18.6c2.5 0 4.5-2 4.5-4.8 0-2.5-1.3-4.6-2.1-5.8 2.6 1.4 4.6 4.2 4.6 7.5 0 3.9-3.1 6.7-7 6.7S5 19.4 5 15.2c0-3.8 2.6-6.9 4.9-9.1 1.6-1.5 2.9-2.6 3.6-3.8z"/></svg>
+                    </span>
+                    <span class="mana-count" data-mana-count="R">0</span>
+                  </button>
+                  <button type="button" class="mana-adj-btn mana-inc" data-mana="R" data-delta="1" aria-label="Add Red mana">+</button>
+                </div>
+                <div class="mana-chip mana-g" data-mana="G" title="Green Mana">
+                  <button type="button" class="mana-adj-btn mana-dec" data-mana="G" data-delta="-1" aria-label="Subtract Green mana">&minus;</button>
+                  <button type="button" class="mana-symbol-btn" data-mana="G" data-delta="1" aria-label="Add Green mana" title="Green (+1)">
+                    <span class="mana-pip mana-pip-g" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 2.5a5.2 5.2 0 0 0-5.1 4.5 4.2 4.2 0 0 0-2.4 3.8c0 2.3 1.9 4.2 4.2 4.2h1.9v4.2l-2.1 1.8h7l-2.1-1.8V15h1.9a4.2 4.2 0 0 0 4.2-4.2c0-1.7-1-3.1-2.4-3.8A5.2 5.2 0 0 0 12 2.5z"/></svg>
+                    </span>
+                    <span class="mana-count" data-mana-count="G">0</span>
+                  </button>
+                  <button type="button" class="mana-adj-btn mana-inc" data-mana="G" data-delta="1" aria-label="Add Green mana">+</button>
+                </div>
+                <div class="mana-chip mana-c" data-mana="C" title="Colorless Mana">
+                  <button type="button" class="mana-adj-btn mana-dec" data-mana="C" data-delta="-1" aria-label="Subtract Colorless mana">&minus;</button>
+                  <button type="button" class="mana-symbol-btn" data-mana="C" data-delta="1" aria-label="Add Colorless mana" title="Colorless (+1)">
+                    <span class="mana-pip mana-pip-c" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 2.5L21 12l-9 9.5L3 12 12 2.5zm0 4.3L7.1 12 12 17.2 16.9 12 12 6.8z"/></svg>
+                    </span>
+                    <span class="mana-count" data-mana-count="C">0</span>
+                  </button>
+                  <button type="button" class="mana-adj-btn mana-inc" data-mana="C" data-delta="1" aria-label="Add Colorless mana">+</button>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </section>
       </div>
+
+      <!-- Docked Right-Hand MTGO Rail: Card Inspector, APNAP Triggers, Stack, Game Log & Chat -->
+      <aside id="mtgoSidebar" class="mtgo-sidebar" aria-label="MTGO Inspector, Stack and Game Log">
+        <section id="mtgoInspectorSection" class="mtgo-rail-card mtgo-inspector-card" aria-label="Card Inspector">
+          <div class="mtgo-rail-header">
+            <strong class="mtgo-rail-title">Card Inspector</strong>
+            <span id="mtgoInspectorStatus" class="mtgo-rail-hint">Hover any card</span>
+          </div>
+          <div id="mtgoInspectorEmpty" class="mtgo-inspector-empty">
+            Hover any card on the battlefield, hand, or stack to inspect full art, Oracle text, keywords, and active CR 613 layers.
+          </div>
+          <div id="mtgoInspectorBody" class="mtgo-inspector-body" style="display:none;">
+            <div class="mtgo-inspector-art-wrap">
+              <img id="mtgoInspectorImg" src="" alt="Inspected Card" title="Click to zoom full card" />
+            </div>
+            <div id="mtgoInspectorMeta" class="card-preview-meta mtgo-inspector-meta" style="display:none;"></div>
+          </div>
+        </section>
+
+        <aside id="triggerQueuePanel" class="trigger-queue-panel is-docked" style="display:none;" aria-label="Detected Triggers (APNAP)">
+          <div class="trigger-queue-header">
+            <strong id="triggerQueueTitle">&#9889; Triggers Detected (0)</strong>
+            <div class="stack-panel-header-actions">
+              <button type="button" id="btnStackAllTriggers" class="primary" title="Push all queued triggers onto The Stack in APNAP order">Stack All</button>
+              <button type="button" id="btnDismissAllTriggers" class="pill" title="Dismiss all pending trigger suggestions">Dismiss</button>
+            </div>
+          </div>
+          <div id="triggerQueueList" class="trigger-queue-list"></div>
+        </aside>
+
+        <aside id="stackPanel" class="stack-panel is-docked" aria-label="The Stack">
+          <div class="stack-panel-header">
+            <strong id="stackPanelTitle">The Stack (0)</strong>
+            <div class="stack-panel-header-actions">
+              <button type="button" id="btnAddStackAbility" class="pill" title="Put a triggered or activated ability on the stack">+ Trigger</button>
+              <button type="button" id="btnResolveTopStack" class="success" title="Resolve top item on the stack (Space)">Resolve</button>
+              <button type="button" id="btnCloseStackPanel" class="pill" style="display:none;" title="Hide stack panel">&times;</button>
+            </div>
+          </div>
+          <div id="stackList" class="stack-list"></div>
+        </aside>
+
+        <section id="tableActivityBar" class="mtgo-rail-card mtgo-log-card" aria-label="Game Log and Chat" aria-live="polite">
+          <div class="mtgo-rail-header">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="activity-live-dot" aria-hidden="true"></span>
+              <strong class="mtgo-rail-title">Game Log &amp; Chat</strong>
+            </div>
+            <button type="button" id="btnToggleActivityDrawer" class="pill activity-toggle-btn" style="display:none;" aria-expanded="true" aria-controls="activityLogDrawer">History (0)</button>
+          </div>
+          <div id="activityLiveStatusWrap" class="activity-live-chips mtgo-log-status-chips" style="display:none;"></div>
+          <span id="activityLatestText" style="display:none;"></span>
+          <div id="activityLogDrawer" class="mtgo-log-body">
+            <div id="activityLogList" class="activity-log-list mtgo-log-list"></div>
+            <div class="activity-chat-row mtgo-chat-row">
+              <input id="tableChatInput" type="text" placeholder="Table chat (e.g. 'In response...')..." maxlength="180" autocomplete="off" />
+              <button type="button" id="btnSendTableChat" class="primary">Send</button>
+            </div>
+          </div>
+        </section>
+      </aside>
+
       <svg id="tableArrowsSvg" class="table-arrows-svg" aria-hidden="true">
         <defs>
           <marker id="arrowHeadAttack" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto">
@@ -247,157 +439,7 @@
           </marker>
         </defs>
       </svg>
-      <aside id="stackPanel" class="stack-panel" style="display:none;" aria-label="The Stack">
-        <div class="stack-panel-header">
-          <strong id="stackPanelTitle">The Stack (0)</strong>
-          <div class="stack-panel-header-actions">
-            <button type="button" id="btnAddStackAbility" class="pill" title="Put a triggered or activated ability on the stack">+ Trigger</button>
-            <button type="button" id="btnResolveTopStack" class="success" title="Resolve top item on the stack">Resolve Top</button>
-            <button type="button" id="btnCloseStackPanel" class="pill" title="Hide stack panel">&times;</button>
-          </div>
-        </div>
-        <div id="stackList" class="stack-list"></div>
-      </aside>
-      <aside id="triggerQueuePanel" class="trigger-queue-panel" style="display:none;" aria-label="Detected Triggers (APNAP)">
-        <div class="trigger-queue-header">
-          <strong id="triggerQueueTitle">&#9889; Triggers Detected (0)</strong>
-          <div class="stack-panel-header-actions">
-            <button type="button" id="btnStackAllTriggers" class="primary" title="Push all queued triggers onto The Stack in APNAP order">Stack All (APNAP)</button>
-            <button type="button" id="btnDismissAllTriggers" class="pill" title="Dismiss all pending trigger suggestions">Dismiss</button>
-          </div>
-        </div>
-        <div id="triggerQueueList" class="trigger-queue-list"></div>
-      </aside>
-      <div id="cardRevealPopup" class="card-reveal-popup" style="display:none;"></div>
     </div>
-
-    <div id="phaseBar" class="phase-bar" aria-label="Turn Steps and Phases">
-      <div class="phase-bar-left">
-        <span id="phaseTurnLabel" class="badge live">T1 &bull; S1</span>
-        <span id="phasePriorityBadge" class="badge priority-badge" title="Current priority holder">Prio: S1</span>
-      </div>
-      <div id="phaseStepsTrack" class="phase-steps-track" role="tablist" aria-label="Turn steps (right-click any step to toggle a stop)">
-        <button type="button" class="phase-step-btn" data-phase="0" title="Untap Step (Right-click to toggle stop)">Untap<span class="phase-stop-dot"></span></button>
-        <button type="button" class="phase-step-btn" data-phase="1" title="Upkeep Step (Right-click to toggle stop)">Upkeep<span class="phase-stop-dot"></span></button>
-        <button type="button" class="phase-step-btn" data-phase="2" title="Draw Step (Right-click to toggle stop)">Draw<span class="phase-stop-dot"></span></button>
-        <button type="button" class="phase-step-btn" data-phase="3" title="Precombat Main Phase (Right-click to toggle stop)">Main 1<span class="phase-stop-dot"></span></button>
-        <button type="button" class="phase-step-btn is-combat" data-phase="4" title="Beginning of Combat (Right-click to toggle stop)">Combat<span class="phase-stop-dot"></span></button>
-        <button type="button" class="phase-step-btn is-combat" data-phase="5" title="Declare Attackers Step (Right-click to toggle stop)">Attackers<span class="phase-stop-dot"></span></button>
-        <button type="button" class="phase-step-btn is-combat" data-phase="6" title="Declare Blockers Step (Right-click to toggle stop)">Blockers<span class="phase-stop-dot"></span></button>
-        <button type="button" class="phase-step-btn is-combat" data-phase="7" title="Combat Damage Step (Right-click to toggle stop)">Damage<span class="phase-stop-dot"></span></button>
-        <button type="button" class="phase-step-btn is-combat" data-phase="8" title="End of Combat Step (Right-click to toggle stop)">End Cbt<span class="phase-stop-dot"></span></button>
-        <button type="button" class="phase-step-btn" data-phase="9" title="Postcombat Main Phase (Right-click to toggle stop)">Main 2<span class="phase-stop-dot"></span></button>
-        <button type="button" class="phase-step-btn" data-phase="10" title="End Step (Right-click to toggle stop)">End<span class="phase-stop-dot"></span></button>
-        <button type="button" class="phase-step-btn" data-phase="11" title="Cleanup Step (clears combat targets &amp; temp buffs)">Cleanup<span class="phase-stop-dot"></span></button>
-      </div>
-      <div class="phase-bar-right">
-        <button type="button" id="btnPassPriority" class="pill priority-pass-btn" title="Pass Priority / OK (F2)">OK (F2)</button>
-        <button type="button" id="btnYieldTurn" class="pill priority-yield-btn" title="Yield until End of Turn (F6)">F6 Yield</button>
-        <button type="button" id="btnCleanupCombat" class="pill combat-cleanup-btn" style="display:none;" title="Clear all attack, block, and target arrows">&#129529; Clear Targets</button>
-        <button type="button" id="btnNextPhase" class="primary phase-next-btn" title="Advance to the next step or phase">Next Step &rarr;</button>
-      </div>
-    </div>
-
-    <section id="handDrawer" class="hand-drawer">
-      <div class="hand-bar">
-        <div class="hand-bar-left">
-          <strong id="handOwnerLabel">Seat 1 Hand</strong>
-          <span id="handCountLabel" style="color:var(--muted); font-size:12px;">(0)</span>
-          <span id="handPrivacyBadge" class="badge" style="display:none;">Private</span>
-          <div id="seatSwitchWrap" style="display:flex; gap:4px;">
-            <button type="button" class="pill view-seat-btn" data-seat="0">S1</button>
-            <button type="button" class="pill view-seat-btn" data-seat="1">S2</button>
-            <button type="button" class="pill view-seat-btn" data-seat="2">S3</button>
-            <button type="button" class="pill view-seat-btn" data-seat="3">S4</button>
-          </div>
-          <button type="button" id="btnRevealMyHandAll" class="pill" style="display:none;">Reveal Hand</button>
-        </div>
-        <div class="hand-bar-right">
-          <button type="button" id="btnSearchLibHand" class="pill" title="Search Library (F) • Right-click for quick actions">Search Library</button>
-          <button type="button" id="btnShuffleHand" class="pill">Shuffle</button>
-          <button type="button" id="btnMillTopHand" class="pill">Mill 1</button>
-          <button type="button" id="btnRandomDiscardHand" class="pill" title="Discard 1 card at random from hand to graveyard">Discard Rand</button>
-          <button type="button" id="btnMulliganHand" class="pill">Mulligan 7</button>
-          <button type="button" id="btnToggleHandDrawer" class="pill hand-collapse-btn" aria-expanded="true" aria-controls="handMainRow" title="Collapse or expand hand drawer">&#9662;</button>
-        </div>
-      </div>
-      <div id="handMainRow" class="hand-main-row">
-        <div class="hand-scroll-wrap">
-          <button type="button" id="btnHandScrollLeft" class="scroll-nav-btn left" aria-label="Scroll Hand Left">&lsaquo;</button>
-          <div id="handCards" class="hand-cards"></div>
-          <button type="button" id="btnHandScrollRight" class="scroll-nav-btn right" aria-label="Scroll Hand Right">&rsaquo;</button>
-        </div>
-        <aside id="floatingManaPanel" class="floating-mana-panel" aria-label="Floating Mana Pool">
-          <div class="floating-mana-header">
-            <span class="floating-mana-title">Floating Mana</span>
-            <span id="floatingManaTotal" class="floating-mana-total">0</span>
-            <button type="button" id="btnClearManaPool" class="mana-clear-btn" title="Empty floating mana pool">Empty</button>
-          </div>
-          <div id="floatingManaGrid" class="floating-mana-grid">
-            <div class="mana-chip mana-w" data-mana="W" title="White Mana">
-              <button type="button" class="mana-adj-btn mana-dec" data-mana="W" data-delta="-1" aria-label="Subtract White mana">&minus;</button>
-              <button type="button" class="mana-symbol-btn" data-mana="W" data-delta="1" aria-label="Add White mana" title="White (+1)">
-                <span class="mana-pip mana-pip-w" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><circle cx="12" cy="12" r="4.3"/><path d="M12 1.8v3.1M12 19.1v3.1M1.8 12h3.1M19.1 12h3.1M4.8 4.8l2.2 2.2M17 17l2.2 2.2M19.2 4.8L17 7M7 17l-2.2 2.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-                </span>
-                <span class="mana-count" data-mana-count="W">0</span>
-              </button>
-              <button type="button" class="mana-adj-btn mana-inc" data-mana="W" data-delta="1" aria-label="Add White mana">+</button>
-            </div>
-            <div class="mana-chip mana-u" data-mana="U" title="Blue Mana">
-              <button type="button" class="mana-adj-btn mana-dec" data-mana="U" data-delta="-1" aria-label="Subtract Blue mana">&minus;</button>
-              <button type="button" class="mana-symbol-btn" data-mana="U" data-delta="1" aria-label="Add Blue mana" title="Blue (+1)">
-                <span class="mana-pip mana-pip-u" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 2.5C12 2.5 5.5 10.3 5.5 15a6.5 6.5 0 0 0 13 0C18.5 10.3 12 2.5 12 2.5z"/></svg>
-                </span>
-                <span class="mana-count" data-mana-count="U">0</span>
-              </button>
-              <button type="button" class="mana-adj-btn mana-inc" data-mana="U" data-delta="1" aria-label="Add Blue mana">+</button>
-            </div>
-            <div class="mana-chip mana-b" data-mana="B" title="Black Mana">
-              <button type="button" class="mana-adj-btn mana-dec" data-mana="B" data-delta="-1" aria-label="Subtract Black mana">&minus;</button>
-              <button type="button" class="mana-symbol-btn" data-mana="B" data-delta="1" aria-label="Add Black mana" title="Black (+1)">
-                <span class="mana-pip mana-pip-b" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 3C7.6 3 4.5 6 4.5 10c0 2.5 1.2 4.6 3 5.7V19a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-3.3c1.8-1.1 3-3.2 3-5.7 0-4-3.1-7-7.5-7zm-2.8 8.3a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2zm5.6 0a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2zM10.5 16h3v2h-3v-2z"/></svg>
-                </span>
-                <span class="mana-count" data-mana-count="B">0</span>
-              </button>
-              <button type="button" class="mana-adj-btn mana-inc" data-mana="B" data-delta="1" aria-label="Add Black mana">+</button>
-            </div>
-            <div class="mana-chip mana-r" data-mana="R" title="Red Mana">
-              <button type="button" class="mana-adj-btn mana-dec" data-mana="R" data-delta="-1" aria-label="Subtract Red mana">&minus;</button>
-              <button type="button" class="mana-symbol-btn" data-mana="R" data-delta="1" aria-label="Add Red mana" title="Red (+1)">
-                <span class="mana-pip mana-pip-r" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M13.5 2.3c.6 3.1-1.2 5.2-2.7 6.8-1.5 1.6-2.8 3.2-2.8 5.5A4 4 0 0 0 12 18.6c2.5 0 4.5-2 4.5-4.8 0-2.5-1.3-4.6-2.1-5.8 2.6 1.4 4.6 4.2 4.6 7.5 0 3.9-3.1 6.7-7 6.7S5 19.4 5 15.2c0-3.8 2.6-6.9 4.9-9.1 1.6-1.5 2.9-2.6 3.6-3.8z"/></svg>
-                </span>
-                <span class="mana-count" data-mana-count="R">0</span>
-              </button>
-              <button type="button" class="mana-adj-btn mana-inc" data-mana="R" data-delta="1" aria-label="Add Red mana">+</button>
-            </div>
-            <div class="mana-chip mana-g" data-mana="G" title="Green Mana">
-              <button type="button" class="mana-adj-btn mana-dec" data-mana="G" data-delta="-1" aria-label="Subtract Green mana">&minus;</button>
-              <button type="button" class="mana-symbol-btn" data-mana="G" data-delta="1" aria-label="Add Green mana" title="Green (+1)">
-                <span class="mana-pip mana-pip-g" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 2.5a5.2 5.2 0 0 0-5.1 4.5 4.2 4.2 0 0 0-2.4 3.8c0 2.3 1.9 4.2 4.2 4.2h1.9v4.2l-2.1 1.8h7l-2.1-1.8V15h1.9a4.2 4.2 0 0 0 4.2-4.2c0-1.7-1-3.1-2.4-3.8A5.2 5.2 0 0 0 12 2.5z"/></svg>
-                </span>
-                <span class="mana-count" data-mana-count="G">0</span>
-              </button>
-              <button type="button" class="mana-adj-btn mana-inc" data-mana="G" data-delta="1" aria-label="Add Green mana">+</button>
-            </div>
-            <div class="mana-chip mana-c" data-mana="C" title="Colorless Mana">
-              <button type="button" class="mana-adj-btn mana-dec" data-mana="C" data-delta="-1" aria-label="Subtract Colorless mana">&minus;</button>
-              <button type="button" class="mana-symbol-btn" data-mana="C" data-delta="1" aria-label="Add Colorless mana" title="Colorless (+1)">
-                <span class="mana-pip mana-pip-c" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 2.5L21 12l-9 9.5L3 12 12 2.5zm0 4.3L7.1 12 12 17.2 16.9 12 12 6.8z"/></svg>
-                </span>
-                <span class="mana-count" data-mana-count="C">0</span>
-              </button>
-              <button type="button" class="mana-adj-btn mana-inc" data-mana="C" data-delta="1" aria-label="Add Colorless mana">+</button>
-            </div>
-          </div>
-        </aside>
-      </div>
-    </section>
   </div>
 
   <!-- Import Deck Modal -->
@@ -863,6 +905,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=45"></script>
+  <script type="module" src="./app.js?v=46"></script>
 </body>
 </html>

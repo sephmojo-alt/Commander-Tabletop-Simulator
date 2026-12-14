@@ -3,7 +3,7 @@ import {
   CARD_ZONES,
   MANA_TYPES,
   DEFAULT_PLAYER_COUNTERS
-} from './firebase-bridge.js?v=45';
+} from './firebase-bridge.js?v=46';
 import {
   KEYWORD_ICONS,
   evaluateDerivedBoard,
@@ -14,7 +14,7 @@ import {
   parseBasePTNumber,
   parsePtModString,
   extractKeywordsFromClause
-} from './rules-engine.js?v=45';
+} from './rules-engine.js?v=46';
 
 // ============================================================================
 // 1. Firebase Bridge Binding & Core Format / App State
@@ -187,6 +187,15 @@ let cardCountersModalState = { seatIdx: 0, cardId: null };
 let cardCombatStatsModalState = { seatIdx: 0, cardId: null };
 let lifeEditModalSeatIdx = 0;
 let stackPanelForceOpen = false;
+let mtgoSidebarOpen = (() => {
+  try {
+    const saved = localStorage.getItem('cts_mtgo_sidebar');
+    if (saved === '0') return false;
+    if (saved === '1') return true;
+  } catch (e) {}
+  return typeof window !== 'undefined' ? window.innerWidth >= 960 : true;
+})();
+let lastInspectedCard = null;
 let edhLayoutMode = (() => {
   try { return localStorage.getItem('cts_edh_layout') === 'grid' ? 'grid' : 'mtgo'; } catch (e) { return 'mtgo'; }
 })();
@@ -769,10 +778,11 @@ function renderActivityBar() {
   const topBtn = document.getElementById('btnToggleActivityBar');
   const inMultiSession = isInActiveMultiplayerSession();
   const scopeKey = getCurrentActivityScopeKey();
-  const showBar = shouldShowActivityBar();
+  const isDockedInRail = Boolean(bar && bar.closest('#mtgoSidebar'));
+  const showBar = isDockedInRail ? true : shouldShowActivityBar();
 
   if (topBtn) {
-    topBtn.style.display = isSpectatorMode() ? 'none' : 'inline-flex';
+    topBtn.style.display = (isDockedInRail || isSpectatorMode()) ? 'none' : 'inline-flex';
     topBtn.classList.toggle('active-pill', showBar);
   }
   if (!bar) return;
@@ -781,6 +791,10 @@ function renderActivityBar() {
     const drawer = document.getElementById('activityLogDrawer');
     if (drawer) drawer.style.display = 'none';
     return;
+  }
+  if (isDockedInRail) {
+    const drawer = document.getElementById('activityLogDrawer');
+    if (drawer) drawer.style.display = 'flex';
   }
 
   const now = Date.now();
@@ -4432,7 +4446,7 @@ function renderPhaseBar() {
   const nextBtn = document.getElementById('btnNextPhase');
   if (nextBtn) {
     nextBtn.disabled = !canStep;
-    nextBtn.textContent = curIdx >= TURN_PHASES.length - 1 ? 'Pass Turn \u2192' : 'Next Step \u2192';
+    nextBtn.textContent = curIdx >= TURN_PHASES.length - 1 ? 'End Turn \u2192' : 'Step \u2192';
   }
 
   const cleanupBtn = document.getElementById('btnCleanupCombat');
@@ -4443,14 +4457,32 @@ function renderPhaseBar() {
   }
 }
 
-/* Real Floating Stack Panel (LIFO) + Manual Target Arrows + SVG Arrow Renderer */
+/* Docked MTGO Stack Panel (LIFO) + Workspace SVG Arrow Renderer */
+function applyMtgoSidebarUi() {
+  const ws = document.getElementById('tableWorkspace');
+  const btn = document.getElementById('btnToggleMtgoSidebar');
+  if (ws) ws.classList.toggle('is-sidebar-collapsed', !mtgoSidebarOpen);
+  if (btn) {
+    btn.classList.toggle('active-pill', mtgoSidebarOpen);
+    btn.innerHTML = mtgoSidebarOpen ? '&#9707; Rail' : '&#9707; Show Rail';
+  }
+  if (mtgoSidebarOpen) hidePreview();
+  requestAnimationFrame(renderTableArrows);
+}
+
+function toggleMtgoSidebar(explicitState = null) {
+  mtgoSidebarOpen = explicitState !== null ? Boolean(explicitState) : !mtgoSidebarOpen;
+  try { localStorage.setItem('cts_mtgo_sidebar', mtgoSidebarOpen ? '1' : '0'); } catch (e) {}
+  applyMtgoSidebarUi();
+}
+
 function renderStackPanel() {
   const stack = normalizeStackState(gameState.stack);
   gameState.stack = stack;
   const toggleBtn = document.getElementById('btnToggleStack');
   if (toggleBtn) {
     toggleBtn.textContent = `\uD83D\uDCDA Stack (${stack.length})`;
-    toggleBtn.classList.toggle('active-pill', stack.length > 0 || stackPanelForceOpen);
+    toggleBtn.classList.toggle('active-pill', stack.length > 0);
   }
   const panel = document.getElementById('stackPanel');
   const titleEl = document.getElementById('stackPanelTitle');
@@ -4458,15 +4490,17 @@ function renderStackPanel() {
   const resolveTopBtn = document.getElementById('btnResolveTopStack');
   if (!panel || !listEl) return;
 
-  const shouldShow = stack.length > 0 || stackPanelForceOpen;
+  const isDocked = panel.classList.contains('is-docked');
+  const shouldShow = isDocked ? true : (stack.length > 0 || stackPanelForceOpen);
   panel.style.display = shouldShow ? 'flex' : 'none';
+  panel.classList.toggle('is-empty', stack.length === 0);
   if (titleEl) titleEl.textContent = `The Stack (${stack.length})`;
   if (resolveTopBtn) resolveTopBtn.disabled = isSpectatorMode() || stack.length === 0;
   if (!shouldShow) return;
 
   listEl.innerHTML = '';
   if (!stack.length) {
-    listEl.innerHTML = '<div style="font-size:11.5px;color:var(--muted);text-align:center;padding:10px 4px;">The Stack is empty. Right-click a card &rarr; <strong>Put on Stack</strong>, or click <strong>+ Trigger</strong>.</div>';
+    listEl.innerHTML = '<div style="font-size:10.5px;color:var(--muted);text-align:center;padding:4px 2px;">Empty &mdash; right-click any card &rarr; <strong>Put on Stack</strong>.</div>';
     return;
   }
 
@@ -4645,6 +4679,9 @@ function emitGameEvent(type, detail = {}) {
   });
   if (added > 0) {
     playTableSound('stack');
+    if (!mtgoSidebarOpen && window.innerWidth >= 960) {
+      toggleMtgoSidebar(true);
+    }
     renderTriggerQueuePanel();
     showToast(`\u26A1 ${added} trigger${added === 1 ? '' : 's'} detected — review APNAP tray.`);
   }
@@ -5316,12 +5353,12 @@ function addManualTargetArrow(targetType, targetSeat, targetCardId, targetLabel)
 
 function renderTableArrows() {
   const svg = document.getElementById('tableArrowsSvg');
-  const stage = document.getElementById('tableStage');
-  if (!svg || !stage) return;
+  const workspace = document.getElementById('tableWorkspace') || document.getElementById('tableStage');
+  if (!svg || !workspace) return;
   // Keep <defs> and clear old <path> elements
   svg.querySelectorAll('path.arrow-path').forEach(p => p.remove());
 
-  const stageRect = stage.getBoundingClientRect();
+  const stageRect = workspace.getBoundingClientRect();
   if (!stageRect.width || !stageRect.height) return;
 
   const getCenter = (el) => {
@@ -5352,28 +5389,28 @@ function renderTableArrows() {
 
   // 1. Attack arrows (red)
   Object.entries((gameState.combat && gameState.combat.attackers) || {}).forEach(([cardId, info]) => {
-    const srcEl = stage.querySelector(`.card[data-card-id="${cardId}"]`);
+    const srcEl = workspace.querySelector(`.card[data-card-id="${cardId}"]`);
     const tgtEl = info.targetType === 'planeswalker' && info.targetCardId
-      ? stage.querySelector(`.card[data-card-id="${info.targetCardId}"]`)
-      : stage.querySelector(`.seat-header[data-seat-header="${info.targetSeat}"]`);
+      ? workspace.querySelector(`.card[data-card-id="${info.targetCardId}"]`)
+      : workspace.querySelector(`.seat-header[data-seat-header="${info.targetSeat}"]`);
     drawCurve(getCenter(srcEl), getCenter(tgtEl), 'is-attack', 'arrowHeadAttack');
   });
 
   // 2. Block arrows (blue)
   Object.entries((gameState.combat && gameState.combat.blockers) || {}).forEach(([blockerCardId, info]) => {
-    const srcEl = stage.querySelector(`.card[data-card-id="${blockerCardId}"]`);
-    const tgtEl = stage.querySelector(`.card[data-card-id="${info.attackerCardId}"]`);
+    const srcEl = workspace.querySelector(`.card[data-card-id="${blockerCardId}"]`);
+    const tgtEl = workspace.querySelector(`.card[data-card-id="${info.attackerCardId}"]`);
     drawCurve(getCenter(srcEl), getCenter(tgtEl), 'is-block', 'arrowHeadBlock');
   });
 
-  // 3. Manual target arrows (amber)
+  // 3. Manual target arrows (amber) — draws smoothly from docked Stack rail to battlefield targets!
   (gameState.targets || []).forEach(t => {
     const srcEl = t.sourceType === 'stack'
-      ? stage.querySelector(`.stack-item[data-stack-id="${t.sourceId}"]`)
-      : stage.querySelector(`.card[data-card-id="${t.sourceId}"]`);
+      ? workspace.querySelector(`.stack-item[data-stack-id="${t.sourceId}"]`)
+      : workspace.querySelector(`.card[data-card-id="${t.sourceId}"]`);
     const tgtEl = t.targetType === 'player'
-      ? stage.querySelector(`.seat-header[data-seat-header="${t.targetSeat}"]`)
-      : stage.querySelector(`.card[data-card-id="${t.targetCardId}"]`);
+      ? workspace.querySelector(`.seat-header[data-seat-header="${t.targetSeat}"]`)
+      : workspace.querySelector(`.card[data-card-id="${t.targetCardId}"]`);
     drawCurve(getCenter(srcEl), getCenter(tgtEl), 'is-target', 'arrowHeadTarget');
   });
 }
@@ -7543,6 +7580,9 @@ function renderAll() {
   renderTriggerQueuePanel();
   renderPhaseBar();
   renderHand();
+  if (mtgoSidebarOpen && lastInspectedCard && lastInspectedCard.cardObj) {
+    updateDockedInspector(lastInspectedCard.src, lastInspectedCard.cardObj, lastInspectedCard.seatIdx);
+  }
   requestAnimationFrame(renderTableArrows);
 }
 
@@ -9336,52 +9376,93 @@ document.addEventListener('webkitfullscreenchange', () => {
   scheduleCenterTableViewport(false);
 });
 
+function buildCardPreviewMetaHtml(cardObj) {
+  if (!cardObj || typeof cardObj !== 'object' || cardObj.faceDown) return '';
+  const derived = (derivedBoardState && derivedBoardState.byCardId && cardObj.id)
+    ? derivedBoardState.byCardId.get(cardObj.id)
+    : null;
+  const dispName = (cardObj.transformed && cardObj.backName) ? cardObj.backName : (cardObj.name || '');
+  const dispType = derived ? derived.typeLine : ((cardObj.transformed && cardObj.backTypeLine) ? cardObj.backTypeLine : (cardObj.typeLine || ''));
+  const dispOracle = (cardObj.transformed && cardObj.backOracleText) ? cardObj.backOracleText : (cardObj.oracleText || '');
+  const ptText = derived && derived.hasPT
+    ? `${derived.power}/${derived.toughness}${derived.damage > 0 ? ` (${derived.damage} dmg)` : ''}`
+    : ((cardObj.basePower !== '' && cardObj.baseToughness !== '') ? `${cardObj.basePower}/${cardObj.baseToughness}` : '');
+  const kws = derived ? derived.keywords : (Array.isArray(cardObj.keywords) ? cardObj.keywords : []);
+  const layers = derived && Array.isArray(derived.appliedEffects) ? derived.appliedEffects : [];
+
+  if (!dispOracle && !kws.length && !ptText && !layers.length && !dispName) return '';
+  let html = `<div class="pm-head"><span>${escapeHtmlStr(dispName)}</span><span>${escapeHtmlStr(cardObj.manaCost || ptText)}</span></div>`;
+  if (dispType || ptText) {
+    html += `<div style="font-size:9.5px;color:#94a3b8;margin-bottom:2px;">${escapeHtmlStr(dispType)}${ptText && cardObj.manaCost ? ' &bull; ' + escapeHtmlStr(ptText) : ''}</div>`;
+  }
+  if (kws.length) {
+    html += `<div class="pm-kws">${kws.map(k => `${KEYWORD_ICONS[k] ? KEYWORD_ICONS[k] + ' ' : ''}${escapeHtmlStr(k)}`).join(' &bull; ')}</div>`;
+  }
+  if (dispOracle) {
+    html += `<div class="pm-oracle">${escapeHtmlStr(dispOracle)}</div>`;
+  }
+  if (layers.length) {
+    html += `<div class="pm-layers"><strong>Active CR 613 Layers:</strong> ${escapeHtmlStr(layers.join(' \u2022 '))}</div>`;
+  }
+  return html;
+}
+
+function updateDockedInspector(src, cardObj = null, seatIdx = null) {
+  const emptyEl = document.getElementById('mtgoInspectorEmpty');
+  const bodyEl = document.getElementById('mtgoInspectorBody');
+  const imgEl = document.getElementById('mtgoInspectorImg');
+  const metaEl = document.getElementById('mtgoInspectorMeta');
+  const statusEl = document.getElementById('mtgoInspectorStatus');
+  if (!bodyEl || !imgEl) return;
+
+  lastInspectedCard = { src, cardObj, seatIdx };
+  imgEl.src = src || '';
+  const metaHtml = buildCardPreviewMetaHtml(cardObj);
+  if (metaEl) {
+    if (metaHtml) {
+      metaEl.innerHTML = metaHtml;
+      metaEl.style.display = 'block';
+    } else {
+      metaEl.innerHTML = '';
+      metaEl.style.display = 'none';
+    }
+  }
+  if (emptyEl) emptyEl.style.display = 'none';
+  bodyEl.style.display = 'flex';
+  if (statusEl) {
+    const label = (cardObj && cardObj.name) ? 'Pinned' : 'Preview';
+    statusEl.textContent = label;
+  }
+}
+
 function showPreview(src, cardObj = null, seatIdx = null) {
   if (!isFinePointer()) return;
+  const metaHtml = buildCardPreviewMetaHtml(cardObj);
+
+  // Always update the docked MTGO Card Inspector when open — zero floating clutter over the board!
+  const appEl = document.getElementById('app');
+  const tableVisible = Boolean(appEl && appEl.style.display !== 'none');
+  if (tableVisible && mtgoSidebarOpen && document.getElementById('mtgoInspectorSection')) {
+    updateDockedInspector(src, cardObj, seatIdx);
+    const box = document.getElementById('cardPreview');
+    if (box) box.style.display = 'none';
+    return;
+  }
+
+  // Fallback floating preview (e.g. when MTGO sidebar is collapsed or inside a modal)
   const box = document.getElementById('cardPreview');
   const imgEl = document.getElementById('cardPreviewImg');
   const metaEl = document.getElementById('cardPreviewMeta');
   if (!box || !imgEl) return;
   imgEl.src = src;
-
   if (metaEl) {
-    if (cardObj && typeof cardObj === 'object' && !cardObj.faceDown) {
-      const derived = (derivedBoardState && derivedBoardState.byCardId && cardObj.id)
-        ? derivedBoardState.byCardId.get(cardObj.id)
-        : null;
-      const dispName = (cardObj.transformed && cardObj.backName) ? cardObj.backName : (cardObj.name || '');
-      const dispType = derived ? derived.typeLine : ((cardObj.transformed && cardObj.backTypeLine) ? cardObj.backTypeLine : (cardObj.typeLine || ''));
-      const dispOracle = (cardObj.transformed && cardObj.backOracleText) ? cardObj.backOracleText : (cardObj.oracleText || '');
-      const ptText = derived && derived.hasPT
-        ? `${derived.power}/${derived.toughness}${derived.damage > 0 ? ` (${derived.damage} dmg)` : ''}`
-        : ((cardObj.basePower !== '' && cardObj.baseToughness !== '') ? `${cardObj.basePower}/${cardObj.baseToughness}` : '');
-      const kws = derived ? derived.keywords : (Array.isArray(cardObj.keywords) ? cardObj.keywords : []);
-      const layers = derived && Array.isArray(derived.appliedEffects) ? derived.appliedEffects : [];
-
-      if (dispOracle || kws.length || ptText || layers.length) {
-        let html = `<div class="pm-head"><span>${escapeHtmlStr(dispName)}</span><span>${escapeHtmlStr(cardObj.manaCost || ptText)}</span></div>`;
-        if (dispType || ptText) {
-          html += `<div style="font-size:9.5px;color:#94a3b8;margin-bottom:2px;">${escapeHtmlStr(dispType)}${ptText && cardObj.manaCost ? ' &bull; ' + escapeHtmlStr(ptText) : ''}</div>`;
-        }
-        if (kws.length) {
-          html += `<div class="pm-kws">${kws.map(k => `${KEYWORD_ICONS[k] ? KEYWORD_ICONS[k] + ' ' : ''}${escapeHtmlStr(k)}`).join(' &bull; ')}</div>`;
-        }
-        if (dispOracle) {
-          html += `<div class="pm-oracle">${escapeHtmlStr(dispOracle)}</div>`;
-        }
-        if (layers.length) {
-          html += `<div class="pm-layers"><strong>Active CR 613 Layers:</strong> ${escapeHtmlStr(layers.join(' • '))}</div>`;
-        }
-        metaEl.innerHTML = html;
-        metaEl.style.display = 'block';
-      } else {
-        metaEl.style.display = 'none';
-      }
+    if (metaHtml) {
+      metaEl.innerHTML = metaHtml;
+      metaEl.style.display = 'block';
     } else {
       metaEl.style.display = 'none';
     }
   }
-
   box.style.display = 'block';
 }
 function hidePreview() {
@@ -9972,10 +10053,20 @@ function wireControls() {
   bind('btnCleanupCombat', () => clearCombatTargets(true, false));
   bind('btnUndo', () => performUndo());
   bind('btnToggleStack', () => {
-    stackPanelForceOpen = !stackPanelForceOpen;
+    if (!mtgoSidebarOpen) toggleMtgoSidebar(true);
+    const panel = document.getElementById('stackPanel');
+    if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     renderStackPanel();
     requestAnimationFrame(renderTableArrows);
   });
+  bind('btnToggleMtgoSidebar', () => toggleMtgoSidebar());
+  const inspImg = document.getElementById('mtgoInspectorImg');
+  if (inspImg) {
+    inspImg.addEventListener('click', () => {
+      if (inspImg.src) openCardZoom(inspImg.src);
+    });
+  }
+  applyMtgoSidebarUi();
   bind('btnCloseStackPanel', () => {
     stackPanelForceOpen = false;
     const panel = document.getElementById('stackPanel');
@@ -10638,10 +10729,30 @@ document.addEventListener('keydown', (e) => {
     toggleYieldTurn();
     return;
   }
+  const anyModalOpen = ESCAPE_MODAL_ORDER.some(id => {
+    const m = document.getElementById(id);
+    return m && m.style.display === 'flex';
+  });
+  if (anyModalOpen) return;
+  if (e.key === ' ' && !(document.activeElement && document.activeElement.tagName === 'BUTTON')) {
+    e.preventDefault();
+    if (Array.isArray(gameState.stack) && gameState.stack.length > 0) {
+      resolveTopStack();
+    } else {
+      advanceGamePhase();
+    }
+    return;
+  }
+  if (e.key === ']') {
+    e.preventDefault();
+    toggleMtgoSidebar();
+    return;
+  }
   const fmt = getFmt();
   if (e.key.toLowerCase() === 'd') drawCard(getActionSeat());
   if (e.key.toLowerCase() === 'u') untapAll(getActionSeat());
   if (e.key.toLowerCase() === 'f') openZoneModal(getActionSeat(), 'library');
+  if (e.key.toLowerCase() === 'l') openLayersModal();
   if (e.key === 'Escape' && roomMode !== 'FISHBOWL') {
     setBoardFocus(null);
   }

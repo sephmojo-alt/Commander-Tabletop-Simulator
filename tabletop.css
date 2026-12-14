@@ -3103,3 +3103,341 @@ body.device-desktop .zone-card-actions.stacked-fan-actions button {
   .lobby-body-grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 28px; }
   .lobby-title { font-size: 32px; }
 }
+
+/* ============================================================================
+   Better MTGO Docked Workspace (v46) — Zero-Overlap Desktop Cockpit
+   ============================================================================ */
+.mtgo-topbar {
+  padding: 5px 10px !important;
+  gap: 6px !important;
+  min-height: 38px;
+}
+
+.mtgo-workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 296px;
+  position: relative;
+  overflow: hidden;
+  background: var(--bg);
+}
+.mtgo-workspace.is-sidebar-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+.mtgo-workspace.is-sidebar-collapsed .mtgo-sidebar {
+  display: none !important;
+}
+
+.mtgo-main-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.mtgo-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 7px 8px;
+  background: #09101f;
+  border-left: 1px solid #1e2d47;
+  min-height: 0;
+  overflow: hidden;
+  z-index: 26;
+}
+
+.mtgo-rail-card {
+  display: flex;
+  flex-direction: column;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid #26354d;
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.mtgo-rail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 9px;
+  background: rgba(22, 32, 51, 0.9);
+  border-bottom: 1px solid #26354d;
+  flex-shrink: 0;
+}
+.mtgo-rail-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #e2e8f0;
+}
+.mtgo-rail-hint {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+/* Docked Pinned Card Inspector */
+.mtgo-inspector-empty {
+  padding: 12px 10px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+  text-align: center;
+}
+.mtgo-inspector-body {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 8px;
+}
+.mtgo-inspector-art-wrap {
+  flex-shrink: 0;
+}
+.mtgo-inspector-art-wrap img {
+  width: 88px;
+  aspect-ratio: 68 / 95;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid #334155;
+  cursor: zoom-in;
+  display: block;
+  background: #020617;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+}
+.mtgo-inspector-art-wrap img:hover {
+  border-color: var(--accent);
+}
+.mtgo-inspector-meta {
+  flex: 1;
+  min-width: 0;
+  border-top: none;
+  padding: 0;
+  max-height: 140px;
+  overflow-y: auto;
+  font-size: 10.5px;
+}
+.mtgo-inspector-meta .pm-oracle {
+  -webkit-line-clamp: 6;
+  font-size: 10.5px;
+  line-height: 1.38;
+}
+
+/* Docked Trigger Queue & Stack inside MTGO Sidebar (Zero Board Overlap!) */
+.trigger-queue-panel.is-docked,
+.stack-panel.is-docked {
+  position: static !important;
+  top: auto !important;
+  left: auto !important;
+  right: auto !important;
+  width: 100% !important;
+  max-height: 220px;
+  flex-shrink: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  border-radius: 10px;
+  z-index: auto;
+}
+.trigger-queue-panel.is-docked {
+  max-height: 175px;
+  border-color: #d97706;
+}
+.stack-panel.is-docked.is-empty {
+  border-color: #26354d;
+  background: rgba(15, 23, 42, 0.92);
+}
+.stack-panel.is-docked.is-empty .stack-list {
+  padding: 5px 8px;
+}
+.stack-panel.is-docked .stack-panel-header,
+.trigger-queue-panel.is-docked .trigger-queue-header {
+  padding: 5px 9px;
+  font-size: 11px;
+}
+.stack-panel.is-docked .stack-panel-header button,
+.trigger-queue-panel.is-docked .trigger-queue-header button {
+  padding: 2px 7px;
+  font-size: 10px;
+}
+.stack-panel.is-docked .stack-list,
+.trigger-queue-panel.is-docked .trigger-queue-list {
+  padding: 6px;
+  gap: 5px;
+}
+
+/* Docked Game Log & Chat fills remaining sidebar space */
+.mtgo-log-card {
+  flex: 1 1 130px;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+}
+.mtgo-log-card.has-active-inspect {
+  border-color: #f59e0b;
+}
+.mtgo-log-status-chips {
+  padding: 4px 7px;
+  background: rgba(120, 53, 15, 0.35);
+  border-bottom: 1px solid #78350f;
+  flex-wrap: wrap;
+}
+.mtgo-log-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.mtgo-log-list {
+  flex: 1;
+  min-height: 0;
+  max-height: none !important;
+  overflow-y: auto;
+  padding: 5px 8px;
+  gap: 3px;
+}
+.mtgo-chat-row {
+  padding: 6px 7px;
+  border-top: 1px solid #1e2d47;
+  background: rgba(9, 16, 31, 0.85);
+  flex-shrink: 0;
+}
+.mtgo-chat-row input {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+.mtgo-chat-row button {
+  padding: 4px 9px;
+  font-size: 11px;
+}
+
+/* Crisp Single-Line MTGO 12-Step Phase Bar (Fits 100% at 1280px+) */
+.mtgo-phase-bar {
+  padding: 3.5px 7px !important;
+  gap: 5px !important;
+}
+.mtgo-phase-bar .phase-bar-left {
+  gap: 4px;
+}
+.mtgo-phase-bar .phase-bar-left .badge {
+  font-size: 10px !important;
+  padding: 2px 6px !important;
+  white-space: nowrap;
+}
+.mtgo-phase-bar .phase-steps-track {
+  gap: 2.5px;
+}
+.mtgo-phase-bar .phase-step-btn {
+  padding: 3px 5px !important;
+  font-size: 10px !important;
+  white-space: nowrap;
+}
+.mtgo-phase-bar .phase-bar-right {
+  gap: 4px;
+}
+.mtgo-phase-bar .phase-next-btn,
+.mtgo-phase-bar .phase-pass-turn-btn,
+.mtgo-phase-bar .priority-pass-btn,
+.mtgo-phase-bar .priority-yield-btn,
+.mtgo-phase-bar .combat-cleanup-btn {
+  padding: 3px 7px !important;
+  font-size: 10px !important;
+  white-space: nowrap;
+}
+
+/* Maximized Battlefield Vertical Space & Larger Creatures in MTGO Desktop Mode */
+body.device-desktop .mtgo-workspace .pod-grid {
+  padding: 6px 8px !important;
+  gap: 6px !important;
+}
+body.device-desktop .mtgo-workspace .seat {
+  padding: 5px 8px !important;
+  gap: 4px !important;
+}
+body.device-desktop .mtgo-workspace .battlefield-structured {
+  gap: 4px !important;
+}
+body.device-desktop .mtgo-workspace .bf-lane {
+  padding: 13px 22px 3px !important;
+}
+body.device-desktop .mtgo-workspace .bf-lane-label {
+  top: 2px !important;
+  font-size: 8.5px !important;
+}
+body.device-desktop .mtgo-hand-drawer {
+  padding: 5px 9px !important;
+}
+body.device-desktop .mtgo-hand-drawer .hand-bar {
+  margin-bottom: 4px !important;
+}
+body.device-desktop .mtgo-hand-drawer .hand-cards {
+  min-height: 112px !important;
+}
+body.device-desktop .mtgo-hand-drawer .hand-cards .card {
+  height: 108px !important;
+}
+
+/* Hand Action Strip Improvements */
+.hand-bar-sep {
+  width: 1px;
+  height: 16px;
+  background: #334155;
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+.mtgo-hand-drawer .hand-bar {
+  gap: 6px;
+}
+.mtgo-hand-drawer .hand-bar .pill {
+  padding: 3.5px 7.5px !important;
+  font-size: 10.5px !important;
+}
+.mtgo-hand-drawer .pill.primary-tint {
+  background: rgba(14, 116, 144, 0.45);
+  border-color: #38bdf8;
+  color: #e0f2fe;
+}
+.mtgo-hand-drawer .pill.primary-tint:hover:not(:disabled) {
+  background: #0284c7;
+  color: #fff;
+}
+
+/* Hotkey Legend inside Table Settings Menu */
+.hotkey-legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+  padding: 4px 10px 8px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.hotkey-legend code {
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 9.5px;
+  color: #7dd3fc;
+  font-weight: 700;
+}
+
+/* Narrow / Tablet Responsive Fallback: Sidebar overlays cleanly when open */
+@media (max-width: 960px) {
+  .mtgo-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mtgo-sidebar {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(300px, 88vw);
+    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.8);
+    z-index: 60;
+  }
+}
