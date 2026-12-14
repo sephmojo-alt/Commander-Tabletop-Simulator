@@ -15,6 +15,9 @@ interface RightRailProps {
   inspectedCard: CardObject | null;
   hoveredStackId: string | null;
   validTargetStackIds: Set<string>;
+  hoverZoomEnabled?: boolean;
+  onToggleHoverZoom?: () => void;
+  onMagnifyInspectorCard?: (card: CardObject | null) => void;
   onSelectTarget?: (target: TargetRef) => void;
   onActivateAbility?: (card: CardObject, status: ActivatableAbilityStatus) => void;
   onOpenPrompt?: (promptId: string) => void;
@@ -29,6 +32,9 @@ export const RightRail: React.FC<RightRailProps> = ({
   inspectedCard,
   hoveredStackId,
   validTargetStackIds,
+  hoverZoomEnabled = true,
+  onToggleHoverZoom,
+  onMagnifyInspectorCard,
   onSelectTarget,
   onActivateAbility,
   onOpenPrompt,
@@ -37,6 +43,7 @@ export const RightRail: React.FC<RightRailProps> = ({
   onReportBug
 }) => {
   const [chatText, setChatText] = useState('');
+  const [largeInspector, setLargeInspector] = useState(false);
 
   // Resolve live card object from state if still present so derived layers refresh live!
   const liveCard = inspectedCard ? (state.cards[inspectedCard.id] || inspectedCard) : null;
@@ -79,24 +86,60 @@ export const RightRail: React.FC<RightRailProps> = ({
       <section className="rail-card">
         <div className="rail-header">
           <span>Card Inspector</span>
-          {liveCard ? (
-            <button type="button" onClick={() => onReportBug(liveCard)} title="Report broken interaction for this card">
-              🐛 Flag Card
-            </button>
-          ) : (
-            <span style={{ fontWeight: 500, color: 'var(--muted)', fontSize: 10 }}>Hover any card</span>
-          )}
+          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+            {onToggleHoverZoom && (
+              <button
+                type="button"
+                className={hoverZoomEnabled ? 'active-pill' : ''}
+                onClick={onToggleHoverZoom}
+                title="Toggle magnified hover preview when mousing over cards"
+              >
+                🔍 {hoverZoomEnabled ? 'Hover On' : 'Hover Off'}
+              </button>
+            )}
+            {liveCard && (
+              <button
+                type="button"
+                className={largeInspector ? 'active-pill' : ''}
+                onClick={() => setLargeInspector(v => !v)}
+                title="Toggle large card preview inside Card Inspector"
+              >
+                {largeInspector ? '⊟ Compact' : '⊞ Magnify'}
+              </button>
+            )}
+            {liveCard ? (
+              <button type="button" onClick={() => onReportBug(liveCard)} title="Report broken interaction for this card">
+                🐛
+              </button>
+            ) : (
+              <span style={{ fontWeight: 500, color: 'var(--muted)', fontSize: 10 }}>Hover any card</span>
+            )}
+          </div>
         </div>
         {!liveCard ? (
           <div style={{ padding: '12px 10px', fontSize: 11, color: 'var(--muted)', textAlign: 'center' }}>
             Hover any card on the board, hand, or stack to inspect full art, Oracle text, keywords, and CR 613 layers.
           </div>
         ) : (
-          <div className="inspector-body">
+          <div className={`inspector-body ${largeInspector ? 'is-large' : ''}`}>
             {liveCard.img ? (
-              <img className="inspector-art" src={liveCard.img} alt={liveCard.name} />
+              <img
+                className="inspector-art"
+                src={liveCard.img}
+                alt={liveCard.name}
+                title="Hover to magnify • Click to toggle large preview"
+                onMouseEnter={() => onMagnifyInspectorCard?.(liveCard)}
+                onMouseLeave={() => onMagnifyInspectorCard?.(null)}
+                onClick={() => setLargeInspector(v => !v)}
+              />
             ) : (
-              <div className="inspector-art" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, padding: 6, textAlign: 'center' }}>
+              <div
+                className="inspector-art"
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, padding: 6, textAlign: 'center' }}
+                onMouseEnter={() => onMagnifyInspectorCard?.(liveCard)}
+                onMouseLeave={() => onMagnifyInspectorCard?.(null)}
+                onClick={() => setLargeInspector(v => !v)}
+              >
                 {liveDerived?.name || liveCard.name}
               </div>
             )}

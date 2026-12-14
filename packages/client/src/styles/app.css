@@ -296,7 +296,15 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   user-select: none;
   transition: transform 0.14s, border-color 0.12s, box-shadow 0.12s;
 }
-.card-tile:hover { border-color: var(--accent); transform: translateY(-2px); z-index: 10; }
+.card-tile:hover {
+  border-color: var(--accent);
+  transform: translateY(-3px) scale(1.06);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+  z-index: 20;
+}
+.card-tile.is-tapped:hover {
+  transform: rotate(90deg) scale(1.06);
+}
 .card-tile.is-tapped { transform: rotate(90deg); margin: 0 12px; }
 .card-tile.is-attacking { border-color: #ef4444; box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.55); }
 .card-tile.is-blocking { border-color: #38bdf8; box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.55); }
@@ -570,22 +578,41 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   padding: 7px 8px;
   align-items: flex-start;
 }
+.inspector-body.is-large {
+  flex-direction: column;
+  align-items: center;
+}
 .inspector-art {
-  width: 86px;
+  width: 112px;
   aspect-ratio: 68 / 95;
   object-fit: cover;
-  border-radius: 6px;
+  border-radius: 7px;
   border: 1px solid #334155;
   background: #020617;
   flex-shrink: 0;
+  cursor: zoom-in;
+  transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s;
+}
+.inspector-art:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45);
+}
+.inspector-body.is-large .inspector-art {
+  width: 242px;
+  cursor: zoom-out;
+  border-radius: 10px;
 }
 .inspector-meta {
   flex: 1;
   min-width: 0;
-  max-height: 145px;
+  width: 100%;
+  max-height: 158px;
   overflow-y: auto;
   font-size: 10.5px;
   line-height: 1.35;
+}
+.inspector-body.is-large .inspector-meta {
+  max-height: 92px;
 }
 .inspector-layers {
   margin-top: 4px;
@@ -781,4 +808,84 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   border-color: #334155;
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* Floating Non-Blocking Magnified Card Preview Overlay */
+.card-magnifier {
+  position: absolute;
+  top: 12px;
+  z-index: 60;
+  width: 280px;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  filter: drop-shadow(0 20px 38px rgba(0, 0, 0, 0.85));
+  animation: magFadeIn 0.11s ease-out;
+}
+.card-magnifier.side-right { right: 14px; }
+.card-magnifier.side-left { left: 14px; }
+@keyframes magFadeIn {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+.card-magnifier-img {
+  width: 100%;
+  aspect-ratio: 68 / 95;
+  object-fit: cover;
+  border-radius: 13px;
+  border: 2px solid rgba(56, 189, 248, 0.7);
+  background: #020617;
+  display: block;
+}
+.card-magnifier-fallback {
+  width: 100%;
+  aspect-ratio: 68 / 95;
+  border-radius: 13px;
+  border: 2px solid rgba(56, 189, 248, 0.7);
+  background: linear-gradient(165deg, #1e293b, #0b1220);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: #f8fafc;
+}
+.card-magnifier-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 15px;
+  border-bottom: 1px solid #334155;
+  padding-bottom: 6px;
+}
+.card-magnifier-type {
+  font-size: 11.5px;
+  color: #94a3b8;
+  font-weight: 700;
+}
+.card-magnifier-oracle {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #e2e8f0;
+  white-space: pre-line;
+  flex: 1;
+}
+.card-magnifier-pt {
+  align-self: flex-end;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: #020617;
+  border: 1px solid #64748b;
+  font-size: 14px;
+  font-weight: 900;
+}
+.card-magnifier-footer {
+  background: rgba(9, 16, 31, 0.96);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 9px;
+  padding: 6px 9px;
+  font-size: 11.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }

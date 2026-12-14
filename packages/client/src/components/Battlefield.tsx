@@ -30,6 +30,7 @@ interface BattlefieldProps {
   validTargetPlayerSeats: Set<number>;
   onSelectTarget?: (target: TargetRef) => void;
   onInspect: (card: CardObject) => void;
+  onCardHover?: (card: CardObject | null, clientX?: number) => void;
   onCardClick: (card: CardObject, seatIdx: number) => void;
   onCardContext: (e: React.MouseEvent, card: CardObject, seatIdx: number) => void;
   onOpenZones: (seatIdx: number, tab: ZoneId) => void;
@@ -80,6 +81,7 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
   validTargetPlayerSeats,
   onSelectTarget,
   onInspect,
+  onCardHover,
   onCardClick,
   onCardContext,
   onOpenZones,
@@ -218,7 +220,11 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                               (isValidTgt ? ' is-valid-target' : '') +
                               (top.isCommander ? ' is-commander' : '')
                             }
-                            onMouseEnter={() => onInspect(top)}
+                            onMouseEnter={e => {
+                              onInspect(top);
+                              onCardHover?.(top, e.clientX);
+                            }}
+                            onMouseLeave={() => onCardHover?.(null)}
                             onClick={() => {
                               if (isValidTgt && onSelectTarget) {
                                 onSelectTarget({ kind: 'card', id: top.id, seatIdx: player.seatIdx, label: d?.name || top.name });

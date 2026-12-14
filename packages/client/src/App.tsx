@@ -72,11 +72,62 @@ export const App: React.FC = () => {
   const [pendingBlockerId, setPendingBlockerId] = useState<string | null>(null);
   const [dismissedPromptIds, setDismissedPromptIds] = useState<Set<string>>(() => new Set());
   const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => Boolean(typeof document !== 'undefined' && document.fullscreenElement));
+  const [hoverZoomEnabled, setHoverZoomEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('mindsculptor_hover_zoom');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [hoverPreview, setHoverPreview] = useState<{ card: CardObject; side: 'left' | 'right'; force?: boolean } | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [arrows, setArrows] = useState<ArrowLine[]>([]);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
 
   const state = ctrl.gameState;
+
+  const toggleFullscreen = async () => {
+    if (typeof document === 'undefined') return;
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      ctrl.showToast('Fullscreen was blocked by the browser.');
+    }
+  };
+
+  const toggleHoverZoom = () => {
+    setHoverZoomEnabled(prev => {
+      const next = !prev;
+      try { localStorage.setItem('mindsculptor_hover_zoom', next ? '1' : '0'); } catch {}
+      if (!next) setHoverPreview(null);
+      return next;
+    });
+  };
+
+  const handleCardHover = (card: CardObject | null, clientX?: number) => {
+    if (!card) {
+      setHoverPreview(null);
+      return;
+    }
+    if (!hoverZoomEnabled) return;
+    const wsRect = workspaceRef.current?.getBoundingClientRect();
+    const midX = wsRect ? wsRect.left + wsRect.width * 0.48 : window.innerWidth * 0.45;
+    const side: 'left' | 'right' = clientX !== undefined && clientX > midX ? 'left' : 'right';
+    setHoverPreview({ card, side });
+  };
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
 
   // 1-second live countdown ticker for WS Turn Timers
   useEffect(() => {
@@ -357,6 +408,9 @@ export const App: React.FC = () => {
         ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: ctrl.activeControlSeat, count: 1 });
       } else if (e.key.toLowerCase() === 'l') {
         setModal({ kind: 'layers' });
+      } else if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        toggleFullscreen();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -421,6 +475,8 @@ export const App: React.FC = () => {
           onLaunchLocal={handleLaunchLocal}
           wsConnected={ctrl.wsConnected}
           lobbyRooms={ctrl.lobbyRooms}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={toggleFullscreen}
           onConnectServer={ctrl.connectServer}
           onSendServerMsg={ctrl.sendServerMsg}
         />
@@ -666,6 +722,22 @@ export const App: React.FC = () => {
           )}
           <button
             type="button"
+            className={hoverZoomEnabled ? 'active-pill' : ''}
+            onClick={toggleHoverZoom}
+            title={hoverZoomEnabled ? 'Disable magnified hover card preview' : 'Enable magnified hover card preview'}
+          >
+            🔍
+          </button>
+          <button
+            type="button"
+            className={isFullscreen ? 'active-pill' : ''}
+            onClick={toggleFullscreen}
+            title={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
+          >
+            {isFullscreen ? '🗗' : '⛶'}
+          </button>
+          <button
+            type="button"
             onClick={() => {
               const next = toggleSound();
               setSoundOn(next);
@@ -724,6 +796,7 @@ export const App: React.FC = () => {
             validTargetPlayerSeats={validTargetPlayerSeats}
             onSelectTarget={handleSelectTarget}
             onInspect={setInspectedCard}
+            onCardHover={handleCardHover}
             onCardClick={handleBattlefieldCardClick}
             onCardContext={(e, card, seatIdx) => {
               e.preventDefault();
@@ -845,7 +918,11 @@ export const App: React.FC = () => {
                       key={c.id}
                       className={`card-tile ${isPlayable ? 'is-playable' : ''}`}
                       style={{ height: 102 }}
-                      onMouseEnter={() => setInspectedCard(c)}
+                      onMouseEnter={e => {
+                        setInspectedCard(c);
+                        handleCardHover(c, e.clientX);
+                      }}
+                      onMouseLeave={() => handleCardHover(null)}
                       onClick={() => handleHandCardClick(c)}
                       onContextMenu={e => {
                         e.preventDefault();
@@ -893,6 +970,57 @@ export const App: React.FC = () => {
               </aside>
             </div>
           </section>
+          {/* Floating Non-Blocking Magnified Card Preview Overlay */}
+          {hoverPreview && (hoverZoomEnabled || hoverPreview.force) && (() => {
+            const live = state.cards[hoverPreview.card.id] || hoverPreview.card;
+            const d = state.derived.byCardId[live.id];
+            const dispName = d?.name || live.name;
+            const dispType = d?.typeLine || live.typeLine;
+            const kws = d?.keywords || live.keywords;
+            return (
+              <div
+                className={`card-magnifier side-${hoverPreview.side}`}
+                aria-hidden="true"
+              >
+                {live.img ? (
+                  <img className="card-magnifier-img" src={live.img} alt={dispName} />
+                ) : (
+                  <div className="card-magnifier-fallback">
+                    <div className="card-magnifier-head">
+                      <strong>{dispName}</strong>
+                      <span>{live.manaCost}</span>
+                    </div>
+                    <div className="card-magnifier-type">{dispType}</div>
+                    {live.oracleText && <div className="card-magnifier-oracle">{live.oracleText}</div>}
+                    {d?.hasPT && <div className="card-magnifier-pt">{d.power}/{d.toughness}</div>}
+                  </div>
+                )}
+                {(d?.hasPT || (d?.isPlaneswalker && d.loyalty > 0) || kws.length > 0 || (d && d.appliedEffects.length > 0)) && (
+                  <div className="card-magnifier-footer">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, fontWeight: 800 }}>
+                      <span>{dispName}</span>
+                      {d?.hasPT && (
+                        <span style={{ color: '#38bdf8' }}>
+                          {d.power}/{d.toughness}{d.damage > 0 ? ` (-${d.damage})` : ''}
+                        </span>
+                      )}
+                      {d?.isPlaneswalker && (
+                        <span style={{ color: '#fbbf24' }}>Loyalty {d.loyalty}</span>
+                      )}
+                    </div>
+                    {kws.length > 0 && (
+                      <div style={{ color: '#7dd3fc', fontSize: 10.5 }}>{kws.join(' • ')}</div>
+                    )}
+                    {d && d.appliedEffects.length > 0 && (
+                      <div style={{ color: '#fde68a', fontSize: 10 }}>
+                        CR 613: {d.appliedEffects.join(' • ')}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {railOpen && (
@@ -902,6 +1030,11 @@ export const App: React.FC = () => {
             inspectedCard={inspectedCard}
             hoveredStackId={hoveredStackId}
             validTargetStackIds={validTargetStackIds}
+            hoverZoomEnabled={hoverZoomEnabled}
+            onToggleHoverZoom={toggleHoverZoom}
+            onMagnifyInspectorCard={card =>
+              setHoverPreview(card ? { card, side: 'right', force: true } : null)
+            }
             onSelectTarget={handleSelectTarget}
             onActivateAbility={handleActivateAbility}
             onOpenPrompt={pid => {

@@ -6,6 +6,8 @@ interface LobbyViewProps {
   onLaunchLocal: (opts: { format: GameFormat; players: Array<{ name: string; isAI?: boolean }>; preset?: string }) => void;
   wsConnected: boolean;
   lobbyRooms: LobbyRoomSummary[];
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   onConnectServer: (url: string, playerName: string) => void;
   onSendServerMsg: (payload: Record<string, unknown>) => void;
 }
@@ -14,6 +16,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   onLaunchLocal,
   wsConnected,
   lobbyRooms,
+  isFullscreen,
+  onToggleFullscreen,
   onConnectServer,
   onSendServerMsg
 }) => {
@@ -41,6 +45,11 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           <div className="lobby-row">
             <span className="badge live">Engine v2.0</span>
             <span className="badge accent">{wsConnected ? 'Server Online' : 'Offline Ready'}</span>
+            {onToggleFullscreen && (
+              <button type="button" onClick={onToggleFullscreen} title="Toggle Fullscreen (F)">
+                {isFullscreen ? '🗗 Exit Fullscreen' : '⛶ Fullscreen'}
+              </button>
+            )}
           </div>
         </div>
 
