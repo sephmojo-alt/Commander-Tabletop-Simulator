@@ -11,7 +11,7 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>Commander Tabletop Simulator</title>
-  <link rel="stylesheet" href="./tabletop.css?v=42" />
+  <link rel="stylesheet" href="./tabletop.css?v=43" />
 </head>
 <body>
   <div id="diagBanner" style="display:none; position:fixed; bottom:0; left:0; right:0; background:#7f1d1d; color:#fecaca; padding:8px 12px; font-size:12px; z-index:99999; text-align:center;"></div>
@@ -53,7 +53,7 @@
         <div class="lobby-header-actions">
           <span id="deviceProfileBadge" class="badge" style="display:none;">Desktop</span>
           <button type="button" id="btnLobbyFullscreen" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
-          <span class="badge live">v42</span>
+          <span class="badge live">v43</span>
         </div>
       </div>
 
@@ -182,9 +182,9 @@
         <button type="button" id="btnLeaveSpectate" class="danger" style="display:none;">&larr; Leave Table</button>
         <button type="button" id="btnDrawTop" class="pill">Draw</button>
         <button type="button" id="btnUntapTop" class="pill">Untap All</button>
-        <button type="button" id="btnNextTurn" class="success">Next Turn &rarr;</button>
+        <button type="button" id="btnNextTurn" class="success">Pass Turn &rarr;</button>
         <button type="button" id="btnCreateToken" class="pill">+ Token</button>
-        <button type="button" id="btnScryTop" class="pill">Scry</button>
+        <button type="button" id="btnScryTop" class="pill" title="Scry or Surveil top X cards of your library">Scry / Surveil</button>
         <button type="button" id="btnRollDice" class="pill" title="Click to Roll • Right-click (or hold) to change die type">🎲 d20</button>
         <button type="button" id="btnCmdDmg" class="pill">Cmd Dmg</button>
         <button type="button" id="btnToggleActivityBar" class="pill" style="display:none;" title="Show or hide live session activity log">&#128203; Log</button>
@@ -209,9 +209,41 @@
       </div>
     </div>
 
+    <div id="combatBanner" class="combat-banner" style="display:none;" aria-live="polite">
+      <div class="combat-banner-main">
+        <span id="combatBannerText" class="combat-banner-text"></span>
+        <div id="combatBannerActions" class="combat-banner-actions"></div>
+      </div>
+      <div id="combatSummaryChips" class="combat-summary-chips" style="display:none;"></div>
+    </div>
+
     <div id="tableStage" class="table-stage is-landscape">
       <div id="tableViewport" class="table-viewport">
         <main id="podGrid" class="pod-grid"></main>
+      </div>
+    </div>
+
+    <div id="phaseBar" class="phase-bar" aria-label="Turn Steps and Phases">
+      <div class="phase-bar-left">
+        <span id="phaseTurnLabel" class="badge live">T1 &bull; S1</span>
+      </div>
+      <div id="phaseStepsTrack" class="phase-steps-track" role="tablist" aria-label="Turn steps">
+        <button type="button" class="phase-step-btn" data-phase="0" title="Untap Step">Untap</button>
+        <button type="button" class="phase-step-btn" data-phase="1" title="Upkeep Step">Upkeep</button>
+        <button type="button" class="phase-step-btn" data-phase="2" title="Draw Step">Draw</button>
+        <button type="button" class="phase-step-btn" data-phase="3" title="Precombat Main Phase">Main 1</button>
+        <button type="button" class="phase-step-btn is-combat" data-phase="4" title="Beginning of Combat">Combat</button>
+        <button type="button" class="phase-step-btn is-combat" data-phase="5" title="Declare Attackers Step">Attackers</button>
+        <button type="button" class="phase-step-btn is-combat" data-phase="6" title="Declare Blockers Step">Blockers</button>
+        <button type="button" class="phase-step-btn is-combat" data-phase="7" title="Combat Damage Step">Damage</button>
+        <button type="button" class="phase-step-btn is-combat" data-phase="8" title="End of Combat Step">End Cbt</button>
+        <button type="button" class="phase-step-btn" data-phase="9" title="Postcombat Main Phase">Main 2</button>
+        <button type="button" class="phase-step-btn" data-phase="10" title="End Step">End</button>
+        <button type="button" class="phase-step-btn" data-phase="11" title="Cleanup Step (clears combat targets)">Cleanup</button>
+      </div>
+      <div class="phase-bar-right">
+        <button type="button" id="btnCleanupCombat" class="pill combat-cleanup-btn" style="display:none;" title="Clear all attack and block targets">&#129529; Clear Targets</button>
+        <button type="button" id="btnNextPhase" class="primary phase-next-btn" title="Advance to the next step or phase">Next Step &rarr;</button>
       </div>
     </div>
 
@@ -404,18 +436,42 @@
     </div>
   </div>
 
-  <!-- Create Token Modal -->
-  <div id="tokenModal" class="modal-backdrop" style="display:none;">
-    <div class="modal-card modal-card-sm">
+  <!-- Scry / Surveil Resolution Modal -->
+  <div id="scrySurveilModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-card-md scry-surveil-modal-card">
       <div class="modal-header">
-        <h3 id="tokenModalTitle" class="modal-title">Create Token</h3>
+        <h3 id="scrySurveilTitle" class="modal-title">Scry / Surveil</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="scrySurveilModal">&times;</button>
+      </div>
+      <p id="scrySurveilSub" class="look-top-sub">Choose Top of Library, Bottom of Library (Scry), or Graveyard (Surveil) for each card. Use arrows to reorder cards kept on Top.</p>
+      <div id="scrySurveilCards" class="scry-surveil-grid"></div>
+      <div id="scrySurveilSummary" class="scry-surveil-summary"></div>
+      <div class="modal-footer space-between">
+        <button type="button" class="pill close-modal-btn" data-modal="scrySurveilModal">Cancel</button>
+        <button type="button" id="btnApplyScrySurveil" class="primary">Apply Scry / Surveil</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create / Search Token Modal -->
+  <div id="tokenModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-card-md token-modal-card">
+      <div class="modal-header">
+        <h3 id="tokenModalTitle" class="modal-title">Create or Search Token</h3>
         <button type="button" class="pill close-modal-btn" data-modal="tokenModal">&times;</button>
       </div>
-      <p class="look-top-sub">Tap a quick token or enter a custom name and P/T.</p>
+      <p class="look-top-sub">Search official MTG tokens on Scryfall, tap a quick preset, or enter any custom token &amp; quantity.</p>
+      <div class="token-search-row">
+        <input id="tokenSearchInput" type="search" placeholder="Search Scryfall tokens (e.g. Elf, Angel, Eldrazi, Treasure, 4/4)..." autocomplete="off" />
+        <button type="button" id="btnSearchTokens" class="primary">Search Tokens</button>
+      </div>
+      <div id="tokenSearchStatus" class="token-search-status" style="display:none;"></div>
+      <div id="tokenSearchResults" class="token-search-results" style="display:none;"></div>
       <div class="token-presets">
         <button type="button" class="pill token-preset-btn" data-token-name="Treasure">Treasure</button>
         <button type="button" class="pill token-preset-btn" data-token-name="Food">Food</button>
         <button type="button" class="pill token-preset-btn" data-token-name="Clue">Clue</button>
+        <button type="button" class="pill token-preset-btn" data-token-name="Blood">Blood</button>
         <button type="button" class="pill token-preset-btn" data-token-name="Soldier 1/1">Soldier 1/1</button>
         <button type="button" class="pill token-preset-btn" data-token-name="Goblin 1/1">Goblin 1/1</button>
         <button type="button" class="pill token-preset-btn" data-token-name="Saproling 1/1">Saproling 1/1</button>
@@ -423,14 +479,81 @@
         <button type="button" class="pill token-preset-btn" data-token-name="Zombie 2/2">Zombie 2/2</button>
         <button type="button" class="pill token-preset-btn" data-token-name="Construct 0/0">Construct 0/0</button>
         <button type="button" class="pill token-preset-btn" data-token-name="Thopter 1/1">Thopter 1/1</button>
+        <button type="button" class="pill token-preset-btn" data-token-name="Angel 4/4">Angel 4/4</button>
       </div>
       <div class="token-form-row">
-        <input id="tokenNameInput" type="text" placeholder="e.g. Construct 0/0 or Treasure" maxlength="40" />
-        <input id="tokenQtyInput" type="number" min="1" max="20" value="1" inputmode="numeric" title="Quantity" aria-label="Token quantity" style="width:64px; text-align:center;" />
+        <input id="tokenNameInput" type="text" placeholder="Custom token name (e.g. Construct 0/0 or Treasure)" maxlength="60" />
+        <input id="tokenQtyInput" type="number" min="1" max="999" value="1" inputmode="numeric" title="Quantity" aria-label="Token quantity" style="width:76px; text-align:center;" />
       </div>
       <div class="modal-footer">
         <button type="button" class="pill close-modal-btn" data-modal="tokenModal">Cancel</button>
         <button type="button" id="btnTokenConfirm" class="primary">Create Token</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Set Token Count Modal -->
+  <div id="setTokenCountModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="setTokenCountTitle" class="modal-title">Set Token Count</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="setTokenCountModal">&times;</button>
+      </div>
+      <p id="setTokenCountSub" class="look-top-sub">Set total number of this token on the battlefield (0 deletes all).</p>
+      <div class="look-top-presets">
+        <button type="button" class="pill token-count-delta-btn" data-delta="-10">-10</button>
+        <button type="button" class="pill token-count-delta-btn" data-delta="-1">-1</button>
+        <button type="button" class="pill token-count-delta-btn" data-delta="1">+1</button>
+        <button type="button" class="pill token-count-delta-btn" data-delta="5">+5</button>
+        <button type="button" class="pill token-count-delta-btn" data-delta="10">+10</button>
+        <button type="button" class="pill token-count-set-btn" data-val="0">0 (Delete)</button>
+      </div>
+      <div class="look-top-stepper">
+        <button type="button" id="btnTokenCountDec" class="look-top-step-btn" aria-label="Decrease token count">&minus;</button>
+        <input id="setTokenCountInput" type="number" min="0" max="999" value="1" inputmode="numeric" aria-label="Token count" />
+        <button type="button" id="btnTokenCountInc" class="look-top-step-btn" aria-label="Increase token count">+</button>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="pill close-modal-btn" data-modal="setTokenCountModal">Cancel</button>
+        <button type="button" id="btnSetTokenCountConfirm" class="primary">Update Count</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Player Counters Modal (Poison, Energy, Experience, Rad, Storm, Custom) -->
+  <div id="playerCountersModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-card-md">
+      <div class="modal-header">
+        <h3 id="playerCountersTitle" class="modal-title">Player Counters</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="playerCountersModal">&times;</button>
+      </div>
+      <p id="playerCountersSub" class="look-top-sub">Track Poison, Energy, Experience, Rad, Storm, Monarch, Initiative, or add custom counters.</p>
+      <div id="playerCountersGrid" class="counters-modal-grid"></div>
+      <div id="playerCountersAddRow" class="token-form-row" style="margin-top:10px;">
+        <input id="customPlayerCounterInput" type="text" placeholder="Add custom counter (e.g. Speed, Ring, Acorn)..." maxlength="28" />
+        <button type="button" id="btnAddCustomPlayerCounter" class="primary">+ Add</button>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="primary close-modal-btn" data-modal="playerCountersModal">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Card Counters Modal (+1/+1, -1/-1, Loyalty, Charge, Lore, Shield, Custom) -->
+  <div id="cardCountersModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card modal-card-md">
+      <div class="modal-header">
+        <h3 id="cardCountersTitle" class="modal-title">Card Counters</h3>
+        <button type="button" class="pill close-modal-btn" data-modal="cardCountersModal">&times;</button>
+      </div>
+      <p id="cardCountersSub" class="look-top-sub">Adjust counters on this permanent.</p>
+      <div id="cardCountersGrid" class="counters-modal-grid"></div>
+      <div class="token-form-row" style="margin-top:10px;">
+        <input id="customCardCounterInput" type="text" placeholder="Add custom counter (e.g. Oil, Time, Divinity)..." maxlength="24" />
+        <button type="button" id="btnAddCustomCardCounter" class="primary">+ Add</button>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="primary close-modal-btn" data-modal="cardCountersModal">Done</button>
       </div>
     </div>
   </div>
@@ -546,6 +669,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=42"></script>
+  <script type="module" src="./app.js?v=43"></script>
 </body>
 </html>

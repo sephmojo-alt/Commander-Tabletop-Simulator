@@ -1,8 +1,9 @@
 import {
   createFirebaseRoomBridge,
   CARD_ZONES,
-  MANA_TYPES
-} from './firebase-bridge.js?v=42';
+  MANA_TYPES,
+  DEFAULT_PLAYER_COUNTERS
+} from './firebase-bridge.js?v=43';
 
 // ============================================================================
 // 1. Firebase Bridge Binding & Core Format / App State
@@ -110,6 +111,42 @@ const FORMAT_CONFIGS = {
   }
 };
 
+const TURN_PHASES = [
+  { id: 'untap', label: 'Untap', short: 'Untap', combat: false },
+  { id: 'upkeep', label: 'Upkeep', short: 'Upkeep', combat: false },
+  { id: 'draw', label: 'Draw', short: 'Draw', combat: false },
+  { id: 'main1', label: 'Main Phase 1', short: 'Main 1', combat: false },
+  { id: 'beginCombat', label: 'Beginning of Combat', short: 'Combat', combat: true },
+  { id: 'attackers', label: 'Declare Attackers', short: 'Attackers', combat: true },
+  { id: 'blockers', label: 'Declare Blockers', short: 'Blockers', combat: true },
+  { id: 'damage', label: 'Combat Damage', short: 'Damage', combat: true },
+  { id: 'endCombat', label: 'End of Combat', short: 'End Cbt', combat: true },
+  { id: 'main2', label: 'Main Phase 2', short: 'Main 2', combat: false },
+  { id: 'endStep', label: 'End Step', short: 'End', combat: false },
+  { id: 'cleanup', label: 'Cleanup Step', short: 'Cleanup', combat: false }
+];
+
+const PLAYER_COUNTER_DEFS = [
+  { key: 'poison', label: 'Poison', icon: '\u2620\uFE0F', cls: 'pc-poison', lethalAt: 10 },
+  { key: 'energy', label: 'Energy', icon: '\u26A1', cls: 'pc-energy' },
+  { key: 'experience', label: 'Experience', icon: '\u2B50', cls: 'pc-experience' },
+  { key: 'rad', label: 'Rad', icon: '\u2622\uFE0F', cls: 'pc-rad' },
+  { key: 'storm', label: 'Storm', icon: '\uD83C\uDF2A\uFE0F', cls: 'pc-storm' },
+  { key: 'tickets', label: 'Tickets', icon: '\uD83C\uDF9F\uFE0F', cls: 'pc-custom' }
+];
+
+const CARD_COUNTER_PRESETS = [
+  { key: '+1/+1', label: '+1/+1', cls: '' },
+  { key: '-1/-1', label: '-1/-1', cls: 'ct-minus' },
+  { key: 'Loyalty', label: 'Loyalty', cls: 'ct-loyalty' },
+  { key: 'Charge', label: 'Charge', cls: 'ct-charge' },
+  { key: 'Lore', label: 'Lore', cls: 'ct-lore' },
+  { key: 'Shield', label: 'Shield', cls: 'ct-shield' },
+  { key: 'Stun', label: 'Stun', cls: 'ct-stun' },
+  { key: 'Oil', label: 'Oil', cls: 'ct-custom' },
+  { key: 'Time', label: 'Time', cls: 'ct-custom' }
+];
+
 let selectedFormat = 'EDH4';
 function getFmt() {
   return FORMAT_CONFIGS[selectedFormat] || FORMAT_CONFIGS.EDH4;
@@ -128,9 +165,22 @@ let peer = null;
 let myPeerId = '';
 let connections = [];
 let draggedCardInfo = null;
-let currentZoneModal = { seatIdx: 0, zone: 'library', limit: null };
+let currentZoneModal = { seatIdx: 0, zone: 'library', limit: null, snapshotIds: null };
 let lookTopXModalState = { seatIdx: 0, maxCount: 1, mode: 'look' };
+let scrySurveilState = { seatIdx: 0, items: [] };
 let tokenModalSeatIdx = 0;
+let tokenSearchState = { results: [], selected: null, debounceTimer: null, seq: 0 };
+let setTokenCountState = { seatIdx: 0, cardName: '', templateCard: null };
+let playerCountersModalSeatIdx = 0;
+let cardCountersModalState = { seatIdx: 0, cardId: null };
+let combatUiState = {
+  mode: 'idle', // 'idle' | 'attack-select' | 'attack-target' | 'block-select' | 'block-assign'
+  seatIdx: null,
+  pendingAttackerCardId: null,
+  pendingAttackerSeatIdx: null,
+  pendingBlockerCardId: null,
+  pendingBlockerSeatIdx: null
+};
 let appConfirmCallback = null;
 let selectedDieSides = 20;
 let selectedDieCount = 1;
@@ -194,6 +244,86 @@ function normalizeManaPool(pool) {
   return out;
 }
 
+function createEmptyPlayerCounters() {
+  const out = {};
+  DEFAULT_PLAYER_COUNTERS.forEach(k => { out[k] = 0; });
+  return out;
+}
+
+function normalizePlayerCounters(raw) {
+  const out = createEmptyPlayerCounters();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  Object.entries(raw).forEach(([k, v]) => {
+    const cleanKey = String(k || '').trim().replace(/[.#$\[\]\/]/g, '').slice(0, 32);
+    const n = Number(v);
+    if (!cleanKey || !Number.isFinite(n)) return;
+    const val = Math.max(0, Math.trunc(n));
+    if (DEFAULT_PLAYER_COUNTERS.includes(cleanKey) || val > 0) {
+      out[cleanKey] = val;
+    }
+  });
+  return out;
+}
+
+function normalizeCardCounterMap(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  Object.entries(raw).forEach(([k, v]) => {
+    const cleanKey = String(k || '').trim().replace(/[.#$\[\]\/]/g, '').slice(0, 28);
+    const n = Number(v);
+    if (cleanKey && Number.isFinite(n) && Math.trunc(n) > 0) {
+      out[cleanKey] = Math.trunc(n);
+    }
+  });
+  return out;
+}
+
+function createEmptyCombatState() {
+  return { attackers: {}, blockers: {} };
+}
+
+function normalizeCombatState(raw) {
+  const out = createEmptyCombatState();
+  if (!raw || typeof raw !== 'object') return out;
+  if (raw.attackers && typeof raw.attackers === 'object') {
+    Object.entries(raw.attackers).forEach(([cardId, info]) => {
+      if (!cardId || !info || typeof info !== 'object') return;
+      out.attackers[cardId] = {
+        attackerSeat: Number.isInteger(info.attackerSeat) ? info.attackerSeat : 0,
+        targetType: info.targetType === 'planeswalker' ? 'planeswalker' : 'player',
+        targetSeat: Number.isInteger(info.targetSeat) ? info.targetSeat : null,
+        targetCardId: info.targetCardId ? String(info.targetCardId) : null,
+        targetName: String(info.targetName || 'Opponent')
+      };
+    });
+  }
+  if (raw.blockers && typeof raw.blockers === 'object') {
+    Object.entries(raw.blockers).forEach(([blockerCardId, info]) => {
+      if (!blockerCardId || !info || typeof info !== 'object' || !info.attackerCardId) return;
+      out.blockers[blockerCardId] = {
+        blockerSeat: Number.isInteger(info.blockerSeat) ? info.blockerSeat : 0,
+        attackerCardId: String(info.attackerCardId),
+        attackerSeat: Number.isInteger(info.attackerSeat) ? info.attackerSeat : 0
+      };
+    });
+  }
+  return out;
+}
+
+function isTokenCard(card) {
+  return Boolean(card && (card.isToken || card.meta === 'Token' || /\btoken\b/i.test(card.typeLine || '')));
+}
+
+function isPlaneswalkerCard(card) {
+  return Boolean(card && /\bplaneswalker\b/i.test((card.typeLine || '') + ' ' + (card.meta || '')));
+}
+
+function isCreatureCard(card) {
+  if (!card) return false;
+  if (card.row === 'creatures') return true;
+  return /\bcreature\b/i.test((card.typeLine || '') + ' ' + (card.meta || ''));
+}
+
 function createDefaultSeat(idx, name, ownerId) {
   const fmt = getFmt();
   return {
@@ -203,8 +333,11 @@ function createDefaultSeat(idx, name, ownerId) {
     seatingRoll: null,
     life: fmt.startingLife,
     cmdTax: 0,
-    cmdDamage: [0, 0, 0, 0],
+    cmdDamage: [0, 1, 2, 3].map(() => 0),
     manaPool: createEmptyManaPool(),
+    playerCounters: createEmptyPlayerCounters(),
+    monarch: false,
+    initiative: false,
     playWithTopRevealed: false,
     handRevealedToAll: false,
     controlledBy: null,
@@ -222,6 +355,8 @@ function createDefaultSeat(idx, name, ownerId) {
 
 let gameState = {
   format: 'EDH4',
+  phaseIdx: 0,
+  combat: createEmptyCombatState(),
   seats: [
     createDefaultSeat(0, 'Seat 1'),
     createDefaultSeat(1, 'Seat 2'),
@@ -1070,6 +1205,9 @@ function executeHostNewGameReset() {
   stagingState.rolling = false;
 
   gameState.format = selectedFormat;
+  gameState.phaseIdx = 0;
+  gameState.combat = createEmptyCombatState();
+  resetCombatUiState();
   gameState.seats = [0, 1, 2, 3].map(i => createDefaultSeat(i, `Seat ${i + 1} (Pending)`));
   turnSeat = 0;
   turnCount = 1;
@@ -1132,6 +1270,9 @@ function applySeatingToTable(seatedPlayers) {
   });
 
   gameState.format = selectedFormat;
+  gameState.phaseIdx = 0;
+  gameState.combat = createEmptyCombatState();
+  resetCombatUiState();
   gameState.seats = newSeats;
   turnSeat = 0;
   turnCount = 1;
@@ -1346,24 +1487,77 @@ function getEffectiveController(seatIdx) {
   return (seat.controlledBy !== null && seat.controlledBy !== undefined) ? seat.controlledBy : seatIdx;
 }
 
+function resetCombatUiState() {
+  combatUiState = {
+    mode: 'idle',
+    seatIdx: null,
+    pendingAttackerCardId: null,
+    pendingAttackerSeatIdx: null,
+    pendingBlockerCardId: null,
+    pendingBlockerSeatIdx: null
+  };
+}
+
 function canControlSeat(seatIdx) {
   if (isSpectatorMode()) return false;
-  return true;
+  if (roomMode === 'FISHBOWL') return seatIdx === 0;
+  if (!isMultiplayerLockedMode()) return true;
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  if (!seat) return false;
+  return getEffectiveController(seatIdx) === mySeat;
 }
 
 function canViewHand(seatIdx) {
-  if (isSpectatorMode()) return false;
-  return true;
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  if (!seat) return false;
+  if (isSpectatorMode()) return Boolean(seat.handRevealedToAll);
+  if (roomMode === 'FISHBOWL') return seatIdx === 0;
+  if (!isMultiplayerLockedMode()) return true;
+  if (seatIdx === mySeat) return true;
+  if (canControlSeat(seatIdx)) return true;
+  if (seat.handRevealedToAll) return true;
+  return Array.isArray(seat.handViewers) && seat.handViewers.includes(mySeat);
 }
 
 function canViewDeck(seatIdx) {
   if (isSpectatorMode()) return false;
-  return true;
+  if (roomMode === 'FISHBOWL') return seatIdx === 0;
+  if (!isMultiplayerLockedMode()) return true;
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  if (!seat) return false;
+  if (canControlSeat(seatIdx)) return true;
+  return Array.isArray(seat.deckViewers) && seat.deckViewers.includes(mySeat);
+}
+
+function canViewSideboard(seatIdx) {
+  if (isSpectatorMode()) return false;
+  if (roomMode === 'FISHBOWL') return seatIdx === 0;
+  if (!isMultiplayerLockedMode()) return true;
+  return canControlSeat(seatIdx) || seatIdx === mySeat;
+}
+
+function getActionSeat() {
+  if (roomMode === 'FISHBOWL') return 0;
+  if (isMultiplayerLockedMode()) {
+    if (canControlSeat(activeSeat)) return activeSeat;
+    if (canControlSeat(mySeat)) return mySeat;
+    return mySeat;
+  }
+  return activeSeat;
 }
 
 function assertSeatControl(seatIdx) {
-  if (isSpectatorMode()) return false;
-  return true;
+  if (canControlSeat(seatIdx)) return true;
+  if (isSpectatorMode()) {
+    showToast('Spectator mode is read-only.');
+    return false;
+  }
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  const ctrlIdx = getEffectiveController(seatIdx);
+  const ctrlSeat = gameState.seats && gameState.seats[ctrlIdx];
+  const ctrlName = ctrlSeat ? ctrlSeat.name : `Seat ${ctrlIdx + 1}`;
+  showToast(`\uD83D\uDD12 ${seat ? seat.name : 'That seat'} is controlled by ${ctrlName}.`);
+  return false;
 }
 
 function grantTemporaryControlTo(targetSeatIdx) {
@@ -1484,10 +1678,38 @@ function applyModeChrome() {
 
   updateFullscreenUI();
 
-  document.querySelectorAll('.focus-seat-btn, .view-seat-btn').forEach(btn => {
+  if (isMulti && !canViewHand(activeSeat)) {
+    activeSeat = mySeat;
+  }
+
+  document.querySelectorAll('.focus-seat-btn').forEach(btn => {
     const s = parseInt(btn.getAttribute('data-seat'), 10);
     btn.style.display = s < fmt.maxSeats ? 'inline-block' : 'none';
   });
+  document.querySelectorAll('.view-seat-btn').forEach(btn => {
+    const s = parseInt(btn.getAttribute('data-seat'), 10);
+    btn.style.display = s < fmt.maxSeats ? 'inline-block' : 'none';
+    if (isMulti && s < fmt.maxSeats) {
+      const viewable = canViewHand(s);
+      btn.textContent = viewable ? `S${s + 1}` : `S${s + 1} \uD83D\uDD12`;
+      btn.disabled = !viewable;
+      btn.title = viewable ? `View Seat ${s + 1} hand` : `Seat ${s + 1}'s hand is hidden`;
+    } else {
+      btn.textContent = `S${s + 1}`;
+      btn.disabled = false;
+      btn.title = `Switch hand to Seat ${s + 1}`;
+    }
+  });
+
+  const passTurnBtn = document.getElementById('btnNextTurn');
+  if (passTurnBtn) {
+    const canPass = !isSpec && (!isMulti || canControlSeat(turnSeat));
+    passTurnBtn.disabled = !canPass;
+    const turnOwner = gameState.seats && gameState.seats[turnSeat] ? gameState.seats[turnSeat].name : `Seat ${turnSeat + 1}`;
+    passTurnBtn.title = canPass
+      ? 'Pass turn to the next player'
+      : `Waiting for ${turnOwner} to pass their turn`;
+  }
 
   const myBadge = document.getElementById('mySeatBadge');
   if (isMulti) {
@@ -1499,7 +1721,8 @@ function applyModeChrome() {
   } else {
     myBadge.style.display = 'none';
   }
-  document.getElementById('turnCounterBadge').textContent = 'Turn ' + turnCount;
+  const curPhase = TURN_PHASES[gameState.phaseIdx || 0] || TURN_PHASES[0];
+  document.getElementById('turnCounterBadge').textContent = `Turn ${turnCount} • ${curPhase.short}`;
   updateControlAlertBar();
   renderActivityBar();
 }
@@ -1549,6 +1772,9 @@ function launchFishbowl() {
   turnSeat = 0;
   turnCount = 1;
   gameState.format = selectedFormat;
+  gameState.phaseIdx = 0;
+  gameState.combat = createEmptyCombatState();
+  resetCombatUiState();
   gameState.seats = [0, 1, 2, 3].map(i => createDefaultSeat(i, i === 0 ? (customName || 'Fishbowl Pilot') : `Seat ${i + 1}`));
   roomMode = 'FISHBOWL';
   roomCode = '';
@@ -1576,6 +1802,9 @@ function launchLocalPod() {
   turnSeat = 0;
   turnCount = 1;
   gameState.format = selectedFormat;
+  gameState.phaseIdx = 0;
+  gameState.combat = createEmptyCombatState();
+  resetCombatUiState();
   gameState.seats = [0, 1, 2, 3].map(i => createDefaultSeat(i, i === mySeat && customName ? customName : `Seat ${i + 1}`));
   roomMode = 'LOCAL';
   roomCode = '';
@@ -1817,6 +2046,7 @@ function applyIncomingStagingPayload(payload) {
 
 function applyIncomingGameState(msg) {
   if (!msg || !msg.payload || !Array.isArray(msg.payload.seats)) return;
+  const prevTurnSeat = turnSeat;
   restoreImagesAfterSync(msg.payload);
   if (msg.payload.format && FORMAT_CONFIGS[msg.payload.format]) {
     selectedFormat = msg.payload.format;
@@ -1824,15 +2054,18 @@ function applyIncomingGameState(msg) {
   }
   msg.payload.seats.forEach((inc, i) => {
     if (!inc || typeof inc !== 'object') return;
-    inc.library = Array.isArray(inc.library) ? inc.library : [];
-    inc.hand = Array.isArray(inc.hand) ? inc.hand : [];
-    inc.battlefield = Array.isArray(inc.battlefield) ? inc.battlefield : [];
-    inc.graveyard = Array.isArray(inc.graveyard) ? inc.graveyard : [];
-    inc.exile = Array.isArray(inc.exile) ? inc.exile : [];
-    inc.commandZone = Array.isArray(inc.commandZone) ? inc.commandZone : [];
-    inc.sideboard = Array.isArray(inc.sideboard) ? inc.sideboard : [];
+    CARD_ZONES.forEach(z => {
+      inc[z] = Array.isArray(inc[z]) ? inc[z].map(c => ({
+        ...c,
+        isToken: isTokenCard(c),
+        counterMap: normalizeCardCounterMap(c && c.counterMap)
+      })) : [];
+    });
     inc.cmdDamage = Array.isArray(inc.cmdDamage) ? inc.cmdDamage : [0, 0, 0, 0];
     inc.manaPool = normalizeManaPool(inc.manaPool);
+    inc.playerCounters = normalizePlayerCounters(inc.playerCounters);
+    inc.monarch = Boolean(inc.monarch);
+    inc.initiative = Boolean(inc.initiative);
     inc.handViewers = Array.isArray(inc.handViewers) ? inc.handViewers : [];
     inc.deckViewers = Array.isArray(inc.deckViewers) ? inc.deckViewers : [];
     if (inc.controlledBy === undefined) inc.controlledBy = null;
@@ -1851,8 +2084,18 @@ function applyIncomingGameState(msg) {
       }
     }
   });
+  if (typeof msg.payload.phaseIdx === 'number' && Number.isInteger(msg.payload.phaseIdx)) {
+    gameState.phaseIdx = Math.max(0, Math.min(TURN_PHASES.length - 1, msg.payload.phaseIdx));
+  }
+  if (msg.payload.combat && typeof msg.payload.combat === 'object') {
+    gameState.combat = normalizeCombatState(msg.payload.combat);
+  }
   if (msg.turnSeat !== undefined) turnSeat = msg.turnSeat;
   if (msg.turnCount !== undefined) turnCount = msg.turnCount;
+  pruneInvalidCombatEntries();
+  if (isMultiplayerLockedMode() && !canViewHand(activeSeat)) {
+    activeSeat = mySeat;
+  }
   const hasAssignedOwners = Array.isArray(msg.payload.seats) && msg.payload.seats.some(s => Boolean(s && s.ownerId));
   if (hasAssignedOwners) {
     stagingState.started = true;
@@ -1860,6 +2103,9 @@ function applyIncomingGameState(msg) {
     const stgEl = document.getElementById('stagingModal');
     if (stgEl) stgEl.style.display = 'none';
     showTableScreen();
+  }
+  if (isMultiplayerLockedMode() && prevTurnSeat !== mySeat && turnSeat === mySeat) {
+    showToast(`\uD83C\uDFAF It's your turn! (Turn ${turnCount})`);
   }
   applyModeChrome();
   renderAll();
@@ -2073,8 +2319,11 @@ function spectateRoom() {
   };
   gameState = {
     format: selectedFormat,
+    phaseIdx: 0,
+    combat: createEmptyCombatState(),
     seats: [0, 1, 2, 3].map(i => createDefaultSeat(i, `Seat ${i + 1}`))
   };
+  resetCombatUiState();
 
   const rBadge = document.getElementById('roomBadge');
   if (rBadge) {
@@ -2091,7 +2340,8 @@ function spectateRoom() {
 }
 
 function executeReturnToMainMenu(toastMsg = 'Returned to Main Menu.') {
-  ['zoneModal', 'importModal', 'permModal', 'cmdDmgModal', 'syncModal', 'lookTopXModal', 'tokenModal', 'diceModal', 'appConfirmModal'].forEach(closeModal);
+  ['zoneModal', 'importModal', 'permModal', 'cmdDmgModal', 'syncModal', 'lookTopXModal', 'scrySurveilModal', 'tokenModal', 'setTokenCountModal', 'playerCountersModal', 'cardCountersModal', 'diceModal', 'appConfirmModal'].forEach(closeModal);
+  resetCombatUiState();
   closeCardZoom();
   closeLibrarySearchContextMenu(false);
   closeTableSettingsMenu(false);
@@ -3025,7 +3275,10 @@ function shuffleArray(arr) {
 function setBoardFocus(seatIdx) {
   if (roomMode === 'FISHBOWL') return;
   focusedSeat = seatIdx;
-  if (seatIdx !== null) activeSeat = seatIdx;
+  // Never switch hand/activeSeat to an opponent when focusing their board in multiplayer
+  if (seatIdx !== null && !isMultiplayerLockedMode()) {
+    activeSeat = seatIdx;
+  }
   renderAll();
   scheduleCenterTableViewport(false);
 }
@@ -3163,11 +3416,25 @@ function untapAll(seatIdx) {
   broadcastState();
 }
 
-function nextTurn() {
+function passTurn() {
+  if (isSpectatorMode()) return;
   const fmt = getFmt();
   const seatsInGame = Math.max(1, roomMode === 'FISHBOWL' ? 1 : fmt.maxSeats);
   if (typeof turnSeat !== 'number' || Number.isNaN(turnSeat) || turnSeat < 0) turnSeat = 0;
   if (typeof turnCount !== 'number' || Number.isNaN(turnCount) || turnCount < 1) turnCount = 1;
+
+  if (isMultiplayerLockedMode() && !canControlSeat(turnSeat)) {
+    const curName = gameState.seats[turnSeat] ? gameState.seats[turnSeat].name : `Seat ${turnSeat + 1}`;
+    showToast(`\uD83D\uDD12 It is currently ${curName}'s turn. Wait for them to pass.`);
+    return;
+  }
+
+  // Clear combat targets and empty outgoing turn player's floating mana
+  clearCombatTargets(false, true);
+  if (gameState.seats[turnSeat]) {
+    gameState.seats[turnSeat].manaPool = createEmptyManaPool();
+  }
+  gameState.phaseIdx = 0;
 
   if (roomMode === 'FISHBOWL') {
     turnCount += 1;
@@ -3176,22 +3443,494 @@ function nextTurn() {
   } else if (isMultiplayerLockedMode()) {
     turnSeat = (turnSeat + 1) % seatsInGame;
     if (turnSeat === 0) turnCount += 1;
+    // Never switch focus or activeSeat to an opponent, and never draw/untap for an opponent
     if (canControlSeat(turnSeat)) {
-      untapAll(turnSeat);
-      drawCard(turnSeat);
-    } else {
-      renderAll();
-      broadcastState();
+      const nextSeatObj = gameState.seats[turnSeat];
+      if (nextSeatObj) nextSeatObj.battlefield.forEach(c => { c.tapped = false; });
     }
+    renderAll();
+    broadcastState({ source: 'turn', action: 'passTurn', seatIdx: turnSeat });
   } else {
     turnSeat = (turnSeat + 1) % seatsInGame;
     if (turnSeat === 0) turnCount += 1;
-    untapAll(turnSeat);
-    drawCard(turnSeat);
+    const nextSeatObj = gameState.seats[turnSeat];
+    if (nextSeatObj) {
+      nextSeatObj.battlefield.forEach(c => { c.tapped = false; });
+      if (nextSeatObj.library.length) nextSeatObj.hand.push(nextSeatObj.library.pop());
+    }
+    renderAll();
+    broadcastState({ source: 'turn', action: 'passTurn', seatIdx: turnSeat });
   }
   applyModeChrome();
   const curTurnName = gameState.seats[turnSeat] ? gameState.seats[turnSeat].name : `Seat ${turnSeat + 1}`;
-  recordTableAction(`advanced to Turn ${turnCount} (${curTurnName})`, 'system');
+  recordTableAction(`passed the turn \u2192 Turn ${turnCount} (${curTurnName})`, 'system');
+  showToast(`Passed turn \u2192 ${curTurnName} (Turn ${turnCount})`);
+}
+
+/* Steps & Phases + Interactive Combat Engine */
+function hasActiveCombat() {
+  const c = gameState.combat;
+  if (!c) return false;
+  return Object.keys(c.attackers || {}).length > 0 || Object.keys(c.blockers || {}).length > 0;
+}
+
+function findBattlefieldCard(seatIdx, cardId) {
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  if (!seat || !Array.isArray(seat.battlefield)) return null;
+  return seat.battlefield.find(c => c.id === cardId) || null;
+}
+
+function pruneInvalidCombatEntries() {
+  gameState.combat = normalizeCombatState(gameState.combat);
+  const { attackers, blockers } = gameState.combat;
+  Object.entries(attackers).forEach(([cardId, info]) => {
+    const atkCard = findBattlefieldCard(info.attackerSeat, cardId);
+    if (!atkCard) {
+      delete attackers[cardId];
+      return;
+    }
+    if (info.targetType === 'planeswalker' && info.targetCardId) {
+      const pwCard = findBattlefieldCard(info.targetSeat, info.targetCardId);
+      if (!pwCard) {
+        delete attackers[cardId];
+      }
+    }
+  });
+  Object.entries(blockers).forEach(([blockerCardId, info]) => {
+    const blkCard = findBattlefieldCard(info.blockerSeat, blockerCardId);
+    if (!blkCard || !attackers[info.attackerCardId]) {
+      delete blockers[blockerCardId];
+    }
+  });
+  if (combatUiState.pendingAttackerCardId && !findBattlefieldCard(combatUiState.pendingAttackerSeatIdx, combatUiState.pendingAttackerCardId)) {
+    resetCombatUiState();
+  }
+  if (combatUiState.pendingBlockerCardId && !findBattlefieldCard(combatUiState.pendingBlockerSeatIdx, combatUiState.pendingBlockerCardId)) {
+    resetCombatUiState();
+  }
+}
+
+function clearCombatTargets(shouldBroadcast = true, silent = false) {
+  const hadCombat = hasActiveCombat();
+  gameState.combat = createEmptyCombatState();
+  resetCombatUiState();
+  if (shouldBroadcast) {
+    renderAll();
+    broadcastState({ source: 'combat', action: 'clearCombat' });
+  }
+  if (hadCombat && !silent) {
+    recordTableAction('cleared combat attackers & targets (Cleanup)', 'system');
+    showToast('Cleared all combat targets and blockers.');
+  }
+}
+
+function setGamePhase(nextIdx) {
+  if (isSpectatorMode()) return;
+  const clamped = Math.max(0, Math.min(TURN_PHASES.length - 1, Number(nextIdx) || 0));
+  if (isMultiplayerLockedMode() && !canControlSeat(turnSeat)) {
+    const turnOwner = gameState.seats[turnSeat] ? gameState.seats[turnSeat].name : `Seat ${turnSeat + 1}`;
+    showToast(`\uD83D\uDD12 Only ${turnOwner} can advance phases during their turn.`);
+    return;
+  }
+  gameState.phaseIdx = clamped;
+  // Auto-cleanup combat targets when leaving combat into Main 2 / End Step / Cleanup
+  if ((clamped === 9 || clamped === 10 || clamped === 11) && hasActiveCombat()) {
+    clearCombatTargets(false, false);
+  } else {
+    resetCombatUiState();
+  }
+  applyModeChrome();
+  renderAll();
+  broadcastState({ source: 'phase', action: 'setPhase', seatIdx: turnSeat });
+  const phaseObj = TURN_PHASES[clamped];
+  recordTableAction(`entered ${phaseObj.label}`, 'system');
+}
+
+function advanceGamePhase() {
+  if (isSpectatorMode()) return;
+  if (isMultiplayerLockedMode() && !canControlSeat(turnSeat)) {
+    const turnOwner = gameState.seats[turnSeat] ? gameState.seats[turnSeat].name : `Seat ${turnSeat + 1}`;
+    showToast(`\uD83D\uDD12 Only ${turnOwner} can step phases during their turn.`);
+    return;
+  }
+  const cur = Number.isInteger(gameState.phaseIdx) ? gameState.phaseIdx : 0;
+  if (cur >= TURN_PHASES.length - 1) {
+    passTurn();
+  } else {
+    setGamePhase(cur + 1);
+  }
+}
+
+function getValidAttackTargets(attackerSeatIdx) {
+  const fmt = getFmt();
+  if (roomMode === 'FISHBOWL') {
+    return [{ targetType: 'player', targetSeat: null, targetCardId: null, targetName: 'Goldfish Opponent' }];
+  }
+  const targets = [];
+  gameState.seats.slice(0, fmt.maxSeats).forEach((seat, idx) => {
+    if (!seat || idx === attackerSeatIdx) return;
+    targets.push({
+      targetType: 'player',
+      targetSeat: idx,
+      targetCardId: null,
+      targetName: seat.name
+    });
+    (seat.battlefield || []).forEach(c => {
+      if (isPlaneswalkerCard(c)) {
+        targets.push({
+          targetType: 'planeswalker',
+          targetSeat: idx,
+          targetCardId: c.id,
+          targetName: `${c.name} (${seat.name})`
+        });
+      }
+    });
+  });
+  return targets;
+}
+
+function getIncomingAttackersForSeat(defenderSeatIdx) {
+  pruneInvalidCombatEntries();
+  const list = [];
+  Object.entries(gameState.combat.attackers || {}).forEach(([cardId, info]) => {
+    if (info.targetSeat === defenderSeatIdx) {
+      const card = findBattlefieldCard(info.attackerSeat, cardId);
+      if (card) list.push({ cardId, card, info });
+    }
+  });
+  return list;
+}
+
+function toggleAttackMode(seatIdx) {
+  if (!assertSeatControl(seatIdx)) return;
+  if (combatUiState.mode === 'attack-select' && combatUiState.seatIdx === seatIdx) {
+    resetCombatUiState();
+  } else {
+    combatUiState = {
+      mode: 'attack-select',
+      seatIdx,
+      pendingAttackerCardId: null,
+      pendingAttackerSeatIdx: null,
+      pendingBlockerCardId: null,
+      pendingBlockerSeatIdx: null
+    };
+    if ((gameState.phaseIdx || 0) < 5 && (!isMultiplayerLockedMode() || canControlSeat(turnSeat))) {
+      gameState.phaseIdx = 5;
+      broadcastState({ source: 'phase', action: 'setPhase', seatIdx: turnSeat });
+    }
+  }
+  applyModeChrome();
+  renderAll();
+}
+
+function toggleBlockMode(seatIdx) {
+  if (!assertSeatControl(seatIdx)) return;
+  const incoming = getIncomingAttackersForSeat(seatIdx);
+  if (!incoming.length) {
+    showToast('No incoming attackers targeting you or your planeswalkers.');
+    return;
+  }
+  if ((combatUiState.mode === 'block-select' || combatUiState.mode === 'block-assign') && combatUiState.seatIdx === seatIdx) {
+    resetCombatUiState();
+  } else {
+    combatUiState = {
+      mode: 'block-select',
+      seatIdx,
+      pendingAttackerCardId: null,
+      pendingAttackerSeatIdx: null,
+      pendingBlockerCardId: null,
+      pendingBlockerSeatIdx: null
+    };
+  }
+  renderAll();
+}
+
+function removeAttacker(cardId, shouldBroadcast = true) {
+  if (!gameState.combat || !gameState.combat.attackers[cardId]) return;
+  const info = gameState.combat.attackers[cardId];
+  if (!assertSeatControl(info.attackerSeat)) return;
+  const card = findBattlefieldCard(info.attackerSeat, cardId);
+  delete gameState.combat.attackers[cardId];
+  Object.entries(gameState.combat.blockers).forEach(([blkId, bInfo]) => {
+    if (bInfo.attackerCardId === cardId) delete gameState.combat.blockers[blkId];
+  });
+  if (combatUiState.pendingAttackerCardId === cardId) {
+    combatUiState.mode = 'attack-select';
+    combatUiState.pendingAttackerCardId = null;
+  }
+  if (shouldBroadcast) {
+    renderAll();
+    broadcastState({ source: 'combat', action: 'removeAttacker', seatIdx: info.attackerSeat });
+    if (card) recordTableAction(`removed ${card.name} from combat`, 'play');
+  }
+}
+
+function assignAttackerTarget(attackerSeat, cardId, targetType, targetSeat, targetCardId, targetName) {
+  if (!assertSeatControl(attackerSeat)) return;
+  const card = findBattlefieldCard(attackerSeat, cardId);
+  if (!card) return;
+  gameState.combat = normalizeCombatState(gameState.combat);
+  gameState.combat.attackers[cardId] = {
+    attackerSeat,
+    targetType: targetType === 'planeswalker' ? 'planeswalker' : 'player',
+    targetSeat: Number.isInteger(targetSeat) ? targetSeat : null,
+    targetCardId: targetCardId || null,
+    targetName: String(targetName || 'Opponent')
+  };
+  card.tapped = true;
+  if ((gameState.phaseIdx || 0) < 5 && (!isMultiplayerLockedMode() || canControlSeat(turnSeat))) {
+    gameState.phaseIdx = 5;
+  }
+  // Stay in attack-select mode so player can quickly click additional attackers
+  combatUiState = {
+    mode: 'attack-select',
+    seatIdx: attackerSeat,
+    pendingAttackerCardId: null,
+    pendingAttackerSeatIdx: null,
+    pendingBlockerCardId: null,
+    pendingBlockerSeatIdx: null
+  };
+  applyModeChrome();
+  renderAll();
+  broadcastState({ source: 'combat', action: 'declareAttacker', seatIdx: attackerSeat });
+  recordTableAction(`declared ${card.name} attacking ${targetName}`, 'play');
+}
+
+function handleCreatureAttackClick(seatIdx, card) {
+  if (!assertSeatControl(seatIdx)) return;
+  gameState.combat = normalizeCombatState(gameState.combat);
+  if (gameState.combat.attackers[card.id]) {
+    removeAttacker(card.id, true);
+    return;
+  }
+  const targets = getValidAttackTargets(seatIdx);
+  if (!targets.length) {
+    showToast('No valid attack targets available.');
+    return;
+  }
+  if (targets.length === 1) {
+    const t = targets[0];
+    assignAttackerTarget(seatIdx, card.id, t.targetType, t.targetSeat, t.targetCardId, t.targetName);
+    return;
+  }
+  combatUiState = {
+    mode: 'attack-target',
+    seatIdx,
+    pendingAttackerCardId: card.id,
+    pendingAttackerSeatIdx: seatIdx,
+    pendingBlockerCardId: null,
+    pendingBlockerSeatIdx: null
+  };
+  renderAll();
+}
+
+function removeBlocker(blockerCardId, shouldBroadcast = true) {
+  if (!gameState.combat || !gameState.combat.blockers[blockerCardId]) return;
+  const info = gameState.combat.blockers[blockerCardId];
+  if (!assertSeatControl(info.blockerSeat)) return;
+  const card = findBattlefieldCard(info.blockerSeat, blockerCardId);
+  delete gameState.combat.blockers[blockerCardId];
+  if (shouldBroadcast) {
+    renderAll();
+    broadcastState({ source: 'combat', action: 'removeBlocker', seatIdx: info.blockerSeat });
+    if (card) recordTableAction(`removed ${card.name} from blocking`, 'play');
+  }
+}
+
+function assignBlockerToAttacker(blockerSeat, blockerCardId, attackerCardId) {
+  if (!assertSeatControl(blockerSeat)) return;
+  gameState.combat = normalizeCombatState(gameState.combat);
+  const atkInfo = gameState.combat.attackers[attackerCardId];
+  if (!atkInfo || atkInfo.targetSeat !== blockerSeat) {
+    showToast('You can only block creatures attacking you or your planeswalkers.');
+    return;
+  }
+  const blkCard = findBattlefieldCard(blockerSeat, blockerCardId);
+  const atkCard = findBattlefieldCard(atkInfo.attackerSeat, attackerCardId);
+  if (!blkCard || !atkCard) return;
+  gameState.combat.blockers[blockerCardId] = {
+    blockerSeat,
+    attackerCardId,
+    attackerSeat: atkInfo.attackerSeat
+  };
+  combatUiState = {
+    mode: 'block-select',
+    seatIdx: blockerSeat,
+    pendingAttackerCardId: null,
+    pendingAttackerSeatIdx: null,
+    pendingBlockerCardId: null,
+    pendingBlockerSeatIdx: null
+  };
+  renderAll();
+  broadcastState({ source: 'combat', action: 'declareBlocker', seatIdx: blockerSeat });
+  recordTableAction(`assigned ${blkCard.name} to block ${atkCard.name}`, 'play');
+}
+
+function handleCreatureBlockClick(seatIdx, card) {
+  if (!assertSeatControl(seatIdx)) return;
+  gameState.combat = normalizeCombatState(gameState.combat);
+  if (gameState.combat.blockers[card.id]) {
+    removeBlocker(card.id, true);
+    return;
+  }
+  const incoming = getIncomingAttackersForSeat(seatIdx);
+  if (!incoming.length) {
+    showToast('No incoming attackers targeting you or your planeswalkers.');
+    return;
+  }
+  if (incoming.length === 1) {
+    assignBlockerToAttacker(seatIdx, card.id, incoming[0].cardId);
+    return;
+  }
+  combatUiState = {
+    mode: 'block-assign',
+    seatIdx,
+    pendingAttackerCardId: null,
+    pendingAttackerSeatIdx: null,
+    pendingBlockerCardId: card.id,
+    pendingBlockerSeatIdx: seatIdx
+  };
+  renderAll();
+}
+
+function renderPhaseBar() {
+  const bar = document.getElementById('phaseBar');
+  if (!bar) return;
+  const curIdx = Math.max(0, Math.min(TURN_PHASES.length - 1, Number(gameState.phaseIdx) || 0));
+  const turnOwner = gameState.seats && gameState.seats[turnSeat] ? gameState.seats[turnSeat].name : `Seat ${turnSeat + 1}`;
+  const canStep = !isSpectatorMode() && (!isMultiplayerLockedMode() || canControlSeat(turnSeat));
+
+  const labelEl = document.getElementById('phaseTurnLabel');
+  if (labelEl) {
+    labelEl.textContent = `T${turnCount} \u2022 ${turnOwner}`;
+  }
+
+  document.querySelectorAll('#phaseStepsTrack .phase-step-btn').forEach(btn => {
+    const idx = parseInt(btn.getAttribute('data-phase'), 10);
+    btn.classList.toggle('is-current', idx === curIdx);
+    btn.classList.toggle('is-passed', idx < curIdx);
+    btn.disabled = !canStep;
+  });
+
+  const nextBtn = document.getElementById('btnNextPhase');
+  if (nextBtn) {
+    nextBtn.disabled = !canStep;
+    nextBtn.textContent = curIdx >= TURN_PHASES.length - 1 ? 'Pass Turn \u2192' : 'Next Step \u2192';
+  }
+
+  const cleanupBtn = document.getElementById('btnCleanupCombat');
+  if (cleanupBtn) {
+    const active = hasActiveCombat();
+    cleanupBtn.style.display = (active && !isSpectatorMode()) ? 'inline-flex' : 'none';
+    cleanupBtn.disabled = isMultiplayerLockedMode() && !canControlSeat(turnSeat);
+  }
+}
+
+function renderCombatBanner() {
+  const banner = document.getElementById('combatBanner');
+  const textEl = document.getElementById('combatBannerText');
+  const actionsEl = document.getElementById('combatBannerActions');
+  const chipsEl = document.getElementById('combatSummaryChips');
+  if (!banner || !textEl || !actionsEl || !chipsEl) return;
+
+  pruneInvalidCombatEntries();
+  const attackers = gameState.combat.attackers || {};
+  const blockers = gameState.combat.blockers || {};
+  const atkEntries = Object.entries(attackers);
+  const inUiMode = combatUiState.mode !== 'idle';
+
+  if (!inUiMode && atkEntries.length === 0) {
+    banner.style.display = 'none';
+    return;
+  }
+
+  banner.style.display = 'flex';
+  banner.classList.toggle('is-blocking-mode', combatUiState.mode === 'block-select' || combatUiState.mode === 'block-assign');
+  actionsEl.innerHTML = '';
+  chipsEl.innerHTML = '';
+
+  const mkActionBtn = (label, cls, fn) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    b.textContent = label;
+    b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+    return b;
+  };
+
+  if (combatUiState.mode === 'attack-target') {
+    const atkCard = findBattlefieldCard(combatUiState.pendingAttackerSeatIdx, combatUiState.pendingAttackerCardId);
+    const pendingCount = (Array.isArray(combatUiState.pendingAttackerCardIds) && combatUiState.pendingAttackerCardIds.length > 1)
+      ? combatUiState.pendingAttackerCardIds.length
+      : 1;
+    const atkLabel = pendingCount > 1
+      ? `${pendingCount}x ${atkCard ? atkCard.name : 'Creatures'}`
+      : (atkCard ? atkCard.name : 'Creature');
+    const targets = getValidAttackTargets(combatUiState.pendingAttackerSeatIdx);
+    textEl.innerHTML = `\u2694\uFE0F Choose target for <strong>${escapeHtmlStr(atkLabel)}</strong> — click a glowing player or planeswalker, or pick here:`;
+    targets.forEach(t => {
+      const icon = t.targetType === 'planeswalker' ? '\uD83D\uDD2E ' : '\uD83C\uDFAF ';
+      actionsEl.appendChild(mkActionBtn(`${icon}${t.targetName}`, 'pill primary', () => {
+        assignPendingAttackersToTarget(t.targetType, t.targetSeat, t.targetCardId, t.targetName);
+      }));
+    });
+    actionsEl.appendChild(mkActionBtn('Cancel', 'pill', () => {
+      combatUiState.mode = 'attack-select';
+      combatUiState.pendingAttackerCardId = null;
+      combatUiState.pendingAttackerCardIds = null;
+      renderAll();
+    }));
+  } else if (combatUiState.mode === 'attack-select') {
+    textEl.innerHTML = '\u2694\uFE0F <strong>Attack Mode:</strong> Click your creatures to declare or remove attackers.';
+    actionsEl.appendChild(mkActionBtn('Done Attacking', 'success', () => { resetCombatUiState(); renderAll(); }));
+  } else if (combatUiState.mode === 'block-assign') {
+    const blkCard = findBattlefieldCard(combatUiState.pendingBlockerSeatIdx, combatUiState.pendingBlockerCardId);
+    const incoming = getIncomingAttackersForSeat(combatUiState.pendingBlockerSeatIdx);
+    textEl.innerHTML = `\uD83D\uDEE1\uFE0F Choose which attacker <strong>${escapeHtmlStr(blkCard ? blkCard.name : 'Creature')}</strong> blocks — click a glowing attacker or pick here:`;
+    incoming.forEach(({ cardId, card }) => {
+      actionsEl.appendChild(mkActionBtn(`\u2694\uFE0F ${card.name}`, 'pill primary', () => {
+        assignBlockerToAttacker(combatUiState.pendingBlockerSeatIdx, combatUiState.pendingBlockerCardId, cardId);
+      }));
+    });
+    actionsEl.appendChild(mkActionBtn('Cancel', 'pill', () => {
+      combatUiState.mode = 'block-select';
+      combatUiState.pendingBlockerCardId = null;
+      renderAll();
+    }));
+  } else if (combatUiState.mode === 'block-select') {
+    textEl.innerHTML = '\uD83D\uDEE1\uFE0F <strong>Block Mode:</strong> Click your creatures to assign or remove blockers.';
+    actionsEl.appendChild(mkActionBtn('Done Blocking', 'success', () => { resetCombatUiState(); renderAll(); }));
+  } else {
+    textEl.innerHTML = `\u2694\uFE0F <strong>Combat Active:</strong> ${atkEntries.length} attacker${atkEntries.length === 1 ? '' : 's'} declared.`;
+    // Offer Block button if current player is being attacked
+    const myIncoming = isMultiplayerLockedMode() ? getIncomingAttackersForSeat(mySeat) : [];
+    if (myIncoming.length > 0 && canControlSeat(mySeat)) {
+      actionsEl.appendChild(mkActionBtn('\uD83D\uDEE1\uFE0F Assign Blockers', 'primary', () => toggleBlockMode(mySeat)));
+    }
+  }
+
+  if (atkEntries.length > 0 && !isSpectatorMode() && (!isMultiplayerLockedMode() || canControlSeat(turnSeat))) {
+    actionsEl.appendChild(mkActionBtn('\uD83E\uDDF9 Cleanup Combat', 'pill combat-cleanup-btn', () => clearCombatTargets(true, false)));
+  }
+
+  if (atkEntries.length > 0) {
+    chipsEl.style.display = 'flex';
+    atkEntries.forEach(([cardId, info]) => {
+      const atkCard = findBattlefieldCard(info.attackerSeat, cardId);
+      if (!atkCard) return;
+      const myBlockers = Object.entries(blockers)
+        .filter(([, b]) => b.attackerCardId === cardId)
+        .map(([bId, b]) => findBattlefieldCard(b.blockerSeat, bId))
+        .filter(Boolean);
+      const chip = document.createElement('span');
+      chip.className = 'combat-matchup-chip' + (myBlockers.length ? ' is-blocked' : '');
+      const blkText = myBlockers.length ? ` | \uD83D\uDEE1\uFE0F ${myBlockers.map(c => c.name).join(', ')}` : ' | Unblocked';
+      chip.textContent = `\u2694\uFE0F ${atkCard.name} \u2192 ${info.targetName}${blkText}`;
+      chipsEl.appendChild(chip);
+    });
+  } else {
+    chipsEl.style.display = 'none';
+  }
 }
 
 function adjustLife(seatIdx, delta) {
@@ -3291,6 +4030,7 @@ function moveCard(seatIdx, fromZone, cardId, toZone, targetRow, syncMeta = null)
   } else {
     card.tapped = false;
     card.counters = 0;
+    card.counterMap = {};
   }
 
   if (toZone === 'libraryTop') {
@@ -3304,6 +4044,19 @@ function moveCard(seatIdx, fromZone, cardId, toZone, targetRow, syncMeta = null)
     return;
   }
 
+  // Never auto-reveal the next unseen card when moving a card out of a Top-X library snapshot
+  if (
+    fromZone === 'library' &&
+    toZone !== 'libraryTop' &&
+    currentZoneModal &&
+    currentZoneModal.seatIdx === seatIdx &&
+    currentZoneModal.zone === 'library' &&
+    Array.isArray(currentZoneModal.snapshotIds)
+  ) {
+    currentZoneModal.snapshotIds = currentZoneModal.snapshotIds.filter(id => id !== card.id);
+  }
+
+  pruneInvalidCombatEntries();
   renderAll();
   refreshZoneModalIfOpen();
   broadcastState(syncMeta || { source: 'table', action: 'moveCard', zone: toZone, seatIdx });
@@ -3357,6 +4110,16 @@ function tutorCardFromLibrary(seatIdx, cardId, toZone, targetRow = null, shuffle
     return;
   }
 
+  if (
+    toZone !== 'libraryTop' &&
+    currentZoneModal &&
+    currentZoneModal.seatIdx === seatIdx &&
+    currentZoneModal.zone === 'library' &&
+    Array.isArray(currentZoneModal.snapshotIds)
+  ) {
+    currentZoneModal.snapshotIds = currentZoneModal.snapshotIds.filter(id => id !== card.id);
+  }
+
   renderAll();
   refreshZoneModalIfOpen();
   broadcastState({
@@ -3407,28 +4170,401 @@ function adjustCounters(seatIdx, cardId, delta) {
   }
 }
 
+function getCardCounterEntries(card) {
+  const entries = [];
+  if (!card) return entries;
+  if ((card.counters || 0) > 0) {
+    entries.push({ key: '+1/+1', count: card.counters, label: `+${card.counters}`, cls: '' });
+  }
+  const map = normalizeCardCounterMap(card.counterMap);
+  Object.entries(map).forEach(([k, val]) => {
+    if (val <= 0) return;
+    if (k === '+1/+1' || k === '+1+1') return;
+    const lower = k.toLowerCase();
+    let cls = 'ct-custom';
+    let label = `${k} ${val}`;
+    if (k === '-1/-1' || k === '-1-1' || lower === 'minus1') { cls = 'ct-minus'; label = `-${val}`; }
+    else if (lower === 'loyalty') { cls = 'ct-loyalty'; label = `\uD83D\uDEE1\uFE0F ${val}`; }
+    else if (lower === 'charge') { cls = 'ct-charge'; label = `\u26A1${val}`; }
+    else if (lower === 'lore') { cls = 'ct-lore'; label = `\uD83D\uDCD6${val}`; }
+    else if (lower === 'shield') { cls = 'ct-shield'; label = `Shld ${val}`; }
+    else if (lower === 'stun') { cls = 'ct-stun'; label = `\u2744\uFE0F${val}`; }
+    entries.push({ key: k, count: val, label, cls });
+  });
+  return entries;
+}
+
+function adjustCardCounter(seatIdx, cardId, counterKey, delta) {
+  if (!assertSeatControl(seatIdx)) return;
+  const c = findBattlefieldCard(seatIdx, cardId);
+  if (!c) return;
+  if (counterKey === '+1/+1') {
+    c.counters = Math.max(0, (c.counters || 0) + delta);
+  } else {
+    const cleanKey = counterKey === '-1/-1'
+      ? 'minus1'
+      : String(counterKey || '').trim().replace(/[.#$\[\]\/]/g, '').slice(0, 28);
+    if (!cleanKey) return;
+    c.counterMap = normalizeCardCounterMap(c.counterMap);
+    const next = Math.max(0, (c.counterMap[cleanKey] || 0) + delta);
+    if (next > 0) c.counterMap[cleanKey] = next;
+    else delete c.counterMap[cleanKey];
+  }
+  renderAll();
+  if (document.getElementById('cardCountersModal') && document.getElementById('cardCountersModal').style.display === 'flex') {
+    renderCardCountersModal();
+  }
+  broadcastState({ source: 'counters', action: 'adjustCardCounter', seatIdx });
+}
+
+function openCardCountersModal(seatIdx, cardId) {
+  if (!assertSeatControl(seatIdx)) return;
+  const c = findBattlefieldCard(seatIdx, cardId);
+  if (!c) return;
+  hidePreview();
+  cardCountersModalState = { seatIdx, cardId };
+  renderCardCountersModal();
+  const modal = document.getElementById('cardCountersModal');
+  if (modal) modal.style.display = 'flex';
+}
+
+function renderCardCountersModal() {
+  const { seatIdx, cardId } = cardCountersModalState;
+  const c = findBattlefieldCard(seatIdx, cardId);
+  if (!c) {
+    closeModal('cardCountersModal');
+    return;
+  }
+  const titleEl = document.getElementById('cardCountersTitle');
+  const subEl = document.getElementById('cardCountersSub');
+  const grid = document.getElementById('cardCountersGrid');
+  if (titleEl) titleEl.textContent = `${c.name} — Counters`;
+  if (subEl) subEl.textContent = c.typeLine || 'Adjust +1/+1, -1/-1, Loyalty, Charge, Lore, Shield, Stun, or custom counters.';
+  if (!grid) return;
+  grid.innerHTML = '';
+
+  c.counterMap = normalizeCardCounterMap(c.counterMap);
+  const allKeys = CARD_COUNTER_PRESETS.map(p => p.key);
+  Object.keys(c.counterMap).forEach(k => {
+    if (k === 'minus1' || k === '-1-1') return;
+    if (!allKeys.includes(k)) allKeys.push(k);
+  });
+
+  allKeys.forEach(key => {
+    const val = key === '+1/+1'
+      ? (c.counters || 0)
+      : (key === '-1/-1' ? (c.counterMap.minus1 || c.counterMap['-1-1'] || 0) : (c.counterMap[key] || 0));
+    const row = document.createElement('div');
+    row.className = 'counter-editor-row';
+    row.innerHTML = `
+      <span class="counter-editor-label">${escapeHtmlStr(key)}</span>
+      <div class="counter-editor-controls">
+        <button type="button" class="life-btn cc-dec" ${val <= 0 ? 'disabled' : ''}>-</button>
+        <span class="counter-editor-val">${val}</span>
+        <button type="button" class="life-btn cc-inc">+</button>
+      </div>
+    `;
+    row.querySelector('.cc-dec').addEventListener('click', () => adjustCardCounter(seatIdx, cardId, key, -1));
+    row.querySelector('.cc-inc').addEventListener('click', () => adjustCardCounter(seatIdx, cardId, key, 1));
+    grid.appendChild(row);
+  });
+}
+
+function addCustomCardCounter() {
+  const inp = document.getElementById('customCardCounterInput');
+  const name = (inp ? inp.value : '').trim().replace(/[.#$\[\]\/]/g, '').slice(0, 24);
+  if (!name) return;
+  if (inp) inp.value = '';
+  adjustCardCounter(cardCountersModalState.seatIdx, cardCountersModalState.cardId, name, 1);
+}
+
+/* Player Counters (Poison, Energy, Experience, Rad, Storm, Tickets, Monarch, Initiative, Custom) */
+function openPlayerCountersModal(seatIdx) {
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  if (!seat) return;
+  hidePreview();
+  playerCountersModalSeatIdx = seatIdx;
+  renderPlayerCountersModal();
+  const modal = document.getElementById('playerCountersModal');
+  if (modal) modal.style.display = 'flex';
+}
+
+function adjustPlayerCounter(seatIdx, counterKey, delta) {
+  if (!assertSeatControl(seatIdx)) return;
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  if (!seat) return;
+  const cleanKey = String(counterKey || '').trim().replace(/[.#$\[\]\/]/g, '').slice(0, 28);
+  if (!cleanKey) return;
+  seat.playerCounters = normalizePlayerCounters(seat.playerCounters);
+  const nextVal = Math.max(0, (seat.playerCounters[cleanKey] || 0) + delta);
+  if (DEFAULT_PLAYER_COUNTERS.includes(cleanKey) || nextVal > 0) {
+    seat.playerCounters[cleanKey] = nextVal;
+  } else {
+    delete seat.playerCounters[cleanKey];
+  }
+  renderAll();
+  if (document.getElementById('playerCountersModal') && document.getElementById('playerCountersModal').style.display === 'flex') {
+    renderPlayerCountersModal();
+  }
+  broadcastState({ source: 'player-counters', action: 'adjustPlayerCounter', seatIdx });
+  recordTableAction(`adjusted ${getTargetSeatPossessive(seatIdx)}${cleanKey} counters (${delta > 0 ? '+' : ''}${delta} \u2192 ${nextVal})`, 'system');
+}
+
+function toggleSeatStatusFlag(seatIdx, flagKey) {
+  if (!assertSeatControl(seatIdx)) return;
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  if (!seat) return;
+  seat[flagKey] = !Boolean(seat[flagKey]);
+  renderAll();
+  if (document.getElementById('playerCountersModal') && document.getElementById('playerCountersModal').style.display === 'flex') {
+    renderPlayerCountersModal();
+  }
+  broadcastState({ source: 'player-counters', action: 'toggleSeatFlag', seatIdx });
+  const label = flagKey === 'monarch' ? 'the Monarch' : 'the Initiative';
+  recordTableAction(seat[flagKey] ? `claimed ${label}` : `lost ${label}`, 'system');
+}
+
+function renderPlayerCountersModal() {
+  const seatIdx = playerCountersModalSeatIdx;
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  if (!seat) return;
+  seat.playerCounters = normalizePlayerCounters(seat.playerCounters);
+  const hasCtrl = canControlSeat(seatIdx);
+
+  const titleEl = document.getElementById('playerCountersTitle');
+  const subEl = document.getElementById('playerCountersSub');
+  const addRow = document.getElementById('playerCountersAddRow');
+  const grid = document.getElementById('playerCountersGrid');
+  if (titleEl) titleEl.textContent = `${seat.name} — Player Counters${hasCtrl ? '' : ' (View Only)'}`;
+  if (subEl) subEl.textContent = hasCtrl
+    ? 'Track Poison (10 lethal), Energy, Experience, Rad, Storm, Tickets, Monarch, Initiative, or custom counters.'
+    : `Viewing ${seat.name}'s counters (read-only).`;
+  if (addRow) addRow.style.display = hasCtrl ? 'flex' : 'none';
+  if (!grid) return;
+  grid.innerHTML = '';
+
+  const builtInKeys = PLAYER_COUNTER_DEFS.map(d => d.key);
+  const customKeys = Object.keys(seat.playerCounters).filter(k => !builtInKeys.includes(k) && seat.playerCounters[k] > 0);
+
+  PLAYER_COUNTER_DEFS.forEach(def => {
+    const val = seat.playerCounters[def.key] || 0;
+    const row = document.createElement('div');
+    row.className = 'counter-editor-row';
+    row.innerHTML = `
+      <span class="counter-editor-label"><span>${def.icon}</span><span>${def.label}${def.lethalAt && val >= def.lethalAt ? ' (LETHAL)' : ''}</span></span>
+      <div class="counter-editor-controls">
+        <button type="button" class="life-btn pc-dec" ${(!hasCtrl || val <= 0) ? 'disabled' : ''}>-</button>
+        <span class="counter-editor-val">${val}</span>
+        <button type="button" class="life-btn pc-inc" ${!hasCtrl ? 'disabled' : ''}>+</button>
+      </div>
+    `;
+    row.querySelector('.pc-dec').addEventListener('click', () => adjustPlayerCounter(seatIdx, def.key, -1));
+    row.querySelector('.pc-inc').addEventListener('click', () => adjustPlayerCounter(seatIdx, def.key, 1));
+    grid.appendChild(row);
+  });
+
+  customKeys.forEach(k => {
+    const val = seat.playerCounters[k] || 0;
+    const row = document.createElement('div');
+    row.className = 'counter-editor-row';
+    row.innerHTML = `
+      <span class="counter-editor-label"><span>\uD83D\uDD22</span><span>${escapeHtmlStr(k)}</span></span>
+      <div class="counter-editor-controls">
+        <button type="button" class="life-btn pc-dec" ${(!hasCtrl || val <= 0) ? 'disabled' : ''}>-</button>
+        <span class="counter-editor-val">${val}</span>
+        <button type="button" class="life-btn pc-inc" ${!hasCtrl ? 'disabled' : ''}>+</button>
+      </div>
+    `;
+    row.querySelector('.pc-dec').addEventListener('click', () => adjustPlayerCounter(seatIdx, k, -1));
+    row.querySelector('.pc-inc').addEventListener('click', () => adjustPlayerCounter(seatIdx, k, 1));
+    grid.appendChild(row);
+  });
+
+  // Monarch & Initiative toggles
+  [
+    { key: 'monarch', label: '\uD83D\uDC51 The Monarch' },
+    { key: 'initiative', label: '\uD83C\uDFDB\uFE0F The Initiative' }
+  ].forEach(flag => {
+    const active = Boolean(seat[flag.key]);
+    const row = document.createElement('div');
+    row.className = 'counter-editor-row';
+    row.innerHTML = `
+      <span class="counter-editor-label">${flag.label}</span>
+      <div class="counter-editor-controls">
+        <button type="button" class="pill ${active ? 'active-pill' : ''}" ${!hasCtrl ? 'disabled' : ''}>${active ? '\u2713 Active' : 'Claim'}</button>
+      </div>
+    `;
+    row.querySelector('button').addEventListener('click', () => toggleSeatStatusFlag(seatIdx, flag.key));
+    grid.appendChild(row);
+  });
+}
+
+function addCustomPlayerCounter() {
+  const inp = document.getElementById('customPlayerCounterInput');
+  const name = (inp ? inp.value : '').trim().replace(/[.#$\[\]\/]/g, '').slice(0, 28);
+  if (!name) return;
+  if (inp) inp.value = '';
+  adjustPlayerCounter(playerCountersModalSeatIdx, name, 1);
+}
+
+/* Token Search (Scryfall), Creation, Deletion & Set Token Count */
 function createToken(seatIdx) {
   if (!assertSeatControl(seatIdx)) return;
   hidePreview();
   closeLibrarySearchContextMenu(false);
   tokenModalSeatIdx = seatIdx;
+  tokenSearchState.selected = null;
   const seat = gameState.seats[seatIdx];
   const titleEl = document.getElementById('tokenModalTitle');
+  const searchInput = document.getElementById('tokenSearchInput');
   const nameInput = document.getElementById('tokenNameInput');
   const qtyInput = document.getElementById('tokenQtyInput');
-  if (titleEl) titleEl.textContent = `${seat ? seat.name : 'Seat'} — Create Token`;
-  if (nameInput) nameInput.value = 'Construct 0/0';
+  const statusEl = document.getElementById('tokenSearchStatus');
+  const resultsEl = document.getElementById('tokenSearchResults');
+  if (titleEl) titleEl.textContent = `${seat ? seat.name : 'Seat'} — Create or Search Token`;
+  if (searchInput) searchInput.value = '';
+  if (nameInput) nameInput.value = '';
   if (qtyInput) qtyInput.value = '1';
+  if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = ''; }
+  if (resultsEl) { resultsEl.style.display = 'none'; resultsEl.innerHTML = ''; }
   const modal = document.getElementById('tokenModal');
   if (modal) {
     modal.style.display = 'flex';
-    if (nameInput) {
-      requestAnimationFrame(() => {
-        nameInput.focus();
-        nameInput.select();
-      });
+    if (searchInput) {
+      requestAnimationFrame(() => searchInput.focus());
     }
   }
+}
+
+async function searchScryfallTokens(rawQuery) {
+  const query = String(rawQuery || '').trim();
+  const statusEl = document.getElementById('tokenSearchStatus');
+  const resultsEl = document.getElementById('tokenSearchResults');
+  if (!statusEl || !resultsEl) return;
+
+  if (!query) {
+    statusEl.style.display = 'none';
+    resultsEl.style.display = 'none';
+    resultsEl.innerHTML = '';
+    tokenSearchState.results = [];
+    return;
+  }
+
+  const reqSeq = ++tokenSearchState.seq;
+  statusEl.style.display = 'block';
+  statusEl.textContent = `Searching Scryfall tokens for "${query}"...`;
+
+  const ptMatch = query.match(/(\d+|\*)\s*\/\s*(\d+|\*)/);
+  const nameOnly = query.replace(/(\d+|\*)\s*\/\s*(\d+|\*)/g, '').trim();
+  const queries = [];
+  if (ptMatch && nameOnly) {
+    queries.push(`is:token "${nameOnly}" pow=${ptMatch[1]} tou=${ptMatch[2]}`);
+  } else if (ptMatch) {
+    queries.push(`is:token pow=${ptMatch[1]} tou=${ptMatch[2]}`);
+  }
+  queries.push(`is:token ${query}`);
+  queries.push(`t:token ${query}`);
+
+  let hits = [];
+  for (const q of queries) {
+    try {
+      const resp = await fetch(`https://api.scryfall.com/cards/search?q=${encodeURIComponent(q)}&order=released`);
+      if (reqSeq !== tokenSearchState.seq) return;
+      if (resp.ok) {
+        const data = await resp.json();
+        if (Array.isArray(data && data.data) && data.data.length) {
+          hits = data.data;
+          break;
+        }
+      }
+    } catch (e) {}
+  }
+
+  if (reqSeq !== tokenSearchState.seq) return;
+
+  // Deduplicate by (name + power/toughness + type_line + colors) while preserving best art
+  const seen = new Set();
+  const normalized = [];
+  hits.forEach(c => {
+    const face = c.card_faces && c.card_faces[0];
+    const img = (c.image_uris && c.image_uris.normal) || (face && face.image_uris && face.image_uris.normal) || '';
+    if (!img) return;
+    const baseName = c.name || (face && face.name) || 'Token';
+    const typeLine = c.type_line || (face && face.type_line) || 'Token';
+    const pt = (c.power !== undefined && c.toughness !== undefined)
+      ? `${c.power}/${c.toughness}`
+      : ((face && face.power !== undefined && face.toughness !== undefined) ? `${face.power}/${face.toughness}` : '');
+    const colors = Array.isArray(c.colors) ? c.colors.join('') : '';
+    const dedupeKey = `${baseName.toLowerCase()}|${pt}|${typeLine.toLowerCase()}|${colors}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    const displayName = pt && !baseName.includes(pt) ? `${baseName} ${pt}` : baseName;
+    const row = classifyBoardRow(typeLine, displayName, '');
+    normalized.push({
+      id: c.id,
+      displayName,
+      baseName,
+      pt,
+      typeLine,
+      row,
+      img,
+      set: (c.set || '').toUpperCase()
+    });
+  });
+
+  tokenSearchState.results = normalized.slice(0, 36);
+  renderTokenSearchResults(query);
+}
+
+function renderTokenSearchResults(query) {
+  const statusEl = document.getElementById('tokenSearchStatus');
+  const resultsEl = document.getElementById('tokenSearchResults');
+  if (!statusEl || !resultsEl) return;
+
+  const list = tokenSearchState.results || [];
+  if (!list.length) {
+    statusEl.style.display = 'block';
+    statusEl.textContent = `No official Scryfall tokens matched "${query}". You can still create a custom token below.`;
+    resultsEl.style.display = 'none';
+    resultsEl.innerHTML = '';
+    return;
+  }
+
+  statusEl.style.display = 'block';
+  statusEl.textContent = `Found ${list.length} token${list.length === 1 ? '' : 's'} — click to select (or double-click to create).`;
+  resultsEl.style.display = 'grid';
+  resultsEl.innerHTML = '';
+
+  list.forEach(item => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'token-result-card' + (tokenSearchState.selected && tokenSearchState.selected.id === item.id ? ' is-selected' : '');
+    btn.innerHTML = `
+      <img src="${item.img}" alt="${escapeHtmlStr(item.displayName)}" loading="lazy" />
+      <span class="token-result-name">${escapeHtmlStr(item.displayName)}</span>
+      <span class="token-result-meta">${escapeHtmlStr(item.typeLine)}${item.set ? ' • ' + item.set : ''}</span>
+    `;
+    btn.addEventListener('pointerenter', (e) => {
+      if (e.pointerType === 'mouse' && isFinePointer()) showPreview(item.img);
+    });
+    btn.addEventListener('pointerleave', (e) => {
+      if (e.pointerType === 'mouse') hidePreview();
+    });
+    btn.addEventListener('click', () => {
+      tokenSearchState.selected = item;
+      const nameInput = document.getElementById('tokenNameInput');
+      if (nameInput) nameInput.value = item.displayName;
+      resultsEl.querySelectorAll('.token-result-card').forEach(el => el.classList.remove('is-selected'));
+      btn.classList.add('is-selected');
+    });
+    btn.addEventListener('dblclick', () => {
+      tokenSearchState.selected = item;
+      const nameInput = document.getElementById('tokenNameInput');
+      if (nameInput) nameInput.value = item.displayName;
+      submitTokenCreation(item.displayName);
+    });
+    resultsEl.appendChild(btn);
+  });
 }
 
 async function fetchScryfallTokenArt(rawTokenName) {
@@ -3529,38 +4665,153 @@ async function resolveAndApplyTokenArt(seatIdx, tokenIds, tokenName) {
 function submitTokenCreation(explicitName = null, explicitQty = null) {
   const seatIdx = tokenModalSeatIdx;
   if (!assertSeatControl(seatIdx)) return;
+  hidePreview();
   const nameInput = document.getElementById('tokenNameInput');
   const qtyInput = document.getElementById('tokenQtyInput');
   const name = String(explicitName !== null ? explicitName : (nameInput ? nameInput.value : '')).trim();
   if (!name) {
-    showToast('Enter a token name.');
+    showToast('Search for a token or enter a custom token name.');
     return;
   }
   const rawQty = explicitQty !== null ? explicitQty : (qtyInput ? parseInt(qtyInput.value, 10) : 1);
-  const qty = Math.max(1, Math.min(20, Number.isFinite(rawQty) ? rawQty : 1));
+  const qty = Math.max(1, Math.min(999, Number.isFinite(rawQty) ? rawQty : 1));
+  const sel = tokenSearchState.selected && tokenSearchState.selected.displayName === name ? tokenSearchState.selected : null;
   const isArtifact = /\b(treasure|clue|food|blood|map|powerstone|thopter|servo|construct|golem|myr)\b/i.test(name);
   const isCreature = /\d+\/\d+/.test(name) || /\b(token|saproling|goblin|elf|zombie|soldier|spirit|angel|dragon|beast|bird|human|knight|wizard|thopter|servo|construct|golem|myr)\b/i.test(name);
-  const cached = cardMetaCache['token:' + name.toLowerCase()];
+  const cached = sel || cardMetaCache['token:' + name.toLowerCase()];
   const row = (cached && cached.row) || (isCreature ? 'creatures' : (isArtifact ? 'misc' : 'creatures'));
   const typeLine = (cached && cached.typeLine) || (isCreature ? 'Token Creature' : 'Token Artifact');
   const img = (cached && cached.img) || generateProxyCardDataUrl(name, isCreature ? 'Creature Token' : 'Artifact Token');
+  if (sel && sel.img) {
+    cardMetaCache['token:' + name.toLowerCase()] = { img: sel.img, typeLine: sel.typeLine, row: sel.row };
+  }
   const createdIds = [];
   for (let i = 0; i < qty; i++) {
     const tokenId = uid();
     createdIds.push(tokenId);
     gameState.seats[seatIdx].battlefield.push({
       id: tokenId, name, img, meta: 'Token', typeLine,
-      row, isCommander: false, tapped: false, counters: 0
+      row, isCommander: false, isToken: true, tapped: false, counters: 0, counterMap: {}
     });
   }
+  tokenSearchState.selected = null;
   closeModal('tokenModal');
   renderAll();
   broadcastState({ source: 'token-modal', action: 'createToken', zone: 'battlefield', seatIdx });
   recordTableAction(`created ${qty > 1 ? qty + 'x ' : ''}${name} token${qty > 1 ? 's' : ''}`, 'play');
-  showToast(`Created ${qty > 1 ? qty + '× ' : ''}${name} token${qty > 1 ? 's' : ''}.`);
+  showToast(`Created ${qty > 1 ? qty + '\u00D7 ' : ''}${name} token${qty > 1 ? 's' : ''}.`);
   if (!cached || !cached.img) {
     resolveAndApplyTokenArt(seatIdx, createdIds, name);
   }
+}
+
+function deleteToken(seatIdx, zone, cardId) {
+  if (!assertSeatControl(seatIdx)) return;
+  hidePreview();
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  if (!seat || !Array.isArray(seat[zone])) return;
+  const idx = seat[zone].findIndex(c => c.id === cardId);
+  if (idx === -1) return;
+  const [removed] = seat[zone].splice(idx, 1);
+  pruneInvalidCombatEntries();
+  renderAll();
+  refreshZoneModalIfOpen();
+  broadcastState({ source: 'token', action: 'deleteToken', zone, seatIdx });
+  recordTableAction(`deleted ${removed.name} token`, 'play');
+  showToast(`Deleted ${removed.name} token.`);
+}
+
+function deleteAllMatchingTokens(seatIdx, tokenName) {
+  if (!assertSeatControl(seatIdx)) return;
+  hidePreview();
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  if (!seat || !Array.isArray(seat.battlefield)) return;
+  const key = String(tokenName || '').trim().toLowerCase();
+  const before = seat.battlefield.length;
+  seat.battlefield = seat.battlefield.filter(c => !(isTokenCard(c) && c.name.trim().toLowerCase() === key));
+  const removedCount = before - seat.battlefield.length;
+  if (!removedCount) return;
+  pruneInvalidCombatEntries();
+  renderAll();
+  broadcastState({ source: 'token', action: 'deleteAllTokens', zone: 'battlefield', seatIdx });
+  recordTableAction(`deleted all ${removedCount}x ${tokenName} tokens`, 'play');
+  showToast(`Deleted ${removedCount}\u00D7 ${tokenName} token${removedCount === 1 ? '' : 's'}.`);
+}
+
+function openSetTokenCountModal(seatIdx, card) {
+  if (!assertSeatControl(seatIdx)) return;
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  if (!seat || !card) return;
+  hidePreview();
+  const key = card.name.trim().toLowerCase();
+  const currentCount = seat.battlefield.filter(c => isTokenCard(c) && c.name.trim().toLowerCase() === key).length;
+  setTokenCountState = { seatIdx, cardName: card.name, templateCard: { ...card } };
+
+  const titleEl = document.getElementById('setTokenCountTitle');
+  const subEl = document.getElementById('setTokenCountSub');
+  const inp = document.getElementById('setTokenCountInput');
+  if (titleEl) titleEl.textContent = `Set "${card.name}" Count`;
+  if (subEl) subEl.textContent = `Currently ${currentCount} on battlefield. Enter desired total (0 deletes all, up to 999).`;
+  if (inp) inp.value = String(currentCount);
+
+  const modal = document.getElementById('setTokenCountModal');
+  if (modal) {
+    modal.style.display = 'flex';
+    if (inp) {
+      requestAnimationFrame(() => { inp.focus(); inp.select(); });
+    }
+  }
+}
+
+function applySetTokenCount() {
+  const { seatIdx, cardName, templateCard } = setTokenCountState;
+  if (!assertSeatControl(seatIdx)) return;
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  if (!seat || !templateCard) return;
+  const inp = document.getElementById('setTokenCountInput');
+  const raw = parseInt(inp ? inp.value : '0', 10);
+  const targetCount = Math.max(0, Math.min(999, Number.isFinite(raw) ? raw : 0));
+
+  const key = cardName.trim().toLowerCase();
+  const matching = seat.battlefield.filter(c => isTokenCard(c) && c.name.trim().toLowerCase() === key);
+  const curCount = matching.length;
+
+  if (targetCount === 0) {
+    seat.battlefield = seat.battlefield.filter(c => !(isTokenCard(c) && c.name.trim().toLowerCase() === key));
+  } else if (targetCount > curCount) {
+    const toAdd = targetCount - curCount;
+    for (let i = 0; i < toAdd; i++) {
+      seat.battlefield.push({
+        id: uid(),
+        name: templateCard.name,
+        img: templateCard.img,
+        meta: 'Token',
+        typeLine: templateCard.typeLine || 'Token',
+        row: templateCard.row || classifyBoardRow(templateCard.typeLine, templateCard.name, 'Token'),
+        isCommander: false,
+        isToken: true,
+        tapped: false,
+        counters: 0,
+        counterMap: {}
+      });
+    }
+  } else if (targetCount < curCount) {
+    let toRemove = curCount - targetCount;
+    // Prefer removing untapped, non-combat, unbuffed copies first
+    const ranked = [...matching].sort((a, b) => {
+      const score = (c) => (c.tapped ? 2 : 0) + ((c.counters || 0) > 0 ? 4 : 0) + (gameState.combat && (gameState.combat.attackers[c.id] || gameState.combat.blockers[c.id]) ? 8 : 0);
+      return score(a) - score(b);
+    });
+    const removeIds = new Set(ranked.slice(0, toRemove).map(c => c.id));
+    seat.battlefield = seat.battlefield.filter(c => !removeIds.has(c.id));
+  }
+
+  pruneInvalidCombatEntries();
+  closeModal('setTokenCountModal');
+  renderAll();
+  broadcastState({ source: 'token', action: 'setTokenCount', zone: 'battlefield', seatIdx });
+  recordTableAction(`set ${cardName} token count to ${targetCount}`, 'play');
+  showToast(targetCount === 0 ? `Deleted all ${cardName} tokens.` : `Set ${cardName} count to ${targetCount}.`);
 }
 
 function syncLookTopXButtonLabel() {
@@ -3575,7 +4826,7 @@ function syncLookTopXButtonLabel() {
   if (!Number.isFinite(val)) val = 1;
   const clamped = Math.max(1, Math.min(max, val));
   if (confirmBtn) {
-    if (isScry) confirmBtn.textContent = `Scry ${clamped}`;
+    if (isScry) confirmBtn.textContent = `Scry / Surveil ${clamped}`;
     else confirmBtn.textContent = clamped === 1 ? 'Look at Top Card' : `Look at Top ${clamped}`;
   }
   if (decBtn) decBtn.disabled = clamped <= 1;
@@ -3606,12 +4857,12 @@ function lookAtTopXCards(seatIdx, defaultCount = 5, mode = 'look') {
   const input = document.getElementById('lookTopXInput');
   if (titleEl) {
     titleEl.textContent = isScry
-      ? `${seat.name} — Scry Top X Cards`
+      ? `${seat.name} — Scry / Surveil X`
       : `${seat.name} — Look at Top X Cards`;
   }
   if (subEl) {
     subEl.textContent = isScry
-      ? `Library has ${maxCount} card${maxCount === 1 ? '' : 's'}. Pick a quick Scry amount or enter any number (1–${maxCount}).`
+      ? `Library has ${maxCount} card${maxCount === 1 ? '' : 's'}. Pick how many cards to Scry / Surveil (send each to Top, Bottom, or Graveyard).`
       : `Library has ${maxCount} card${maxCount === 1 ? '' : 's'}. Pick a quick preset or enter any number (1–${maxCount}).`;
   }
   if (input) {
@@ -3623,7 +4874,7 @@ function lookAtTopXCards(seatIdx, defaultCount = 5, mode = 'look') {
   document.querySelectorAll('.look-top-preset-btn').forEach((btn, idx) => {
     const c = presetValues[idx] || parseInt(btn.getAttribute('data-top-count'), 10) || 1;
     btn.setAttribute('data-top-count', String(c));
-    btn.textContent = isScry ? `Scry ${c}` : `Top ${c}`;
+    btn.textContent = isScry ? `Scry/Surv ${c}` : `Top ${c}`;
     btn.disabled = c > maxCount;
     btn.classList.toggle('active-pill', c === initial);
   });
@@ -3642,7 +4893,7 @@ function lookAtTopXCards(seatIdx, defaultCount = 5, mode = 'look') {
 }
 
 function confirmLookTopX(explicitCount = null) {
-  const { seatIdx, maxCount } = lookTopXModalState;
+  const { seatIdx, maxCount, mode } = lookTopXModalState;
   const input = document.getElementById('lookTopXInput');
   const rawVal = explicitCount !== null ? explicitCount : (input ? parseInt(input.value, 10) : 1);
   if (!Number.isFinite(rawVal) || rawVal < 1) {
@@ -3658,12 +4909,221 @@ function confirmLookTopX(explicitCount = null) {
   }
   const count = Math.max(1, Math.min(rawVal, liveMax));
   closeModal('lookTopXModal');
-  openZoneModal(seatIdx, 'library', count);
+  if (mode === 'scry') {
+    openScrySurveilModal(seatIdx, count);
+  } else {
+    openZoneModal(seatIdx, 'library', count);
+  }
+}
+
+function openScrySurveilModal(seatIdx, count) {
+  if (!assertSeatControl(seatIdx)) return;
+  hidePreview();
+  closeLibrarySearchContextMenu(false);
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  if (!seat || !Array.isArray(seat.library) || !seat.library.length) {
+    showToast(`${seat ? seat.name : 'Seat'}'s library is empty.`);
+    return;
+  }
+  const actualCount = Math.max(1, Math.min(count, seat.library.length));
+  // Snapshot exact top N cards (index 0 = very top of library)
+  const topSlice = seat.library.slice(seat.library.length - actualCount).reverse();
+  scrySurveilState = {
+    seatIdx,
+    items: topSlice.map(card => ({ card, dest: 'top' }))
+  };
+
+  renderScrySurveilModal();
+  const modal = document.getElementById('scrySurveilModal');
+  if (modal) modal.style.display = 'flex';
+
+  if (!isSpectatorMode()) {
+    const desc = `scrying / surveiling Top ${actualCount} of ${getTargetSeatPossessive(seatIdx)}library`;
+    lastLocalZoneActivityDesc = desc;
+    lastLocalZoneWasPrivate = true;
+    setMyActivityStatus(`is ${desc}`);
+    recordTableAction(`is ${desc}`, 'inspect');
+  }
+}
+
+function moveScryTopOrder(itemIdx, direction) {
+  const items = scrySurveilState.items;
+  if (!items[itemIdx] || items[itemIdx].dest !== 'top') return;
+  const topIndices = items.map((it, idx) => (it.dest === 'top' ? idx : -1)).filter(i => i !== -1);
+  const posInTop = topIndices.indexOf(itemIdx);
+  const swapPos = posInTop + direction;
+  if (swapPos < 0 || swapPos >= topIndices.length) return;
+  const targetIdx = topIndices[swapPos];
+  const tmp = items[itemIdx];
+  items[itemIdx] = items[targetIdx];
+  items[targetIdx] = tmp;
+  renderScrySurveilModal();
+}
+
+function renderScrySurveilModal() {
+  const { seatIdx, items } = scrySurveilState;
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  const titleEl = document.getElementById('scrySurveilTitle');
+  const cardsEl = document.getElementById('scrySurveilCards');
+  const summaryEl = document.getElementById('scrySurveilSummary');
+  if (titleEl) {
+    titleEl.textContent = `${seat ? seat.name : 'Seat'} — Scry / Surveil ${items.length}`;
+  }
+  if (!cardsEl) return;
+  cardsEl.innerHTML = '';
+
+  const topIndices = items.map((it, idx) => (it.dest === 'top' ? idx : -1)).filter(i => i !== -1);
+  let topCount = 0;
+  let botCount = 0;
+  let gyCount = 0;
+
+  items.forEach((item, idx) => {
+    if (item.dest === 'top') topCount++;
+    else if (item.dest === 'bottom') botCount++;
+    else if (item.dest === 'graveyard') gyCount++;
+
+    const slot = document.createElement('div');
+    slot.className = `scry-card-slot dest-${item.dest}`;
+
+    const topRank = topIndices.indexOf(idx);
+    let badgeText = 'Bottom';
+    if (item.dest === 'top') badgeText = topRank === 0 ? '#1 Top' : `#${topRank + 1} Top`;
+    else if (item.dest === 'graveyard') badgeText = 'Graveyard';
+
+    const showArrows = item.dest === 'top' && topIndices.length > 1;
+    const arrowsHtml = showArrows ? `
+      <div class="scry-order-arrows">
+        <button type="button" class="scry-order-btn scry-move-left" title="Move closer to top of library" ${topRank <= 0 ? 'disabled' : ''}>&larr;</button>
+        <button type="button" class="scry-order-btn scry-move-right" title="Move lower on top of library" ${topRank >= topIndices.length - 1 ? 'disabled' : ''}>&rarr;</button>
+      </div>
+    ` : '';
+
+    slot.innerHTML = `
+      <div class="scry-card-order-row">
+        <span class="scry-order-badge">${badgeText}</span>
+        ${arrowsHtml}
+      </div>
+      <img class="scry-card-img" src="${item.card.img}" alt="${escapeHtmlStr(item.card.name)}" />
+      <div class="scry-card-name" title="${escapeHtmlStr(item.card.name)}">${escapeHtmlStr(item.card.name)}</div>
+      <div class="scry-dest-btns">
+        <button type="button" class="scry-dest-btn btn-top ${item.dest === 'top' ? 'is-active' : ''}" data-dest="top">&uarr; Top</button>
+        <button type="button" class="scry-dest-btn btn-bottom ${item.dest === 'bottom' ? 'is-active' : ''}" data-dest="bottom">&darr; Bot</button>
+        <button type="button" class="scry-dest-btn btn-graveyard ${item.dest === 'graveyard' ? 'is-active' : ''}" data-dest="graveyard">GY</button>
+      </div>
+    `;
+
+    const imgEl = slot.querySelector('.scry-card-img');
+    if (imgEl) {
+      imgEl.addEventListener('pointerenter', (e) => {
+        if (e.pointerType === 'mouse' && isFinePointer()) showPreview(item.card.img);
+      });
+      imgEl.addEventListener('pointerleave', (e) => {
+        if (e.pointerType === 'mouse') hidePreview();
+      });
+      imgEl.addEventListener('click', () => openCardZoom(item.card.img));
+    }
+
+    const leftBtn = slot.querySelector('.scry-move-left');
+    const rightBtn = slot.querySelector('.scry-move-right');
+    if (leftBtn) leftBtn.addEventListener('click', () => moveScryTopOrder(idx, -1));
+    if (rightBtn) rightBtn.addEventListener('click', () => moveScryTopOrder(idx, 1));
+
+    slot.querySelectorAll('.scry-dest-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        item.dest = btn.getAttribute('data-dest') || 'top';
+        renderScrySurveilModal();
+      });
+    });
+
+    cardsEl.appendChild(slot);
+  });
+
+  if (summaryEl) {
+    const parts = [];
+    if (topCount > 0) parts.push(`<strong>${topCount}</strong> to Top of Library`);
+    if (botCount > 0) parts.push(`<strong>${botCount}</strong> to Bottom of Library`);
+    if (gyCount > 0) parts.push(`<strong>${gyCount}</strong> to Graveyard`);
+    summaryEl.innerHTML = parts.join(' &bull; ');
+  }
+}
+
+function applyScrySurveil() {
+  const { seatIdx, items } = scrySurveilState;
+  if (!assertSeatControl(seatIdx)) return;
+  const seat = gameState.seats && gameState.seats[seatIdx];
+  if (!seat || !Array.isArray(items) || !items.length) {
+    closeModal('scrySurveilModal');
+    return;
+  }
+
+  const snappedIds = new Set(items.map(it => it.card.id));
+  const pulledById = new Map();
+  seat.library = seat.library.filter(c => {
+    if (snappedIds.has(c.id)) {
+      pulledById.set(c.id, c);
+      return false;
+    }
+    return true;
+  });
+
+  const topCards = [];
+  const bottomCards = [];
+  const gyCards = [];
+
+  items.forEach(it => {
+    const liveCard = pulledById.get(it.card.id);
+    if (!liveCard) return;
+    if (it.dest === 'bottom') bottomCards.push(liveCard);
+    else if (it.dest === 'graveyard') gyCards.push(liveCard);
+    else topCards.push(liveCard);
+  });
+
+  // Bottom cards go to index 0 (bottom of library)
+  bottomCards.forEach(c => {
+    c.tapped = false;
+    c.counters = 0;
+    c.counterMap = {};
+    seat.library.unshift(c);
+  });
+
+  // Graveyard cards (Surveil)
+  gyCards.forEach(c => {
+    c.tapped = false;
+    c.counters = 0;
+    c.counterMap = {};
+    seat.graveyard.push(c);
+  });
+
+  // Top cards pushed in reverse so topCards[0] (#1 Top) is at library[length - 1]
+  [...topCards].reverse().forEach(c => {
+    c.tapped = false;
+    c.counters = 0;
+    c.counterMap = {};
+    seat.library.push(c);
+  });
+
+  // Clear live inspecting status without double-logging a generic "finished" line
+  lastLocalZoneActivityDesc = '';
+  lastLocalZoneWasPrivate = false;
+  setMyActivityStatus('');
+  scrySurveilState = { seatIdx: 0, items: [] };
+
+  closeModal('scrySurveilModal');
+  renderAll();
+  broadcastState({ source: 'scry-surveil', action: 'scrySurveil', zone: 'library', seatIdx });
+
+  const logParts = [];
+  if (topCards.length) logParts.push(`${topCards.length} top`);
+  if (bottomCards.length) logParts.push(`${bottomCards.length} bottom`);
+  if (gyCards.length) logParts.push(`${gyCards.length} graveyard (${gyCards.map(c => c.name).join(', ')})`);
+  recordTableAction(`scry/surveiled ${items.length} (${logParts.join(', ')})`, gyCards.length ? 'play' : 'library');
+  showToast(`Scry / Surveil applied: ${logParts.join(', ')}.`);
 }
 
 function scryTopCards() {
-  if (!assertSeatControl(activeSeat)) return;
-  lookAtTopXCards(activeSeat, 3, 'scry');
+  const target = getActionSeat();
+  if (!assertSeatControl(target)) return;
+  lookAtTopXCards(target, 3, 'scry');
 }
 
 function getDieLabel(sides, count = 1) {
@@ -3863,7 +5323,8 @@ function openZonePileMenu(x, y, seatIdx, zone) {
       items.push({ label: 'Search / View Entire Library', fn: () => openZoneModal(seatIdx, 'library') });
       items.push({ label: 'Look at Top X Cards...', fn: () => lookAtTopXCards(seatIdx, 5) });
       if (hasCtrl) {
-        items.push({ label: 'Scry / Look at Top 3', fn: () => openZoneModal(seatIdx, 'library', 3) });
+        items.push({ label: 'Scry / Surveil Top 3', fn: () => openScrySurveilModal(seatIdx, 3) });
+        items.push({ label: 'Scry / Surveil X...', fn: () => lookAtTopXCards(seatIdx, 3, 'scry') });
         items.push({ label: 'Look at Top Card', fn: () => openZoneModal(seatIdx, 'library', 1) });
       }
     } else {
@@ -3894,7 +5355,7 @@ function openZonePileMenu(x, y, seatIdx, zone) {
       items.push({ label: `Put ${cmd.name} into Hand`, fn: () => moveCard(seatIdx, 'commandZone', cmd.id, 'hand') });
     }
   } else if (zone === 'sideboard') {
-    if (canViewDeck(seatIdx)) {
+    if (canViewSideboard(seatIdx)) {
       items.push({ label: `Browse Sideboard (${seat.sideboard.length})`, fn: () => openZoneModal(seatIdx, 'sideboard') });
     } else {
       items.push({ label: '🔒 Sideboard Private', fn: () => showToast(`${seat.name}'s sideboard is private.`) });
@@ -4089,10 +5550,96 @@ function initTouchDrag(card, seatIdx, zone, cardEl) {
 /* Rendering */
 function renderAll() {
   hidePreview();
+  pruneInvalidCombatEntries();
   updateControlAlertBar();
   updateFocusButtons();
+  renderCombatBanner();
   renderPod();
+  renderPhaseBar();
   renderHand();
+}
+
+function getBattlefieldCardStackKey(card, seatIdx) {
+  const nameKey = String(card.name || '').trim().toLowerCase();
+  const tappedKey = card.tapped ? '1' : '0';
+  const counterEntries = getCardCounterEntries(card).map(e => `${e.key}:${e.count}`).join(',');
+  const atk = gameState.combat && gameState.combat.attackers && gameState.combat.attackers[card.id];
+  const blk = gameState.combat && gameState.combat.blockers && gameState.combat.blockers[card.id];
+  const isPending = combatUiState.pendingAttackerCardId === card.id || combatUiState.pendingBlockerCardId === card.id;
+  const isPwTargeted = Object.values((gameState.combat && gameState.combat.attackers) || {}).some(a => a.targetType === 'planeswalker' && a.targetCardId === card.id);
+  const combatKey = isPending
+    ? `pending:${card.id}`
+    : (atk ? `atk:${atk.targetType}:${atk.targetSeat}:${atk.targetCardId || ''}`
+      : (blk ? `blk:${blk.attackerCardId}` : (isPwTargeted ? `pw:${card.id}` : 'none')));
+  return `${nameKey}|${tappedKey}|${counterEntries}|${combatKey}`;
+}
+
+function renderGroupedLaneCards(laneEl, cards, seatIdx) {
+  if (!laneEl || !Array.isArray(cards) || !cards.length) return;
+
+  // Preserve first-seen name order so same-name tapped/untapped stacks stay adjacent
+  const nameOrder = [];
+  const nameBuckets = new Map();
+  cards.forEach(card => {
+    const nameKey = String(card.name || '').trim().toLowerCase();
+    if (!nameBuckets.has(nameKey)) {
+      nameBuckets.set(nameKey, []);
+      nameOrder.push(nameKey);
+    }
+    nameBuckets.get(nameKey).push(card);
+  });
+
+  const groups = [];
+  nameOrder.forEach(nameKey => {
+    const bucket = nameBuckets.get(nameKey);
+    const subOrder = [];
+    const subMap = new Map();
+    bucket.forEach(card => {
+      const sk = getBattlefieldCardStackKey(card, seatIdx);
+      if (!subMap.has(sk)) {
+        subMap.set(sk, []);
+        subOrder.push(sk);
+      }
+      subMap.get(sk).push(card);
+    });
+    subOrder.forEach(sk => groups.push(subMap.get(sk)));
+  });
+
+  const MAX_VISIBLE_BEHIND = 6;
+  groups.forEach(group => {
+    if (group.length === 1) {
+      const cardEl = createCardEl(group[0], seatIdx, 'battlefield', true, { stackGroup: group });
+      laneEl.appendChild(cardEl);
+      return;
+    }
+
+    const stackEl = document.createElement('div');
+    const visibleBehind = Math.min(group.length - 1, MAX_VISIBLE_BEHIND);
+    stackEl.className = 'card-stack' + (group[0].tapped ? ' is-tapped-stack' : '');
+    stackEl.style.setProperty('--stack-extra', String(visibleBehind));
+
+    // Front card (index 0) shows fully with ×N badge
+    const frontEl = createCardEl(group[0], seatIdx, 'battlefield', true, {
+      stackGroup: group,
+      stackCount: group.length
+    });
+    frontEl.classList.add('stack-front');
+    stackEl.appendChild(frontEl);
+
+    // Additional copies stacked slightly to the right behind the front card
+    for (let i = 1; i <= visibleBehind; i++) {
+      const behindCard = group[i];
+      const behindEl = createCardEl(behindCard, seatIdx, 'battlefield', true, {
+        stackGroup: group
+      });
+      behindEl.classList.add('stack-member-behind');
+      behindEl.style.setProperty('--stack-idx', String(i));
+      behindEl.style.zIndex = String(20 - i);
+      stackEl.appendChild(behindEl);
+    }
+
+    laneEl.appendChild(stackEl);
+  });
 }
 
 function renderPod() {
@@ -4105,6 +5652,8 @@ function renderPod() {
   grid.classList.toggle('pod-4', effectiveFocus === null && fmt.maxSeats > 2);
   grid.innerHTML = '';
 
+  const allAttackers = (gameState.combat && gameState.combat.attackers) || {};
+
   gameState.seats.forEach((seat, idx) => {
     if (roomMode === 'FISHBOWL' && idx !== 0) return;
     if (idx >= fmt.maxSeats) return;
@@ -4116,6 +5665,7 @@ function renderPod() {
     seat.exile = Array.isArray(seat.exile) ? seat.exile : [];
     seat.commandZone = Array.isArray(seat.commandZone) ? seat.commandZone : [];
     seat.sideboard = Array.isArray(seat.sideboard) ? seat.sideboard : [];
+    seat.playerCounters = normalizePlayerCounters(seat.playerCounters);
 
     const isFocused = effectiveFocus === idx;
     const hasCtrl = canControlSeat(idx);
@@ -4123,15 +5673,21 @@ function renderPod() {
     const controllerName = gameState.seats[controllerIdx] ? gameState.seats[controllerIdx].name : ('S' + (controllerIdx + 1));
 
     const isMine = isMultiplayerLockedMode() && idx === mySeat;
-    const isTempControlledByMe = isMultiplayerLockedMode() && idx !== mySeat && hasCtrl;
+    const isTempControlledByMe = isMultiplayerLockedMode() && idx !== mySeat && seat.controlledBy === mySeat;
     const isMySeatDelegatedOut = isMine && seat.controlledBy !== null && seat.controlledBy !== mySeat;
+
+    const isAttackTargetCandidate = combatUiState.mode === 'attack-target' && combatUiState.pendingAttackerSeatIdx !== idx;
+    const incomingToSeat = getIncomingAttackersForSeat(idx);
+    const directPlayerAttacks = Object.values(allAttackers).filter(a => a.targetType === 'player' && a.targetSeat === idx).length;
 
     const el = document.createElement('div');
     el.className = 'seat'
       + (turnSeat === idx ? ' active-turn' : '')
       + (isFocused ? ' focused-seat' : '')
       + (isTempControlledByMe ? ' controlled-temp' : '')
-      + (!hasCtrl ? ' seat-locked' : '');
+      + (!hasCtrl ? ' seat-locked' : '')
+      + (isAttackTargetCandidate ? ' is-attack-target-candidate' : '')
+      + (incomingToSeat.length > 0 ? ' is-under-attack' : '');
 
     const focusBtnHtml = roomMode === 'FISHBOWL'
       ? ''
@@ -4167,14 +5723,47 @@ function renderPod() {
       }
     }
 
+    // Inline player counters chips (Poison, Energy, Experience, Rad, Storm, Monarch, Initiative, Custom)
+    const counterChipsParts = [];
+    PLAYER_COUNTER_DEFS.forEach(def => {
+      const val = seat.playerCounters[def.key] || 0;
+      if (val > 0) {
+        const lethalCls = (def.lethalAt && val >= def.lethalAt) ? ' is-lethal' : '';
+        counterChipsParts.push(`<span class="player-counter-pill ${def.cls}${lethalCls} open-player-counters" data-seat="${idx}" title="${def.label}: ${val}">${def.icon} ${val}</span>`);
+      }
+    });
+    const builtInKeys = PLAYER_COUNTER_DEFS.map(d => d.key);
+    Object.entries(seat.playerCounters).forEach(([k, val]) => {
+      if (!builtInKeys.includes(k) && val > 0) {
+        counterChipsParts.push(`<span class="player-counter-pill open-player-counters" data-seat="${idx}" title="${escapeHtmlStr(k)}: ${val}">${escapeHtmlStr(k)}: ${val}</span>`);
+      }
+    });
+    if (seat.monarch) {
+      counterChipsParts.push(`<span class="player-counter-pill pc-monarch open-player-counters" data-seat="${idx}" title="The Monarch">&#128081; Monarch</span>`);
+    }
+    if (seat.initiative) {
+      counterChipsParts.push(`<span class="player-counter-pill pc-initiative open-player-counters" data-seat="${idx}" title="The Initiative">&#127963; Initiative</span>`);
+    }
+    const countersInlineHtml = `
+      <div class="seat-counters-inline">
+        ${counterChipsParts.join('')}
+        <button type="button" class="pill open-player-counters" data-seat="${idx}" title="Manage Poison, Energy, Experience, Rad, Storm &amp; custom counters">&#9889; Ctr</button>
+      </div>
+    `;
+
+    const attackTargetBadgeHtml = directPlayerAttacks > 0
+      ? `<span class="badge lock" title="Attackers targeting ${escapeHtmlStr(seat.name)}">&#127919; Attacked (${directPlayerAttacks})</span>`
+      : '';
+
     const topCmd = seat.commandZone.length ? seat.commandZone[seat.commandZone.length - 1] : null;
     const topLib = seat.library.length ? seat.library[seat.library.length - 1] : null;
     const topGY = seat.graveyard.length ? seat.graveyard[seat.graveyard.length - 1] : null;
     const topExile = seat.exile.length ? seat.exile[seat.exile.length - 1] : null;
 
+    const sbViewable = canViewSideboard(idx);
     const secondHeaderPillHtml = fmt.hasCommander
       ? `<span class="pill cmd-pill zone-open" data-seat="${idx}" data-zone="commandZone">Tax: +${seat.cmdTax}</span>`
-      : `<span class="pill sb-pill zone-open" data-seat="${idx}" data-zone="sideboard">SB: ${(seat.sideboard || []).length}</span>`;
+      : `<span class="pill sb-pill zone-open" data-seat="${idx}" data-zone="sideboard">SB: ${(seat.sideboard || []).length}${sbViewable ? '' : ' &#128274;'}</span>`;
 
     const topDockPileHtml = fmt.hasCommander
       ? `<div class="zone-pile cmd-pile" data-seat="${idx}" data-zone="commandZone">
@@ -4186,10 +5775,19 @@ function renderPod() {
          </div>`
       : `<div class="zone-pile sb-pile" data-seat="${idx}" data-zone="sideboard">
            <div class="zone-pile-info">
-             <span class="zone-pile-title">Sideboard</span>
+             <span class="zone-pile-title">${sbViewable ? 'Sideboard' : 'Sideboard &#128274;'}</span>
              <span class="zone-pile-count">${(seat.sideboard || []).length}</span>
            </div>
          </div>`;
+
+    const isAttackModeHere = (combatUiState.mode === 'attack-select' || combatUiState.mode === 'attack-target') && combatUiState.seatIdx === idx;
+    const isBlockModeHere = (combatUiState.mode === 'block-select' || combatUiState.mode === 'block-assign') && combatUiState.seatIdx === idx;
+    const creatureToolsHtml = hasCtrl ? `
+      <div class="bf-lane-header-tools">
+        <button type="button" class="lane-combat-btn is-attack-btn ${isAttackModeHere ? 'is-active' : ''}" data-seat="${idx}" title="Click to toggle Attack Mode, then click creatures to declare attackers">&#9876;&#65039; ${isAttackModeHere ? 'Attacking...' : 'Attack'}</button>
+        ${incomingToSeat.length > 0 ? `<button type="button" class="lane-combat-btn is-block-btn ${isBlockModeHere ? 'is-active' : ''}" data-seat="${idx}" title="Click to toggle Block Mode, then click your creatures to block incoming attackers">&#128737;&#65039; ${isBlockModeHere ? 'Blocking...' : `Block (${incomingToSeat.length})`}</button>` : ''}
+      </div>
+    ` : '';
 
     el.innerHTML = `
       <div class="seat-header">
@@ -4198,6 +5796,7 @@ function renderPod() {
           ${rollTagHtml}
           ${statusBadgeHtml}
           ${turnSeat === idx ? '<span class="badge live">TURN</span>' : ''}
+          ${attackTargetBadgeHtml}
           ${focusBtnHtml}
           ${actionPillHtml}
         </div>
@@ -4206,8 +5805,9 @@ function renderPod() {
           <span class="life-val">${seat.life}</span>
           <button type="button" class="life-btn life-inc" ${hasCtrl ? '' : 'disabled'}>+</button>
         </div>
+        ${countersInlineHtml}
         <div class="zone-pills">
-          <span class="pill zone-open" data-seat="${idx}" data-zone="hand">Hand: ${seat.hand.length}${canViewHand(idx) ? '' : ' 🔒'}</span>
+          <span class="pill zone-open" data-seat="${idx}" data-zone="hand">Hand: ${seat.hand.length}${canViewHand(idx) ? '' : ' &#128274;'}</span>
           ${secondHeaderPillHtml}
         </div>
       </div>
@@ -4218,6 +5818,7 @@ function renderPod() {
             <button type="button" class="scroll-nav-btn left lane-scroll-left" aria-label="Scroll Creatures Left">&lsaquo;</button>
             <div class="bf-lane" data-row="creatures" data-seat="${idx}">
               <span class="bf-lane-label">Front &bull; Creatures</span>
+              ${creatureToolsHtml}
             </div>
             <button type="button" class="scroll-nav-btn right lane-scroll-right" aria-label="Scroll Creatures Right">&rsaquo;</button>
           </div>
@@ -4241,12 +5842,12 @@ function renderPod() {
         <div class="field-zone-dock">
           ${topDockPileHtml}
 
-          <div class="zone-pile lib-pile ${seat.playWithTopRevealed ? 'reveal-top' : ''}" data-seat="${idx}" data-zone="library" title="Click to Draw 1 • Right-click for Library Menu">
+          <div class="zone-pile lib-pile ${seat.playWithTopRevealed ? 'reveal-top' : ''}" data-seat="${idx}" data-zone="library" title="${hasCtrl ? 'Click to Draw 1 • Right-click for Library Menu' : 'Right-click for Library options'}">
             ${seat.playWithTopRevealed && topLib
               ? `<img class="zone-pile-bg" src="${topLib.img}" alt="" />`
               : `<div class="lib-card-back"></div>`}
             <div class="zone-pile-info">
-              <span class="zone-pile-title">${seat.playWithTopRevealed ? 'Library (Top)' : (canViewDeck(idx) ? 'Library' : 'Library 🔒')}</span>
+              <span class="zone-pile-title">${seat.playWithTopRevealed ? 'Library (Top)' : (canViewDeck(idx) ? 'Library' : 'Library &#128274;')}</span>
               <span class="zone-pile-count">${seat.library.length}</span>
             </div>
           </div>
@@ -4269,6 +5870,39 @@ function renderPod() {
         </div>
       </div>
     `;
+
+    // Allow clicking glowing opponent header/seat to assign attack target directly
+    if (isAttackTargetCandidate) {
+      const headerEl = el.querySelector('.seat-header');
+      if (headerEl) {
+        headerEl.addEventListener('click', (e) => {
+          if (e.target.closest('button, .pill')) return;
+          e.stopPropagation();
+          assignPendingAttackersToTarget('player', idx, null, seat.name);
+        });
+      }
+    }
+
+    const atkModeBtn = el.querySelector('.is-attack-btn');
+    if (atkModeBtn) {
+      atkModeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleAttackMode(idx);
+      });
+    }
+    const blkModeBtn = el.querySelector('.is-block-btn');
+    if (blkModeBtn) {
+      blkModeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleBlockMode(idx);
+      });
+    }
+    el.querySelectorAll('.open-player-counters').forEach(ctrEl => {
+      ctrEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openPlayerCountersModal(idx);
+      });
+    });
 
     const fBtn = el.querySelector('.focus-btn');
     if (fBtn) {
@@ -4348,8 +5982,8 @@ function renderPod() {
           drawCard(idx, { source: 'library-pile', action: 'drawCard', zone: 'hand', seatIdx: idx });
           return;
         }
-        if (zName === 'sideboard' && !canViewDeck(idx)) {
-          showToast(`🔒 ${seat.name}'s ${zName} is hidden until they grant visibility or temporary control.`);
+        if (zName === 'sideboard' && !canViewSideboard(idx)) {
+          showToast(`\uD83D\uDD12 ${seat.name}'s sideboard is private.`);
           return;
         }
         openZoneModal(idx, zName);
@@ -4418,13 +6052,20 @@ function renderPod() {
     const miscLane = el.querySelector('.bf-lane[data-row="misc"]');
     const landLane = el.querySelector('.bf-lane[data-row="lands"]');
 
+    const creatureCards = [];
+    const miscCards = [];
+    const landCards = [];
+
     seat.battlefield.forEach(card => {
       const row = card.row || classifyBoardRow(card.typeLine, card.name, card.meta);
-      const cardEl = createCardEl(card, idx, 'battlefield', true);
-      if (row === 'creatures') creatureLane.appendChild(cardEl);
-      else if (row === 'lands') landLane.appendChild(cardEl);
-      else miscLane.appendChild(cardEl);
+      if (row === 'creatures') creatureCards.push(card);
+      else if (row === 'lands') landCards.push(card);
+      else miscCards.push(card);
     });
+
+    renderGroupedLaneCards(creatureLane, creatureCards, idx);
+    renderGroupedLaneCards(miscLane, miscCards, idx);
+    renderGroupedLaneCards(landLane, landCards, idx);
   });
   updateTablePanOverlayState();
 }
@@ -4535,14 +6176,65 @@ function createCardEl(card, seatIdx, zone, enableTouchDrag, options = {}) {
   const hasCtrl = canControlSeat(seatIdx);
   const inZoneModal = Boolean(options && options.inZoneModal);
   const onOpenContextMenu = (options && typeof options.onOpenContextMenu === 'function') ? options.onOpenContextMenu : null;
+  const stackGroup = (options && Array.isArray(options.stackGroup)) ? options.stackGroup : null;
+  const stackCount = (options && typeof options.stackCount === 'number') ? options.stackCount : 1;
+
+  const isBf = zone === 'battlefield' && !inZoneModal;
+  const atkMap = (gameState.combat && gameState.combat.attackers) || {};
+  const blkMap = (gameState.combat && gameState.combat.blockers) || {};
+  const atkInfo = isBf ? atkMap[card.id] : null;
+  const blkInfo = isBf ? blkMap[card.id] : null;
+  const blockersOnThis = isBf && atkInfo
+    ? Object.values(blkMap).filter(b => b.attackerCardId === card.id).length
+    : 0;
+  const pwAttackCount = isBf && isPlaneswalkerCard(card)
+    ? Object.values(atkMap).filter(a => a.targetType === 'planeswalker' && a.targetCardId === card.id).length
+    : 0;
+
+  const isPendingCombat = isBf && (
+    combatUiState.pendingAttackerCardId === card.id ||
+    (Array.isArray(combatUiState.pendingAttackerCardIds) && combatUiState.pendingAttackerCardIds.includes(card.id)) ||
+    combatUiState.pendingBlockerCardId === card.id
+  );
+  const isValidPwTarget = isBf && combatUiState.mode === 'attack-target' && isPlaneswalkerCard(card) && seatIdx !== combatUiState.pendingAttackerSeatIdx;
+  const isValidBlockTarget = isBf && combatUiState.mode === 'block-assign' && Boolean(atkInfo) && atkInfo.targetSeat === combatUiState.pendingBlockerSeatIdx;
+
   const div = document.createElement('div');
   div.className = 'card'
     + (card.tapped ? ' tapped' : '')
     + (card.isCommander ? ' commander-badge' : '')
-    + (!hasCtrl ? ' read-only-card' : '');
+    + (isTokenCard(card) ? ' token-card' : '')
+    + (!hasCtrl ? ' read-only-card' : '')
+    + (atkInfo ? ' is-attacking' : '')
+    + (blkInfo ? ' is-blocking' : '')
+    + (pwAttackCount > 0 ? ' is-attacked-pw' : '')
+    + (isPendingCombat ? ' is-combat-pending' : '')
+    + ((isValidPwTarget || isValidBlockTarget) ? ' is-valid-combat-target' : '');
   div.draggable = hasCtrl && !inZoneModal;
-  div.innerHTML = `<img src="${card.img}" alt="${card.name}" />` +
-    (card.counters > 0 ? `<div class="card-counters"><span class="counter-chip">+${card.counters}</span></div>` : '');
+
+  const counterEntries = getCardCounterEntries(card);
+  const countersHtml = counterEntries.length
+    ? `<div class="card-counters">${counterEntries.map(e => `<span class="counter-chip ${e.cls}" title="${escapeHtmlStr(e.key)}: ${e.count}">${escapeHtmlStr(e.label)}</span>`).join('')}</div>`
+    : '';
+  const stackBadgeHtml = stackCount > 1
+    ? `<span class="stack-count-badge" title="${stackCount} copies in this stack">&times;${stackCount}</span>`
+    : '';
+
+  let combatBadgesHtml = '';
+  if (atkInfo) {
+    combatBadgesHtml += `<span class="combat-card-badge atk" title="Attacking ${escapeHtmlStr(atkInfo.targetName)}">&#9876;&#65039; &rarr; ${escapeHtmlStr(atkInfo.targetName)}</span>`;
+    if (blockersOnThis > 0) {
+      combatBadgesHtml += `<span class="combat-card-badge blocked-tag" title="Blocked by ${blockersOnThis} creature(s)">&#128737;&#65039; Blk (${blockersOnThis})</span>`;
+    }
+  } else if (blkInfo) {
+    const atkCard = findBattlefieldCard(blkInfo.attackerSeat, blkInfo.attackerCardId);
+    const atkName = atkCard ? atkCard.name : 'Attacker';
+    combatBadgesHtml += `<span class="combat-card-badge blk" title="Blocking ${escapeHtmlStr(atkName)}">&#128737;&#65039; &rarr; ${escapeHtmlStr(atkName)}</span>`;
+  } else if (pwAttackCount > 0) {
+    combatBadgesHtml += `<span class="combat-card-badge pw-target" title="Attacked by ${pwAttackCount} creature(s)">&#127919; Atk (${pwAttackCount})</span>`;
+  }
+
+  div.innerHTML = `<img src="${card.img}" alt="${escapeHtmlStr(card.name)}" />${stackBadgeHtml}${combatBadgesHtml}${countersHtml}`;
 
   if (hasCtrl && !inZoneModal) {
     div.addEventListener('dragstart', () => {
@@ -4593,9 +6285,30 @@ function createCardEl(card, seatIdx, zone, enableTouchDrag, options = {}) {
       onOpenContextMenu(px, py, div);
       return;
     }
+    // Combat target / blocker assignment clicks work on opponent cards too!
+    if (isValidPwTarget) {
+      const pwOwner = gameState.seats[seatIdx];
+      const tName = `${card.name} (${pwOwner ? pwOwner.name : 'S' + (seatIdx + 1)})`;
+      assignPendingAttackersToTarget('planeswalker', seatIdx, card.id, tName);
+      return;
+    }
+    if (isValidBlockTarget) {
+      assignBlockerToAttacker(combatUiState.pendingBlockerSeatIdx, combatUiState.pendingBlockerCardId, card.id);
+      return;
+    }
     if (!hasCtrl) {
       openCardZoom(card.img);
       return;
+    }
+    if (isBf && isCreatureCard(card)) {
+      if ((combatUiState.mode === 'attack-select' || combatUiState.mode === 'attack-target') && combatUiState.seatIdx === seatIdx) {
+        handleCreatureAttackClick(seatIdx, card);
+        return;
+      }
+      if ((combatUiState.mode === 'block-select' || combatUiState.mode === 'block-assign') && combatUiState.seatIdx === seatIdx) {
+        handleCreatureBlockClick(seatIdx, card);
+        return;
+      }
     }
     if (zone === 'hand') {
       moveCard(seatIdx, 'hand', card.id, 'battlefield');
@@ -4604,7 +6317,7 @@ function createCardEl(card, seatIdx, zone, enableTouchDrag, options = {}) {
     } else if (zone === 'commandZone') {
       moveCard(seatIdx, 'commandZone', card.id, 'battlefield');
     } else {
-      openContextMenu(e.clientX || window.innerWidth / 2, e.clientY || window.innerHeight / 2, seatIdx, zone, card);
+      openContextMenu(e.clientX || window.innerWidth / 2, e.clientY || window.innerHeight / 2, seatIdx, zone, card, stackGroup);
     }
   });
 
@@ -4617,7 +6330,7 @@ function createCardEl(card, seatIdx, zone, enableTouchDrag, options = {}) {
       onOpenContextMenu(e.clientX, e.clientY, div);
       return;
     }
-    openContextMenu(e.clientX, e.clientY, seatIdx, zone, card);
+    openContextMenu(e.clientX, e.clientY, seatIdx, zone, card, stackGroup);
   });
   return div;
 }
@@ -5011,9 +6724,9 @@ function openLibrarySearchZoneMenu(anchorEl) {
       });
     } else if (hasCtrl) {
       items.push({
-        label: 'Scry / Look at Top 3',
+        label: 'Scry / Surveil Top 3',
         meta: 'Top 3',
-        fn: () => openZoneModal(seatIdx, 'library', 3)
+        fn: () => { closeModal('zoneModal'); openScrySurveilModal(seatIdx, 3); }
       });
     }
     items.push({
@@ -5129,7 +6842,83 @@ function openLibrarySearchZoneMenu(anchorEl) {
   });
 }
 
-function openContextMenu(x, y, seatIdx, zone, card) {
+function assignPendingAttackersToTarget(targetType, targetSeat, targetCardId, targetName) {
+  const seatIdx = combatUiState.pendingAttackerSeatIdx;
+  if (!assertSeatControl(seatIdx)) return;
+  const ids = (Array.isArray(combatUiState.pendingAttackerCardIds) && combatUiState.pendingAttackerCardIds.length)
+    ? combatUiState.pendingAttackerCardIds
+    : (combatUiState.pendingAttackerCardId ? [combatUiState.pendingAttackerCardId] : []);
+  if (!ids.length) return;
+
+  gameState.combat = normalizeCombatState(gameState.combat);
+  const names = [];
+  ids.forEach(cid => {
+    const c = findBattlefieldCard(seatIdx, cid);
+    if (!c) return;
+    gameState.combat.attackers[cid] = {
+      attackerSeat: seatIdx,
+      targetType: targetType === 'planeswalker' ? 'planeswalker' : 'player',
+      targetSeat: Number.isInteger(targetSeat) ? targetSeat : null,
+      targetCardId: targetCardId || null,
+      targetName: String(targetName || 'Opponent')
+    };
+    c.tapped = true;
+    names.push(c.name);
+  });
+  if ((gameState.phaseIdx || 0) < 5 && (!isMultiplayerLockedMode() || canControlSeat(turnSeat))) {
+    gameState.phaseIdx = 5;
+  }
+  combatUiState = {
+    mode: 'attack-select',
+    seatIdx,
+    pendingAttackerCardId: null,
+    pendingAttackerCardIds: null,
+    pendingAttackerSeatIdx: null,
+    pendingBlockerCardId: null,
+    pendingBlockerSeatIdx: null
+  };
+  applyModeChrome();
+  renderAll();
+  broadcastState({ source: 'combat', action: 'declareAttacker', seatIdx });
+  if (names.length === 1) {
+    recordTableAction(`declared ${names[0]} attacking ${targetName}`, 'play');
+  } else if (names.length > 1) {
+    recordTableAction(`declared ${names.length}x ${names[0]} attacking ${targetName}`, 'play');
+  }
+}
+
+function attackWithCardGroup(seatIdx, group) {
+  if (!assertSeatControl(seatIdx) || !Array.isArray(group) || !group.length) return;
+  const targets = getValidAttackTargets(seatIdx);
+  if (!targets.length) {
+    showToast('No valid attack targets available.');
+    return;
+  }
+  combatUiState = {
+    mode: 'attack-target',
+    seatIdx,
+    pendingAttackerCardId: group[0].id,
+    pendingAttackerCardIds: group.map(c => c.id),
+    pendingAttackerSeatIdx: seatIdx,
+    pendingBlockerCardId: null,
+    pendingBlockerSeatIdx: null
+  };
+  if (targets.length === 1) {
+    const t = targets[0];
+    assignPendingAttackersToTarget(t.targetType, t.targetSeat, t.targetCardId, t.targetName);
+    return;
+  }
+  renderAll();
+}
+
+function setStackTappedState(seatIdx, group, tapped) {
+  if (!assertSeatControl(seatIdx) || !Array.isArray(group) || !group.length) return;
+  group.forEach(c => { c.tapped = Boolean(tapped); });
+  renderAll();
+  broadcastState({ source: 'stack', action: tapped ? 'tapStack' : 'untapStack', seatIdx });
+}
+
+function openContextMenu(x, y, seatIdx, zone, card, stackGroup = null) {
   if (isSpectatorMode()) return;
   hidePreview();
   closeLibrarySearchContextMenu(false);
@@ -5150,10 +6939,50 @@ function openContextMenu(x, y, seatIdx, zone, card) {
     });
   } else {
     items.push({ sep: true });
+    const isToken = isTokenCard(card);
     if (zone === 'battlefield') {
+      const atkInfo = gameState.combat && gameState.combat.attackers && gameState.combat.attackers[card.id];
+      const blkInfo = gameState.combat && gameState.combat.blockers && gameState.combat.blockers[card.id];
+      const incoming = getIncomingAttackersForSeat(seatIdx);
+      const groupCount = Array.isArray(stackGroup) ? stackGroup.length : 1;
+
+      if (isCreatureCard(card)) {
+        if (atkInfo) {
+          items.push({ label: '\u21A9 Remove From Attack', fn: () => removeAttacker(card.id, true) });
+        } else {
+          items.push({ label: '\u2694\uFE0F Attack With Creature', fn: () => handleCreatureAttackClick(seatIdx, card) });
+          if (groupCount > 1) {
+            items.push({ label: `\u2694\uFE0F Attack With All ${groupCount}`, fn: () => attackWithCardGroup(seatIdx, stackGroup) });
+          }
+        }
+        if (blkInfo) {
+          items.push({ label: '\u21A9 Remove Blocker', fn: () => removeBlocker(card.id, true) });
+        } else if (incoming.length > 0) {
+          items.push({ label: '\uD83D\uDEE1\uFE0F Block Attacker...', fn: () => handleCreatureBlockClick(seatIdx, card) });
+        }
+        items.push({ sep: true });
+      }
+
       items.push({ label: card.tapped ? 'Untap' : 'Tap', fn: () => toggleTap(seatIdx, card.id) });
-      items.push({ label: '+1 Counter', fn: () => adjustCounters(seatIdx, card.id, 1) });
-      items.push({ label: '-1 Counter', fn: () => adjustCounters(seatIdx, card.id, -1) });
+      if (groupCount > 1) {
+        items.push({ label: card.tapped ? `Untap All ${groupCount}` : `Tap All ${groupCount}`, fn: () => setStackTappedState(seatIdx, stackGroup, !card.tapped) });
+      }
+      items.push({ label: '+1/+1 Counter', fn: () => adjustCounters(seatIdx, card.id, 1) });
+      items.push({ label: 'Remove +1/+1 Counter', fn: () => adjustCounters(seatIdx, card.id, -1) });
+      items.push({ label: '\u26A1 All Counters (Loyalty, -1/-1, Charge...)', fn: () => openCardCountersModal(seatIdx, card.id) });
+
+      if (isToken) {
+        const seat = gameState.seats[seatIdx];
+        const key = card.name.trim().toLowerCase();
+        const totalMatching = seat ? seat.battlefield.filter(c => isTokenCard(c) && c.name.trim().toLowerCase() === key).length : 1;
+        items.push({ sep: true });
+        items.push({ label: '\uD83D\uDD22 Set Token Count...', fn: () => openSetTokenCountModal(seatIdx, card) });
+        items.push({ label: '\uD83D\uDDD1\uFE0F Delete Token', fn: () => deleteToken(seatIdx, zone, card.id) });
+        if (totalMatching > 1) {
+          items.push({ label: `\uD83D\uDDD1\uFE0F Delete All ${totalMatching} "${card.name}" Tokens`, fn: () => deleteAllMatchingTokens(seatIdx, card.name) });
+        }
+      }
+
       items.push({ sep: true });
       items.push({ label: 'Move to Front (Creatures)', fn: () => setCardBoardRow(seatIdx, card.id, 'creatures') });
       items.push({ label: 'Move to Misc (Art/Ench)', fn: () => setCardBoardRow(seatIdx, card.id, 'misc') });
@@ -5165,6 +6994,9 @@ function openContextMenu(x, y, seatIdx, zone, card) {
       items.push({ label: 'Play Direct to Front (Creatures)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'creatures') });
       items.push({ label: 'Play Direct to Misc (Art/Ench)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'misc') });
       items.push({ label: 'Play Direct to Bottom (Lands)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'lands') });
+      if (isToken) {
+        items.push({ label: '\uD83D\uDDD1\uFE0F Delete Token', fn: () => deleteToken(seatIdx, zone, card.id) });
+      }
       items.push({ sep: true });
     }
 
@@ -5180,7 +7012,7 @@ function openContextMenu(x, y, seatIdx, zone, card) {
     items.push({ label: 'Put on Top of Library', fn: () => moveCard(seatIdx, zone, card.id, 'libraryTop') });
     items.push({ label: 'Put on Bottom of Library', fn: () => moveCard(seatIdx, zone, card.id, 'libraryBottom') });
     items.push({ label: 'Retry Scryfall Fetch', fn: async () => {
-      const meta = card.meta === 'Token'
+      const meta = isToken
         ? await fetchScryfallTokenArt(card.name)
         : (await fetchScryfallMetadata([card.name]))[card.name.toLowerCase()];
       if (meta) {
@@ -5193,7 +7025,7 @@ function openContextMenu(x, y, seatIdx, zone, card) {
     }});
   }
 
-  menu.innerHTML = `<div class="ctx-title"><span>${card.name}</span><span style="cursor:pointer;padding:0 4px;" id="ctxCloseBtn">&times;</span></div>`;
+  menu.innerHTML = `<div class="ctx-title"><span>${escapeHtmlStr(card.name)}</span><span style="cursor:pointer;padding:0 4px;" id="ctxCloseBtn">&times;</span></div>`;
   menu.querySelector('#ctxCloseBtn').addEventListener('click', (e) => {
     e.stopPropagation();
     menu.style.display = 'none';
@@ -5341,6 +7173,17 @@ function closeModal(id) {
   const wasOpen = Boolean(el && el.style.display !== 'none');
   if (el) el.style.display = 'none';
 
+  if (id === 'scrySurveilModal' && wasOpen) {
+    hidePreview();
+    if (lastLocalZoneActivityDesc) {
+      const doneDesc = lastLocalZoneActivityDesc;
+      lastLocalZoneActivityDesc = '';
+      lastLocalZoneWasPrivate = false;
+      setMyActivityStatus('');
+      recordTableAction(`cancelled ${doneDesc}`, 'inspect');
+    }
+  }
+
   if (id === 'zoneModal') {
     closeLibrarySearchContextMenu(false);
     const shouldAutoShuffle = wasOpen
@@ -5383,15 +7226,25 @@ function openZoneModal(seatIdx, zone, limitTopN) {
   if (isSpectatorMode() && (zone === 'library' || zone === 'hand' || zone === 'sideboard')) {
     return;
   }
-  if ((zone === 'library' || zone === 'sideboard') && !canViewDeck(seatIdx)) {
-    showToast(`🔒 ${gameState.seats[seatIdx].name}'s ${zone} is private unless they grant visibility or temporary control.`);
+  if (zone === 'library' && !canViewDeck(seatIdx)) {
+    showToast(`\uD83D\uDD12 ${gameState.seats[seatIdx].name}'s library is private unless they grant visibility or temporary control.`);
+    return;
+  }
+  if (zone === 'sideboard' && !canViewSideboard(seatIdx)) {
+    showToast(`\uD83D\uDD12 ${gameState.seats[seatIdx].name}'s sideboard is private.`);
     return;
   }
   if (zone === 'hand' && !canViewHand(seatIdx)) {
     showToast(`🔒 ${gameState.seats[seatIdx].name}'s hand is private unless they reveal it.`);
     return;
   }
-  currentZoneModal = { seatIdx, zone, limit: limitTopN || null };
+  const libArr = (gameState.seats[seatIdx] && Array.isArray(gameState.seats[seatIdx].library))
+    ? gameState.seats[seatIdx].library
+    : [];
+  const snapshotIds = (zone === 'library' && limitTopN)
+    ? libArr.slice(-limitTopN).reverse().map(c => c.id)
+    : null;
+  currentZoneModal = { seatIdx, zone, limit: limitTopN || null, snapshotIds };
   document.getElementById('zoneFilterInput').value = '';
   const hasCtrl = canControlSeat(seatIdx);
   document.getElementById('btnZoneShuffle').style.display = (zone === 'library' && hasCtrl) ? 'inline-block' : 'none';
@@ -5429,7 +7282,7 @@ function openZoneModal(seatIdx, zone, limitTopN) {
 
 function renderZoneModalList() {
   const fmt = getFmt();
-  const { seatIdx, zone, limit } = currentZoneModal;
+  const { seatIdx, zone, limit, snapshotIds } = currentZoneModal;
   const seat = gameState.seats[seatIdx];
   const filter = document.getElementById('zoneFilterInput').value.trim().toLowerCase();
   const labelMap = {
@@ -5441,13 +7294,21 @@ function renderZoneModalList() {
     exile: 'Exile'
   };
   const zoneArr = seat[zone] || [];
-  document.getElementById('zoneModalTitle').textContent = `${seat.name} — ${labelMap[zone] || zone.toUpperCase()} (${zoneArr.length})${isSpectatorMode() ? ' • Spectator View' : ''}`;
+  const orderedCards = zone === 'library' ? [...zoneArr].reverse() : [...zoneArr];
+  let entries = orderedCards.map((card, i) => ({ card, deckPosition: i + 1 }));
+  if (zone === 'library' && Array.isArray(snapshotIds)) {
+    const snapSet = new Set(snapshotIds);
+    entries = entries.filter(({ card }) => snapSet.has(card.id));
+  } else if (limit) {
+    entries = entries.slice(0, limit);
+  }
+  const visibleTotal = entries.length;
+  document.getElementById('zoneModalTitle').textContent = (zone === 'library' && limit)
+    ? `${seat.name} — ${labelMap.library} (${visibleTotal} remaining)${isSpectatorMode() ? ' • Spectator View' : ''}`
+    : `${seat.name} — ${labelMap[zone] || zone.toUpperCase()} (${zoneArr.length})${isSpectatorMode() ? ' • Spectator View' : ''}`;
   const list = document.getElementById('zoneModalList');
   list.innerHTML = '';
 
-  const orderedCards = zone === 'library' ? [...zoneArr].reverse() : [...zoneArr];
-  let entries = orderedCards.map((card, i) => ({ card, deckPosition: i + 1 }));
-  if (limit) entries = entries.slice(0, limit);
   if (filter) {
     entries = entries.filter(({ card }) =>
       card.name.toLowerCase().includes(filter) || (card.typeLine || '').toLowerCase().includes(filter)
@@ -5455,7 +7316,9 @@ function renderZoneModalList() {
   }
 
   if (!entries.length) {
-    list.innerHTML = '<span style="color:var(--muted); font-size:13px;">No cards in this view.</span>';
+    list.innerHTML = (zone === 'library' && limit && !filter)
+      ? `<span style="color:var(--muted); font-size:13px;">All cards from this Top ${limit} view have been moved. Close this window to return to the table.</span>`
+      : '<span style="color:var(--muted); font-size:13px;">No cards in this view.</span>';
     return;
   }
 
@@ -5487,11 +7350,18 @@ function renderZoneModalList() {
       openThisCardMenu(e.clientX, e.clientY, wrap);
     });
 
-    if (isSpectatorMode()) {
+    const hasCtrl = canControlSeat(seatIdx);
+    if (isSpectatorMode() || !hasCtrl) {
       const nameSpan = document.createElement('div');
-      nameSpan.style.cssText = 'font-size:12px; font-weight:700; color:var(--text); padding-left:6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
+      nameSpan.style.cssText = 'font-size:12px; font-weight:700; color:var(--text); padding-left:6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; min-width:0;';
       nameSpan.textContent = c.name;
       wrap.appendChild(nameSpan);
+      const zBtn = document.createElement('button');
+      zBtn.type = 'button';
+      zBtn.className = 'pill';
+      zBtn.textContent = 'Zoom';
+      zBtn.addEventListener('click', (e) => { e.stopPropagation(); openCardZoom(c.img); });
+      wrap.appendChild(zBtn);
       list.appendChild(wrap);
       return;
     }
@@ -5534,6 +7404,9 @@ function renderZoneModalList() {
     if (fmt.hasCommander && c.isCommander && zone !== 'commandZone') {
       actions.appendChild(mkBtn('Cmd', () => moveCard(seatIdx, zone, c.id, 'commandZone', null, quickMeta('toCommandZone', 'commandZone'))));
     }
+    if (isTokenCard(c)) {
+      actions.appendChild(mkBtn('Del', () => deleteToken(seatIdx, zone, c.id)));
+    }
     actions.appendChild(mkBtn('Zoom', () => openCardZoom(c.img)));
 
     const menuBtn = document.createElement('button');
@@ -5566,14 +7439,15 @@ function openCmdDamageModal() {
   const grid = document.getElementById('cmdDmgGrid');
   grid.innerHTML = '';
   gameState.seats.slice(0, fmt.maxSeats).forEach((target, tIdx) => {
+    const canEdit = canControlSeat(tIdx);
     const row = document.createElement('div');
     row.style.cssText = 'background:var(--panel-alt); padding:10px; border-radius:8px; border:1px solid var(--border);';
-    let html = `<strong>${target.name}</strong> took commander damage from:<div style="display:flex; gap:8px; margin-top:6px; flex-wrap:wrap;">`;
+    let html = `<strong>${escapeHtmlStr(target.name)}</strong>${canEdit ? '' : ' <span style="color:var(--muted);font-size:11px;">(View Only)</span>'} took commander damage from:<div style="display:flex; gap:8px; margin-top:6px; flex-wrap:wrap;">`;
     gameState.seats.slice(0, fmt.maxSeats).forEach((src, sIdx) => {
       if (sIdx === tIdx) return;
-      html += `<span class="pill">${src.name}: <strong>${target.cmdDamage[sIdx]}</strong>
-        <button type="button" class="life-btn cmd-inc" data-t="${tIdx}" data-s="${sIdx}">+</button>
-        <button type="button" class="life-btn cmd-dec" data-t="${tIdx}" data-s="${sIdx}">-</button>
+      html += `<span class="pill">${escapeHtmlStr(src.name)}: <strong>${target.cmdDamage[sIdx]}</strong>
+        <button type="button" class="life-btn cmd-inc" data-t="${tIdx}" data-s="${sIdx}" ${canEdit ? '' : 'disabled'}>+</button>
+        <button type="button" class="life-btn cmd-dec" data-t="${tIdx}" data-s="${sIdx}" ${canEdit ? '' : 'disabled'}>-</button>
       </span>`;
     });
     html += '</div>';
@@ -5643,9 +7517,14 @@ function applySyncCode() {
       s.deckViewers = s.deckViewers || [];
       s.sideboard = s.sideboard || [];
       s.manaPool = normalizeManaPool(s.manaPool);
+      s.playerCounters = normalizePlayerCounters(s.playerCounters);
+      s.monarch = Boolean(s.monarch);
+      s.initiative = Boolean(s.initiative);
       if (s.controlledBy === undefined) s.controlledBy = null;
       if (s.ownerId === localClientId) mySeat = i;
     });
+    parsed.phaseIdx = Number.isInteger(parsed.phaseIdx) ? parsed.phaseIdx : 0;
+    parsed.combat = normalizeCombatState(parsed.combat);
     gameState = parsed;
     closeModal('syncModal');
     applyModeChrome();
@@ -5658,8 +7537,13 @@ function applySyncCode() {
 
 function switchViewingSeat(idx) {
   if (roomMode === 'FISHBOWL') return;
+  if (isMultiplayerLockedMode() && !canViewHand(idx)) {
+    const seat = gameState.seats && gameState.seats[idx];
+    showToast(`\uD83D\uDD12 ${seat ? seat.name : 'That seat'}'s hand is hidden unless they reveal it or grant temporary control.`);
+    return;
+  }
   activeSeat = idx;
-  if (focusedSeat !== null) focusedSeat = idx;
+  if (!isMultiplayerLockedMode() && focusedSeat !== null) focusedSeat = idx;
   renderAll();
 }
 
@@ -5693,6 +7577,9 @@ function resetTable() {
     confirmClass: 'danger',
     onConfirm: () => {
       gameState.seats = gameState.seats.map((s, i) => createDefaultSeat(i, s.name));
+      gameState.phaseIdx = 0;
+      gameState.combat = createEmptyCombatState();
+      resetCombatUiState();
       turnSeat = 0;
       turnCount = 1;
       applyModeChrome();
@@ -5777,15 +7664,27 @@ function wireControls() {
     closeTableSettingsMenu(false);
     openImportModal();
   });
-  bind('btnDrawTop', () => drawCard(activeSeat));
-  bind('btnUntapTop', () => untapAll(activeSeat));
-  bind('btnNextTurn', () => nextTurn());
+  bind('btnDrawTop', () => drawCard(getActionSeat()));
+  bind('btnUntapTop', () => untapAll(getActionSeat()));
+  bind('btnNextTurn', () => passTurn());
+  bind('btnNextPhase', () => advanceGamePhase());
+  bind('btnCleanupCombat', () => clearCombatTargets(true, false));
+  document.querySelectorAll('#phaseStepsTrack .phase-step-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const pIdx = parseInt(btn.getAttribute('data-phase'), 10);
+      if (Number.isInteger(pIdx)) setGamePhase(pIdx);
+    });
+  });
   bind('btnPermissions', () => {
     closeTableSettingsMenu(false);
     openPermissionsModal();
   });
-  bind('btnCreateToken', () => createToken(activeSeat));
-  bind('btnScryTop', () => scryTopCards());
+  bind('btnCreateToken', () => createToken(getActionSeat()));
+  bind('btnScryTop', () => {
+    const target = getActionSeat();
+    if (!assertSeatControl(target)) return;
+    lookAtTopXCards(target, 3, 'scry');
+  });
   const rollDiceBtn = document.getElementById('btnRollDice');
   if (rollDiceBtn) {
     let dicePressTimer = null;
@@ -5955,7 +7854,7 @@ function wireControls() {
     }
     return true;
   });
-  ['lookTopXModal', 'tokenModal', 'diceModal', 'importModal', 'permModal', 'cmdDmgModal', 'syncModal'].forEach(id => {
+  ['lookTopXModal', 'scrySurveilModal', 'tokenModal', 'setTokenCountModal', 'playerCountersModal', 'cardCountersModal', 'diceModal', 'importModal', 'permModal', 'cmdDmgModal', 'syncModal'].forEach(id => {
     bindModalBackdropClose(id);
   });
   bindModalBackdropClose('appConfirmModal', () => { appConfirmCallback = null; });
@@ -5989,6 +7888,7 @@ function wireControls() {
     lookTopInput.dispatchEvent(new Event('input'));
   });
   bind('btnLookTopConfirm', () => confirmLookTopX());
+  bind('btnApplyScrySurveil', () => applyScrySurveil());
   document.querySelectorAll('.look-top-preset-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const count = parseInt(btn.getAttribute('data-top-count'), 10) || 1;
@@ -5996,8 +7896,39 @@ function wireControls() {
     });
   });
 
+  const tokenSearchInput = document.getElementById('tokenSearchInput');
+  if (tokenSearchInput) {
+    tokenSearchInput.addEventListener('input', () => {
+      clearTimeout(tokenSearchState.debounceTimer);
+      const q = tokenSearchInput.value.trim();
+      if (!q) {
+        searchScryfallTokens('');
+        return;
+      }
+      tokenSearchState.debounceTimer = setTimeout(() => searchScryfallTokens(q), 340);
+    });
+    tokenSearchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        clearTimeout(tokenSearchState.debounceTimer);
+        searchScryfallTokens(tokenSearchInput.value);
+      }
+    });
+  }
+  bind('btnSearchTokens', () => {
+    clearTimeout(tokenSearchState.debounceTimer);
+    searchScryfallTokens(tokenSearchInput ? tokenSearchInput.value : '');
+  });
+
   const tokenNameInput = document.getElementById('tokenNameInput');
   const tokenQtyInput = document.getElementById('tokenQtyInput');
+  if (tokenNameInput) {
+    tokenNameInput.addEventListener('input', () => {
+      if (tokenSearchState.selected && tokenSearchState.selected.displayName !== tokenNameInput.value.trim()) {
+        tokenSearchState.selected = null;
+      }
+    });
+  }
   [tokenNameInput, tokenQtyInput].forEach(inp => {
     if (!inp) return;
     inp.addEventListener('keydown', (e) => {
@@ -6011,10 +7942,64 @@ function wireControls() {
   document.querySelectorAll('.token-preset-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const tName = btn.getAttribute('data-token-name') || '';
+      tokenSearchState.selected = null;
       if (tokenNameInput) tokenNameInput.value = tName;
       submitTokenCreation(tName);
     });
   });
+
+  /* Set Token Count Modal Wiring */
+  const setTokenCountInp = document.getElementById('setTokenCountInput');
+  if (setTokenCountInp) {
+    setTokenCountInp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        applySetTokenCount();
+      }
+    });
+  }
+  bind('btnTokenCountDec', () => {
+    if (!setTokenCountInp) return;
+    const cur = parseInt(setTokenCountInp.value, 10) || 0;
+    setTokenCountInp.value = String(Math.max(0, cur - 1));
+  });
+  bind('btnTokenCountInc', () => {
+    if (!setTokenCountInp) return;
+    const cur = parseInt(setTokenCountInp.value, 10) || 0;
+    setTokenCountInp.value = String(Math.min(999, cur + 1));
+  });
+  document.querySelectorAll('.token-count-delta-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!setTokenCountInp) return;
+      const cur = parseInt(setTokenCountInp.value, 10) || 0;
+      const d = parseInt(btn.getAttribute('data-delta'), 10) || 0;
+      setTokenCountInp.value = String(Math.max(0, Math.min(999, cur + d)));
+    });
+  });
+  document.querySelectorAll('.token-count-set-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!setTokenCountInp) return;
+      const v = parseInt(btn.getAttribute('data-val'), 10) || 0;
+      setTokenCountInp.value = String(Math.max(0, Math.min(999, v)));
+    });
+  });
+  bind('btnSetTokenCountConfirm', () => applySetTokenCount());
+
+  /* Player Counters & Card Counters Modals Wiring */
+  bind('btnAddCustomPlayerCounter', () => addCustomPlayerCounter());
+  const customPcInp = document.getElementById('customPlayerCounterInput');
+  if (customPcInp) {
+    customPcInp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); addCustomPlayerCounter(); }
+    });
+  }
+  bind('btnAddCustomCardCounter', () => addCustomCardCounter());
+  const customCcInp = document.getElementById('customCardCounterInput');
+  if (customCcInp) {
+    customCcInp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); addCustomCardCounter(); }
+    });
+  }
 
   bind('btnAppConfirmOk', () => {
     const cb = appConfirmCallback;
@@ -6154,6 +8139,10 @@ if (document.readyState === 'loading') {
 }
 
 const ESCAPE_MODAL_ORDER = [
+  'setTokenCountModal',
+  'cardCountersModal',
+  'playerCountersModal',
+  'scrySurveilModal',
   'diceModal',
   'appConfirmModal',
   'tokenModal',
@@ -6216,12 +8205,18 @@ document.addEventListener('keydown', (e) => {
     }
   }
 
+  if (e.key === 'Escape' && combatUiState.mode !== 'idle') {
+    e.preventDefault();
+    resetCombatUiState();
+    renderAll();
+    return;
+  }
   if (isSpectatorMode()) return;
   if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
   const fmt = getFmt();
-  if (e.key.toLowerCase() === 'd') drawCard(activeSeat);
-  if (e.key.toLowerCase() === 'u') untapAll(activeSeat);
-  if (e.key.toLowerCase() === 'f') openZoneModal(activeSeat, 'library');
+  if (e.key.toLowerCase() === 'd') drawCard(getActionSeat());
+  if (e.key.toLowerCase() === 'u') untapAll(getActionSeat());
+  if (e.key.toLowerCase() === 'f') openZoneModal(getActionSeat(), 'library');
   if (e.key === 'Escape' && roomMode !== 'FISHBOWL') {
     setBoardFocus(null);
   }

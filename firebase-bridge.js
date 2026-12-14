@@ -23,6 +23,8 @@ export const FIREBASE_FORMAT_RULES = {
 
 export const CARD_ZONES = ['library', 'hand', 'battlefield', 'graveyard', 'exile', 'commandZone', 'sideboard'];
 export const MANA_TYPES = ['W', 'U', 'B', 'R', 'G', 'C'];
+export const DEFAULT_PLAYER_COUNTERS = ['poison', 'energy', 'experience', 'rad', 'storm', 'tickets'];
+export const TURN_PHASE_COUNT = 12;
 
 const MAX_ACTIVITY_EVENTS = 50;
 
@@ -67,19 +69,100 @@ function sanitizeManaPoolForFirebase(pool) {
   return clean;
 }
 
+function sanitizeFirebaseKey(rawKey) {
+  return String(rawKey || '').trim().replace(/[.#$\[\]\/]/g, '').slice(0, 40);
+}
+
+function sanitizeCounterMapForFirebase(rawMap) {
+  const out = {};
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return out;
+  Object.entries(rawMap).forEach(([k, v]) => {
+    const cleanKey = sanitizeFirebaseKey(k);
+    const n = Number(v);
+    if (cleanKey && Number.isFinite(n) && Math.trunc(n) > 0) {
+      out[cleanKey] = Math.trunc(n);
+    }
+  });
+  return out;
+}
+
+function sanitizePlayerCountersForFirebase(rawCounters) {
+  const out = {};
+  DEFAULT_PLAYER_COUNTERS.forEach(k => { out[k] = 0; });
+  if (!rawCounters || typeof rawCounters !== 'object' || Array.isArray(rawCounters)) return out;
+  Object.entries(rawCounters).forEach(([k, v]) => {
+    const cleanKey = sanitizeFirebaseKey(k);
+    const n = Number(v);
+    if (!cleanKey || !Number.isFinite(n)) return;
+    const val = Math.max(0, Math.trunc(n));
+    if (DEFAULT_PLAYER_COUNTERS.includes(cleanKey) || val > 0) {
+      out[cleanKey] = val;
+    }
+  });
+  return out;
+}
+
+function sanitizeCombatForFirebase(rawCombat, rules) {
+  const clean = { attackers: {}, blockers: {} };
+  if (!rawCombat || typeof rawCombat !== 'object') return clean;
+
+  if (rawCombat.attackers && typeof rawCombat.attackers === 'object') {
+    Object.entries(rawCombat.attackers).forEach(([cardId, entry]) => {
+      const cleanId = sanitizeFirebaseKey(cardId);
+      if (!cleanId || !entry || typeof entry !== 'object') return;
+      const attackerSeat = Number(entry.attackerSeat);
+      const targetSeat = Number(entry.targetSeat);
+      if (!Number.isInteger(attackerSeat) || attackerSeat < 0 || attackerSeat >= rules.maxSeats) return;
+      const targetType = entry.targetType === 'planeswalker' ? 'planeswalker' : 'player';
+      const validTargetSeat = (Number.isInteger(targetSeat) && targetSeat >= 0 && targetSeat < rules.maxSeats) ? targetSeat : null;
+      clean.attackers[cleanId] = {
+        attackerSeat,
+        targetType,
+        targetSeat: validTargetSeat,
+        targetCardId: entry.targetCardId ? sanitizeFirebaseKey(entry.targetCardId) : null,
+        targetName: String(entry.targetName || (validTargetSeat !== null ? `Seat ${validTargetSeat + 1}` : 'Opponent')).slice(0, 60)
+      };
+    });
+  }
+
+  if (rawCombat.blockers && typeof rawCombat.blockers === 'object') {
+    Object.entries(rawCombat.blockers).forEach(([blockerCardId, entry]) => {
+      const cleanBlockerId = sanitizeFirebaseKey(blockerCardId);
+      if (!cleanBlockerId || !entry || typeof entry !== 'object') return;
+      const blockerSeat = Number(entry.blockerSeat);
+      const attackerSeat = Number(entry.attackerSeat);
+      const attackerCardId = sanitizeFirebaseKey(entry.attackerCardId);
+      if (!attackerCardId) return;
+      if (!Number.isInteger(blockerSeat) || blockerSeat < 0 || blockerSeat >= rules.maxSeats) return;
+      if (!Number.isInteger(attackerSeat) || attackerSeat < 0 || attackerSeat >= rules.maxSeats) return;
+      clean.blockers[cleanBlockerId] = {
+        blockerSeat,
+        attackerCardId,
+        attackerSeat
+      };
+    });
+  }
+
+  return clean;
+}
+
 function sanitizeCardForFirebase(card, rules) {
   if (!card || typeof card !== 'object') return null;
   const img = typeof card.img === 'string' && !card.img.startsWith('data:') ? card.img : '';
+  const isToken = Boolean(card.isToken || card.meta === 'Token');
+  const counterMap = sanitizeCounterMapForFirebase(card.counterMap);
   return {
     id: String(card.id || ''),
     name: String(card.name || 'Card'),
     img,
-    meta: typeof card.meta === 'string' ? card.meta : '',
+    meta: typeof card.meta === 'string' ? card.meta : (isToken ? 'Token' : ''),
     typeLine: typeof card.typeLine === 'string' ? card.typeLine : '',
     row: typeof card.row === 'string' && card.row ? card.row : 'misc',
     isCommander: rules.hasCommander ? Boolean(card.isCommander) : false,
+    isToken,
     tapped: Boolean(card.tapped),
-    counters: (typeof card.counters === 'number' && Number.isFinite(card.counters)) ? Math.max(0, Math.trunc(card.counters)) : 0
+    counters: (typeof card.counters === 'number' && Number.isFinite(card.counters)) ? Math.max(0, Math.trunc(card.counters)) : 0,
+    counterMap
   };
 }
 
@@ -105,6 +188,9 @@ export function sanitizeGameStateForFirebase(payload, fallbackFormat = 'EDH4') {
       cmdTax: rules.hasCommander && typeof s.cmdTax === 'number' && Number.isFinite(s.cmdTax) ? Math.max(0, Math.trunc(s.cmdTax)) : 0,
       cmdDamage,
       manaPool: sanitizeManaPoolForFirebase(s.manaPool),
+      playerCounters: sanitizePlayerCountersForFirebase(s.playerCounters),
+      monarch: Boolean(s.monarch),
+      initiative: Boolean(s.initiative),
       playWithTopRevealed: Boolean(s.playWithTopRevealed),
       handRevealedToAll: Boolean(s.handRevealedToAll),
       handViewers: toCleanArray(s.handViewers).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < rules.maxSeats),
@@ -127,7 +213,11 @@ export function sanitizeGameStateForFirebase(payload, fallbackFormat = 'EDH4') {
     return cleanSeat;
   });
 
-  return { format: rules.id, seats };
+  const rawPhase = Number(payload.phaseIdx);
+  const phaseIdx = (Number.isInteger(rawPhase) && rawPhase >= 0 && rawPhase < TURN_PHASE_COUNT) ? rawPhase : 0;
+  const combat = sanitizeCombatForFirebase(payload.combat, rules);
+
+  return { format: rules.id, seats, phaseIdx, combat };
 }
 
 function normalizeTurnValues(turnSeat, turnCount, formatId) {

@@ -74,6 +74,9 @@ body.is-spectator .life-btn,
 body.is-spectator .focus-btn,
 body.is-spectator .perm-btn,
 body.is-spectator .return-btn,
+body.is-spectator .lane-combat-btn,
+body.is-spectator #btnNextPhase,
+body.is-spectator #btnCleanupCombat,
 body.is-spectator #btnZoneShuffle,
 body.is-spectator #btnZoneMenuTrigger,
 body.is-spectator #btnToggleActivityDrawer,
@@ -484,6 +487,7 @@ body.is-spectator .card {
   align-items: center;
   gap: 6px;
   overflow-x: auto;
+  overflow-y: hidden;
   overscroll-behavior-x: auto;
   position: relative;
 }
@@ -534,8 +538,592 @@ body.is-spectator .card {
 .card img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .card.tapped { transform: rotate(90deg); margin: 0 12px; }
 .card.commander-badge { border-color: #f59e0b; box-shadow: 0 0 0 1px #f59e0b; }
-.card-counters { position: absolute; bottom: 3px; right: 3px; }
-.counter-chip { background: #020617; color: #fde047; border: 1px solid #eab308; border-radius: 999px; font-size: 10px; font-weight: 800; padding: 1px 5px; }
+.card.token-card { border-color: #38bdf8; }
+.card-counters {
+  position: absolute;
+  bottom: 3px;
+  right: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px;
+  max-width: calc(100% - 6px);
+  pointer-events: none;
+}
+.counter-chip {
+  background: rgba(2, 6, 23, 0.92);
+  color: #fde047;
+  border: 1px solid #eab308;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 5px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.counter-chip.ct-minus { color: #fecaca; border-color: #ef4444; background: rgba(127, 29, 29, 0.92); }
+.counter-chip.ct-loyalty { color: #e9d5ff; border-color: #a855f7; background: rgba(59, 7, 100, 0.92); }
+.counter-chip.ct-charge { color: #bae6fd; border-color: #38bdf8; background: rgba(8, 47, 73, 0.92); }
+.counter-chip.ct-lore { color: #fde68a; border-color: #f59e0b; background: rgba(69, 26, 3, 0.92); }
+.counter-chip.ct-shield { color: #a7f3d0; border-color: #10b981; background: rgba(6, 78, 59, 0.92); }
+.counter-chip.ct-stun { color: #bfdbfe; border-color: #60a5fa; background: rgba(23, 37, 84, 0.92); }
+.counter-chip.ct-custom { color: #e2e8f0; border-color: #94a3b8; background: rgba(15, 23, 42, 0.92); }
+
+/* Grouped Same-Name Card & Token Stacks */
+.card-stack {
+  --stack-step: 14px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 100%;
+  padding-right: calc(var(--stack-extra, 0) * var(--stack-step));
+}
+.card-stack.is-tapped-stack {
+  margin: 0 12px;
+}
+.card-stack.is-tapped-stack > .card.tapped {
+  margin: 0;
+}
+.card-stack > .card.stack-front {
+  position: relative;
+  z-index: 20;
+}
+.card-stack > .card.stack-member-behind {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--stack-idx, 1) * var(--stack-step));
+  transform: translateY(-50%);
+  box-shadow: 2px 0 7px rgba(2, 6, 23, 0.78);
+  filter: brightness(0.86);
+  transition: filter 120ms ease;
+}
+.card-stack > .card.stack-member-behind:hover {
+  filter: brightness(1);
+}
+.card-stack > .card.stack-member-behind.tapped {
+  transform: translateY(-50%) rotate(90deg);
+  margin: 0;
+}
+.stack-count-badge {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  z-index: 4;
+  background: rgba(2, 6, 23, 0.92);
+  color: #f8fafc;
+  border: 1px solid #38bdf8;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 1px 6px;
+  line-height: 1.25;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
+/* Combat Visuals (Attacking, Blocking, Targets & Lane Controls) */
+.bf-lane-header-tools {
+  position: absolute;
+  top: 3px;
+  right: 28px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.lane-combat-btn {
+  padding: 1.5px 8px;
+  font-size: 10px;
+  font-weight: 800;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid #475569;
+  color: #e2e8f0;
+  line-height: 1.3;
+}
+.lane-combat-btn.is-attack-btn {
+  border-color: rgba(239, 68, 68, 0.7);
+  color: #fecaca;
+}
+.lane-combat-btn.is-attack-btn:hover,
+.lane-combat-btn.is-attack-btn.is-active {
+  background: #dc2626;
+  border-color: #f87171;
+  color: #fff;
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.55);
+}
+.lane-combat-btn.is-block-btn {
+  border-color: rgba(56, 189, 248, 0.75);
+  color: #bae6fd;
+}
+.lane-combat-btn.is-block-btn:hover,
+.lane-combat-btn.is-block-btn.is-active {
+  background: #2563eb;
+  border-color: #60a5fa;
+  color: #fff;
+  box-shadow: 0 0 10px rgba(59, 130, 246, 0.55);
+}
+.card.is-attacking {
+  border-color: #ef4444;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.85), 0 0 14px rgba(239, 68, 68, 0.45);
+}
+.card.is-blocking {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.88), 0 0 14px rgba(56, 189, 248, 0.45);
+}
+.card.is-combat-pending {
+  border-color: #facc15;
+  box-shadow: 0 0 0 2px #facc15, 0 0 16px rgba(250, 204, 21, 0.6);
+}
+.card.is-valid-combat-target {
+  border-color: #f97316;
+  box-shadow: 0 0 0 2px #fb923c, 0 0 16px rgba(249, 115, 22, 0.72);
+  cursor: crosshair !important;
+}
+.card.is-attacked-pw {
+  border-color: #f43f5e;
+  box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.85);
+}
+.seat.is-attack-target-candidate {
+  border-color: #f97316 !important;
+  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.55), inset 0 0 24px rgba(249, 115, 22, 0.14);
+}
+.seat.is-attack-target-candidate .seat-header {
+  cursor: crosshair;
+}
+.seat.is-under-attack {
+  border-color: #ef4444;
+}
+.combat-card-badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  z-index: 5;
+  max-width: calc(100% - 6px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.25;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.72);
+}
+.combat-card-badge.atk {
+  background: rgba(185, 28, 28, 0.94);
+  border: 1px solid #fca5a5;
+  color: #fff;
+}
+.combat-card-badge.blk {
+  background: rgba(29, 78, 216, 0.94);
+  border: 1px solid #93c5fd;
+  color: #fff;
+}
+.combat-card-badge.blocked-tag {
+  top: auto;
+  bottom: 3px;
+  left: 3px;
+  right: auto;
+  background: rgba(3, 105, 161, 0.94);
+  border: 1px solid #7dd3fc;
+  color: #e0f2fe;
+}
+.combat-card-badge.pw-target {
+  background: rgba(159, 18, 57, 0.94);
+  border: 1px solid #fda4af;
+  color: #fff;
+}
+
+/* Combat Banner */
+.combat-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 12px;
+  background: linear-gradient(90deg, rgba(127, 29, 29, 0.92), rgba(30, 41, 59, 0.96));
+  border-bottom: 1px solid rgba(248, 113, 113, 0.6);
+  flex-shrink: 0;
+  z-index: 55;
+}
+.combat-banner.is-blocking-mode {
+  background: linear-gradient(90deg, rgba(30, 58, 138, 0.92), rgba(15, 23, 42, 0.96));
+  border-bottom-color: rgba(96, 165, 250, 0.65);
+}
+.combat-banner-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.combat-banner-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+.combat-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.combat-summary-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.combat-matchup-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+}
+.combat-matchup-chip.is-blocked {
+  border-color: rgba(96, 165, 250, 0.65);
+  color: #dbeafe;
+}
+
+/* Steps & Phases Bar (Above Hand) */
+.phase-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 12px;
+  background: #0b1324;
+  border-top: 1px solid #334155;
+  flex-shrink: 0;
+  z-index: 45;
+}
+.phase-bar-left,
+.phase-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.phase-steps-track {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: 1;
+  justify-content: safe center;
+  min-width: 0;
+  padding: 1px 2px;
+}
+.phase-steps-track::-webkit-scrollbar { display: none; }
+.phase-step-btn {
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 100ms ease;
+}
+.phase-step-btn:hover:not(:disabled) {
+  border-color: #60a5fa;
+  color: #f8fafc;
+}
+.phase-step-btn.is-passed {
+  opacity: 0.55;
+}
+.phase-step-btn.is-current {
+  background: #059669;
+  border-color: #34d399;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.45);
+}
+.phase-step-btn.is-combat.is-current {
+  background: #dc2626;
+  border-color: #f87171;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.5);
+}
+.phase-next-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.combat-cleanup-btn {
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #fecaca;
+  padding: 4px 9px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.combat-cleanup-btn:hover:not(:disabled) {
+  background: #991b1b;
+  color: #fff;
+}
+
+/* Player Counters Strip & Modals */
+.seat-counters-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.player-counter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  border: 1px solid #475569;
+  background: #1e293b;
+  color: #e2e8f0;
+  cursor: pointer;
+}
+.player-counter-pill.pc-poison { background: rgba(20, 83, 45, 0.85); border-color: #4ade80; color: #bbf7d0; }
+.player-counter-pill.pc-poison.is-lethal { background: #7f1d1d; border-color: #ef4444; color: #fecaca; }
+.player-counter-pill.pc-energy { background: rgba(8, 47, 73, 0.85); border-color: #38bdf8; color: #bae6fd; }
+.player-counter-pill.pc-experience { background: rgba(69, 26, 3, 0.85); border-color: #f59e0b; color: #fde68a; }
+.player-counter-pill.pc-rad { background: rgba(54, 83, 20, 0.85); border-color: #a3e635; color: #ecfccb; }
+.player-counter-pill.pc-storm { background: rgba(49, 46, 129, 0.85); border-color: #818cf8; color: #e0e7ff; }
+.player-counter-pill.pc-monarch { background: rgba(113, 63, 18, 0.9); border-color: #facc15; color: #fef08a; }
+.player-counter-pill.pc-initiative { background: rgba(88, 28, 135, 0.9); border-color: #c084fc; color: #f3e8ff; }
+
+.counters-modal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+.counter-editor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+}
+.counter-editor-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  min-width: 0;
+}
+.counter-editor-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.counter-editor-val {
+  min-width: 24px;
+  text-align: center;
+  font-weight: 800;
+  font-size: 13px;
+}
+
+/* Scry / Surveil Modal */
+.scry-surveil-modal-card {
+  max-width: 760px;
+  width: 96%;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+.scry-surveil-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  overflow-y: auto;
+  padding: 6px 4px;
+  max-height: 58vh;
+}
+.scry-card-slot {
+  width: 154px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.scry-card-slot.dest-top { border-color: #38bdf8; box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35); }
+.scry-card-slot.dest-bottom { border-color: #f59e0b; box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.35); }
+.scry-card-slot.dest-graveyard { border-color: #ef4444; box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.38); }
+.scry-card-order-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 22px;
+}
+.scry-order-badge {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  color: #cbd5e1;
+}
+.scry-card-slot.dest-top .scry-order-badge { background: #082f49; border-color: #38bdf8; color: #bae6fd; }
+.scry-card-slot.dest-bottom .scry-order-badge { background: #451a03; border-color: #f59e0b; color: #fde68a; }
+.scry-card-slot.dest-graveyard .scry-order-badge { background: #450a0a; border-color: #ef4444; color: #fecaca; }
+.scry-order-arrows {
+  display: inline-flex;
+  gap: 3px;
+}
+.scry-order-btn {
+  padding: 1px 6px;
+  font-size: 11px;
+  border-radius: 6px;
+  line-height: 1.25;
+}
+.scry-card-img {
+  width: 120px;
+  aspect-ratio: 68 / 95;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid #334155;
+  cursor: zoom-in;
+  display: block;
+}
+.scry-card-name {
+  width: 100%;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scry-dest-btns {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.scry-dest-btn {
+  padding: 5px 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  border-radius: 7px;
+  text-align: center;
+  background: #0f172a;
+  border: 1px solid #334155;
+  color: var(--muted);
+}
+.scry-dest-btn:hover { color: #fff; border-color: #64748b; }
+.scry-dest-btn.is-active.btn-top { background: #0284c7; border-color: #38bdf8; color: #fff; }
+.scry-dest-btn.is-active.btn-bottom { background: #d97706; border-color: #fbbf24; color: #fff; }
+.scry-dest-btn.is-active.btn-graveyard { background: #dc2626; border-color: #f87171; color: #fff; }
+.scry-surveil-summary {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #0b1220;
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: #cbd5e1;
+  text-align: center;
+}
+
+/* Scryfall Token Search inside Token Modal */
+.token-modal-card {
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+.token-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.token-search-row input {
+  flex: 1;
+  min-width: 0;
+}
+.token-search-status {
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.token-search-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+  max-height: 230px;
+  overflow-y: auto;
+  padding: 6px;
+  margin-bottom: 10px;
+  background: #0b1220;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.token-result-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 8px;
+  background: var(--panel-alt);
+  border: 1px solid #334155;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 120ms ease, background-color 120ms ease, transform 100ms ease;
+}
+.token-result-card:hover {
+  border-color: #60a5fa;
+  transform: translateY(-1px);
+}
+.token-result-card.is-selected {
+  border-color: #38bdf8;
+  background: #172554;
+  box-shadow: 0 0 0 1px #38bdf8;
+}
+.token-result-card img {
+  width: 100%;
+  aspect-ratio: 68 / 95;
+  object-fit: cover;
+  border-radius: 5px;
+  display: block;
+}
+.token-result-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.token-result-meta {
+  font-size: 9.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* ==========================================================================
    6. Hand Drawer & Floating Mana Pool
@@ -1447,6 +2035,17 @@ body.is-spectator .card {
     width: 48px;
     height: 67px;
   }
+  .table-stage.is-landscape .card-stack {
+    --stack-step: 9px;
+  }
+  .phase-bar {
+    padding: 4px 8px;
+    gap: 5px;
+  }
+  .phase-step-btn {
+    padding: 3px 6px;
+    font-size: 10px;
+  }
   .hand-cards { min-height: 74px; }
   .hand-cards .card { width: 54px; height: 76px; }
   .floating-mana-panel { width: 260px; padding: 4px 6px; gap: 4px; }
@@ -1682,6 +2281,27 @@ body.device-desktop .pod-grid.focus-mode .bf-lane .card {
 }
 body.device-desktop .card.tapped {
   margin: 0 calc(14px * var(--ui-scale));
+}
+body.device-desktop .card-stack {
+  --stack-step: calc(15px * var(--ui-scale));
+}
+body.device-desktop .card-stack.is-tapped-stack {
+  margin: 0 calc(14px * var(--ui-scale));
+}
+body.device-desktop .card-stack.is-tapped-stack > .card.tapped {
+  margin: 0;
+}
+body.device-desktop .phase-bar {
+  padding: calc(5px * var(--ui-scale)) calc(12px * var(--ui-scale));
+}
+body.device-desktop .phase-step-btn {
+  padding: calc(3.5px * var(--ui-scale)) calc(7px * var(--ui-scale));
+  font-size: calc(10.5px * var(--ui-scale));
+}
+body.device-desktop .phase-next-btn,
+body.device-desktop .combat-cleanup-btn {
+  padding: calc(4.5px * var(--ui-scale)) calc(10px * var(--ui-scale));
+  font-size: calc(11px * var(--ui-scale));
 }
 body.device-desktop .counter-chip {
   font-size: calc(9.5px * var(--ui-scale));
