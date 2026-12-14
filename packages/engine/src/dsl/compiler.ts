@@ -1184,17 +1184,18 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
       return;
     }
 
-    // 4. Treasure / Any-Color Sacrifice Mana ("{T}, Sacrifice this artifact: Add one mana of any color")
-    if (sacSelf && /add one mana of any color/i.test(effectText)) {
+    // 4. Treasure / Black Lotus / Any-Color Sacrifice Mana ("{T}, Sacrifice this artifact: Add one/three mana of any color")
+    if (sacSelf && /add (?:one|three) mana of any(?: one)? color/i.test(effectText)) {
+      const isThree = /add three mana/i.test(effectText);
       abilities.push({
         actIdx: idx,
         kind: 'SAC_MANA',
-        label: 'Sacrifice for Any Mana',
+        label: isThree ? 'Sacrifice for 3 Mana' : 'Sacrifice for Any Mana',
         costText,
         tapCost,
         sacSelf: true,
         isManaAbility: true,
-        producesMana: ['C'],
+        producesMana: isThree ? ['C', 'C', 'C'] : ['C'],
         effectText
       });
       return;

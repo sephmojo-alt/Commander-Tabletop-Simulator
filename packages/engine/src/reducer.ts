@@ -99,7 +99,8 @@ function removeCardFromCurrentZone(state: GameState, card: CardObject): void {
 }
 
 function resetPriorityToActivePlayer(state: GameState): void {
-  state.priority.holderSeat = state.activeSeat;
+  const activeLost = state.players[state.activeSeat]?.lost;
+  state.priority.holderSeat = activeLost ? getNextAliveSeat(state, state.activeSeat) : state.activeSeat;
   state.priority.passedSeats = [];
 }
 
@@ -732,8 +733,10 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
     case 'DRAW': {
       const rules = FORMAT_RULES[state.format];
       const skipFirstDraw = state.turnNumber === 1 && state.activeSeat === state.match.startingSeat && rules.firstPlayerSkipsDraw;
-      if (!skipFirstDraw && activePlayer && activePlayer.zones.library.length > 0) {
+      const hasLoadedDeck = (state.match.deckLists[state.activeSeat]?.length || 0) > 0;
+      if (!skipFirstDraw && activePlayer && (activePlayer.zones.library.length > 0 || hasLoadedDeck)) {
         executeDrawCard(state, state.activeSeat, 1, events);
+        if (activePlayer.lost) resetPriorityToActivePlayer(state);
       }
       enqueueTriggersForEvent(state, 'PHASE_DRAW', state.activeSeat);
       break;

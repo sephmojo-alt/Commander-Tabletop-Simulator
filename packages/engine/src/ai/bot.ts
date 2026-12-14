@@ -269,11 +269,49 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
       }
     }
 
+    // 4a3. Activate Planeswalker loyalty abilities once per turn (CR 606.3)
+    for (const cid of player.zones.battlefield) {
+      const c = state.cards[cid];
+      const d = state.derived.byCardId[cid];
+      if (!c || !d?.isPlaneswalker || c.loyaltyUsedThisTurn || d.abilitiesRemoved) continue;
+      const curLoy = c.counters.Loyalty ?? d.loyalty ?? 0;
+      const dsl = compileCardDSL(c);
+      const loyAbs = dsl.activatedAbilities
+        .filter(a => a.kind === 'LOYALTY' && curLoy + (a.loyaltyDelta || 0) >= 0)
+        .sort((a, b) => (b.loyaltyDelta || 0) - (a.loyaltyDelta || 0));
+      for (const ab of loyAbs) {
+        if (ab.requiresTarget) {
+          const { targets } = getLegalTargetsForCard(state, seatIdx, c.id);
+          const oppTgt = targets.find(t => t.seatIdx !== seatIdx);
+          if (!oppTgt) continue;
+          return { type: 'ACTIVATE_ABILITY', seatIdx, cardId: c.id, abilityIdx: ab.actIdx, targets: [oppTgt] };
+        }
+        return { type: 'ACTIVATE_ABILITY', seatIdx, cardId: c.id, abilityIdx: ab.actIdx };
+      }
+    }
+
     // 4b. Cast targeted removal or burn on opponent's strongest threat (or opponent's face!)
     for (const cid of playableNow) {
       const c = state.cards[cid];
       if (!c || /\bland\b/i.test(c.typeLine)) continue;
       const dsl = compileCardDSL(c);
+
+      // Modal spells (e.g. Abrade, Boros Charm): pick first mode with a valid opponent target (or untargeted mode)
+      if (dsl.modalOptions?.length) {
+        for (const mode of dsl.modalOptions) {
+          if (mode.targetRequirement) {
+            const { targets } = getLegalTargetsForCard(state, seatIdx, cid, mode.idx);
+            const oppTgt = targets.find(t => t.seatIdx !== seatIdx);
+            if (oppTgt) {
+              return { type: 'CAST_SPELL', seatIdx, cardId: cid, chosenModeIdx: mode.idx, targets: [oppTgt], autoTap: true };
+            }
+          } else {
+            return { type: 'CAST_SPELL', seatIdx, cardId: cid, chosenModeIdx: mode.idx, autoTap: true };
+          }
+        }
+        continue;
+      }
+
       if (!dsl.spellEffects?.length) continue;
 
       const isRemovalOrBurn = dsl.spellEffects.some(e => e.kind === 'DEAL_DAMAGE' || e.kind === 'DESTROY' || e.kind === 'EXILE' || e.kind === 'BOUNCE');
