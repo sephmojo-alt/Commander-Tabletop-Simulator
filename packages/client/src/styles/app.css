@@ -238,50 +238,163 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .seat-zone-pills { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .seat-zone-pills button { padding: 2px 6px; font-size: 10px; }
 
-.seat-lanes {
+.seat-board-body {
   flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px;
+  gap: 6px;
+}
+.battlefield-stage.layout-4pod-focus .seat-panel:not(.is-primary) .seat-board-body {
+  grid-template-columns: minmax(0, 1fr) 56px;
   gap: 4px;
+}
+.seat-lanes {
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: 5px;
+}
+.bf-backline {
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 5px;
 }
 .bf-lane {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 13px 8px 3px;
-  background: rgba(7, 11, 20, 0.55);
-  border: 1px solid rgba(37, 52, 77, 0.65);
-  border-radius: 7px;
+  gap: 8px;
+  padding: 4px 8px;
+  background: rgba(7, 11, 20, 0.58);
+  border: 1px solid rgba(37, 52, 77, 0.7);
+  border-radius: 8px;
   overflow-x: auto;
   overflow-y: hidden;
 }
 .bf-lane-label {
   position: absolute;
-  top: 2px;
-  left: 7px;
-  max-width: calc(100% - 14px);
+  top: 3px;
+  right: 8px;
+  max-width: calc(100% - 16px);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 8.5px;
   font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: #64748b;
+  letter-spacing: 0.06em;
+  color: rgba(148, 163, 184, 0.5);
   pointer-events: none;
 }
 
-/* Card Tile + Automatic Stacking */
+/* Visual Tabletop Zone Piles Column (v46 Aesthetic) */
+.seat-zones-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+}
+.zone-pile {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 2px 4px;
+  border-radius: 8px;
+  border: 1px solid #2a3a57;
+  background: linear-gradient(160deg, #162238, #0c1425);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.12s, transform 0.12s, box-shadow 0.12s;
+}
+.zone-pile:hover {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.45);
+}
+.zone-pile.is-library {
+  background: radial-gradient(circle at 50% 30%, rgba(56, 189, 248, 0.18), transparent 68%),
+              linear-gradient(160deg, #172554, #0b1220);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+.zone-pile.is-graveyard {
+  background: linear-gradient(160deg, #1f1b2e, #0c101b);
+  border-color: rgba(148, 163, 184, 0.35);
+}
+.zone-pile.is-exile {
+  background: linear-gradient(160deg, #1f2438, #0b1120);
+  border-color: rgba(168, 85, 247, 0.42);
+}
+.zone-pile.is-command {
+  background: linear-gradient(160deg, #3b2608, #140f07);
+  border-color: rgba(245, 158, 11, 0.7);
+}
+.zone-pile-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.4;
+  pointer-events: none;
+}
+.zone-pile-info {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.1;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+.zone-pile-title {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #cbd5e1;
+}
+.zone-pile-count {
+  font-size: 13.5px;
+  font-weight: 900;
+  color: #f8fafc;
+}
+.battlefield-stage.layout-4pod-focus .seat-panel:not(.is-primary) .zone-pile-title { font-size: 8px; }
+.battlefield-stage.layout-4pod-focus .seat-panel:not(.is-primary) .zone-pile-count { font-size: 11px; }
+
+/* Card Tile + Physical Fanned Stacking */
 .card-group {
   position: relative;
   display: inline-flex;
   align-items: center;
   height: calc(100% - 2px);
   flex-shrink: 0;
+}
+.card-stack-layer {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  aspect-ratio: 68 / 95;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid #334155;
+  background: #0f172a;
+  filter: brightness(0.68);
+  pointer-events: none;
+}
+.card-stack-layer img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 .card-tile {
   position: relative;
@@ -491,45 +604,115 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   display: flex;
   align-items: stretch;
   gap: 8px;
-  height: 112px;
+  height: 128px;
 }
 .hand-cards {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 2px 4px;
+  padding: 3px 6px;
   background: rgba(15, 23, 42, 0.55);
   border: 1px solid var(--border);
   border-radius: 8px;
 }
 .mana-panel {
-  width: 248px;
-  background: rgba(15, 23, 42, 0.85);
+  width: 288px;
+  background: rgba(15, 23, 42, 0.9);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 9px;
   padding: 6px 8px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   flex-shrink: 0;
 }
+.mana-clear-btn {
+  padding: 2px 8px;
+  font-size: 10px;
+  border-radius: 999px;
+  background: #0f172a;
+  border-color: #334155;
+  color: var(--muted);
+}
+.mana-clear-btn:hover { color: #fff; border-color: #60a5fa; }
 .mana-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
+  gap: 5px;
   flex: 1;
+  align-content: center;
 }
-.mana-btn {
+.mana-chip {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 3px 6px;
-  font-size: 11px;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: #0f172a;
+  border: 1px solid #26344d;
+  transition: border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+.mana-chip.has-mana { background: #132038; }
+.mana-chip.mana-w.has-mana { border-color: #fde68a; box-shadow: 0 0 0 1px rgba(253, 230, 138, 0.28); }
+.mana-chip.mana-u.has-mana { border-color: #38bdf8; box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.3); }
+.mana-chip.mana-b.has-mana { border-color: #a855f7; box-shadow: 0 0 0 1px rgba(168, 85, 247, 0.32); }
+.mana-chip.mana-r.has-mana { border-color: #f87171; box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.32); }
+.mana-chip.mana-g.has-mana { border-color: #34d399; box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.3); }
+.mana-chip.mana-c.has-mana { border-color: #cbd5e1; box-shadow: 0 0 0 1px rgba(203, 213, 225, 0.28); }
+.mana-adj-btn {
+  width: 20px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.mana-symbol-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 3px;
+  border: 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.mana-symbol-btn:hover { background: rgba(56, 189, 248, 0.1); }
+.mana-pip {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid rgba(15, 23, 42, 0.55);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.35);
+}
+.mana-pip-w { background: #fef3c7; color: #78350f; }
+.mana-pip-u { background: #38bdf8; color: #082f49; }
+.mana-pip-b { background: #4c1d95; color: #f3e8ff; border-color: #a855f7; }
+.mana-pip-r { background: #ef4444; color: #fef2f2; }
+.mana-pip-g { background: #22c55e; color: #052e16; }
+.mana-pip-c { background: #cbd5e1; color: #0f172a; }
+.mana-count {
+  font-size: 12.5px;
   font-weight: 800;
+  min-width: 12px;
+  text-align: center;
+  color: var(--text);
 }
 
 /* Right-Hand Docked MTGO Rail */

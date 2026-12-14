@@ -123,19 +123,139 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
         const misc = bfCards.filter(c => classifyLane(c, state.derived.byCardId[c.id]) === 'misc');
         const lands = bfCards.filter(c => classifyLane(c, state.derived.byCardId[c.id]) === 'lands');
 
-        const lanes: Array<{ id: string; label: string; cards: CardObject[] }> = mirrorTop
-          ? [
-              { id: 'lands', label: 'Lands', cards: lands },
-              { id: 'misc', label: 'Artifacts / Enchantments / Walkers', cards: misc },
-              { id: 'creatures', label: 'Creatures', cards: creatures }
-            ]
-          : [
-              { id: 'creatures', label: 'Creatures', cards: creatures },
-              { id: 'misc', label: 'Artifacts / Enchantments / Walkers', cards: misc },
-              { id: 'lands', label: 'Lands', cards: lands }
-            ];
+        const topGyCard = player.zones.graveyard.length
+          ? state.cards[player.zones.graveyard[player.zones.graveyard.length - 1]]
+          : null;
+        const topExileCard = player.zones.exile.length
+          ? state.cards[player.zones.exile[player.zones.exile.length - 1]]
+          : null;
+        const topCmdCard = player.zones.command.length
+          ? state.cards[player.zones.command[0]]
+          : null;
+        const showCommandPile =
+          player.zones.command.length > 0 ||
+          state.format === 'COMMANDER_4' ||
+          state.format === 'COMMANDER_1V1';
 
         const cmdDmgTotal = Object.values(player.commanderDamageTaken).reduce((a, b) => a + b, 0);
+
+        const renderLane = (id: string, label: string, cards: CardObject[]) => {
+          const groups = groupLaneCards(cards, state);
+          return (
+            <div key={id} className={`bf-lane lane-${id}`}>
+              <span className="bf-lane-label">{label}</span>
+              {groups.map(group => {
+                const top = group.cards[0];
+                const d = state.derived.byCardId[top.id];
+                const isAtk = Boolean(state.combat.attackers[top.id]);
+                const isBlk = Boolean(state.combat.blockers[top.id]);
+                const canAtk = legalAttackerIds.has(top.id) && !isAtk;
+                const canBlk = legalBlockerIds.has(top.id) && !isBlk;
+                const isValidTgt = validTargetCardIds.has(top.id);
+                const isBuffed = Boolean(d?.hasPT && ((d.basePower !== null && (d.power || 0) > d.basePower) || (d.baseToughness !== null && (d.toughness || 0) > d.baseToughness)));
+                const isDebuffed = Boolean(d?.hasPT && ((d.basePower !== null && (d.power || 0) < d.basePower) || (d.baseToughness !== null && (d.toughness || 0) < d.baseToughness) || (d.damage || 0) > 0));
+                const counterPairs = Object.entries(top.counters).filter(([, n]) => n > 0);
+                const extraCount = Math.min(group.cards.length - 1, 3);
+
+                return (
+                  <div
+                    key={group.key}
+                    className="card-group"
+                    style={extraCount > 0 && !top.tapped ? { paddingRight: extraCount * 8 } : undefined}
+                  >
+                    {!top.tapped &&
+                      Array.from({ length: extraCount }, (_, idx) => {
+                        const under = group.cards[idx + 1] || top;
+                        return (
+                          <div
+                            key={`stack_${idx}`}
+                            className="card-stack-layer"
+                            style={{ left: (idx + 1) * 8, zIndex: 1 - idx }}
+                            aria-hidden="true"
+                          >
+                            {under.img && <img src={under.img} alt="" />}
+                          </div>
+                        );
+                      })}
+                    <div
+                      data-card-id={top.id}
+                      className={
+                        'card-tile' +
+                        (top.tapped ? ' is-tapped' : '') +
+                        (isAtk ? ' is-attacking' : '') +
+                        (isBlk ? ' is-blocking' : '') +
+                        (canAtk ? ' is-can-attack' : '') +
+                        (canBlk ? ' is-can-block' : '') +
+                        (isValidTgt ? ' is-valid-target' : '') +
+                        (top.isCommander ? ' is-commander' : '')
+                      }
+                      style={{ zIndex: 3 }}
+                      onMouseEnter={e => {
+                        onInspect(top);
+                        onCardHover?.(top, e.clientX);
+                      }}
+                      onMouseLeave={() => onCardHover?.(null)}
+                      onClick={() => {
+                        if (isValidTgt && onSelectTarget) {
+                          onSelectTarget({ kind: 'card', id: top.id, seatIdx: player.seatIdx, label: d?.name || top.name });
+                          return;
+                        }
+                        onCardClick(top, player.seatIdx);
+                      }}
+                      onContextMenu={e => onCardContext(e, top, player.seatIdx)}
+                      title={`${d?.name || top.name} — Click to tap/act, Right-click for menu`}
+                    >
+                      {top.img ? (
+                        <img src={top.img} alt={d?.name || top.name} />
+                      ) : (
+                        <div className="card-fallback">
+                          <strong>{d?.name || top.name}</strong>
+                          <span style={{ color: 'var(--muted)' }}>{d?.typeLine || top.typeLine}</span>
+                        </div>
+                      )}
+
+                      {group.cards.length > 1 && (
+                        <span className="card-stack-badge">&times;{group.cards.length}</span>
+                      )}
+
+                      {counterPairs.length > 0 && (
+                        <div className="card-ctrs">
+                          {counterPairs.map(([ck, val]) => (
+                            <span key={ck} className={`card-ctr-chip ${ck === '-1/-1' ? 'minus' : ''}`}>
+                              {ck === '+1/+1' ? `+${val}/+${val}` : ck === '-1/-1' ? `-${val}/-${val}` : `${ck}:${val}`}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {d && d.keywords.length > 0 && (
+                        <div className="card-kws" title={d.keywords.join(', ')}>
+                          {d.keywords.slice(0, 4).map(kw => (
+                            <span key={kw} className="card-kw-pip">{KW_ICON[kw] || kw.slice(0, 3)}</span>
+                          ))}
+                        </div>
+                      )}
+
+                      {d && d.hasPT && (
+                        <span className={`card-pt ${isDebuffed ? 'debuffed' : isBuffed ? 'buffed' : ''}`}>
+                          {d.power}/{d.toughness}{d.damage > 0 ? `(-${d.damage})` : ''}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        };
+
+        const frontlineRow = renderLane('creatures', 'Creatures', creatures);
+        const backlineRow = (
+          <div key="backline" className="bf-backline">
+            {renderLane('lands', 'Lands', lands)}
+            {renderLane('misc', 'Artifacts / Enchantments / Walkers', misc)}
+          </div>
+        );
 
         return (
           <section
@@ -176,108 +296,110 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
               </div>
 
               <div className="seat-zone-pills">
-                <span className="badge">Hand {player.zones.hand.length}</span>
-                <button type="button" onClick={() => onOpenZones(player.seatIdx, 'library')}>Lib {player.zones.library.length}</button>
-                <button type="button" onClick={() => onOpenZones(player.seatIdx, 'graveyard')}>GY {player.zones.graveyard.length}</button>
-                <button type="button" onClick={() => onOpenZones(player.seatIdx, 'exile')}>Exile {player.zones.exile.length}</button>
-                {player.zones.command.length > 0 && (
-                  <button type="button" className="warn" onClick={() => onOpenZones(player.seatIdx, 'command')}>
-                    Cmd {player.zones.command.length} (+{player.commanderTax})
-                  </button>
-                )}
+                <span className="badge">🃏 Hand {player.zones.hand.length}</span>
               </div>
             </div>
 
-            <div className="seat-lanes">
-              {lanes.map(lane => {
-                const groups = groupLaneCards(lane.cards, state);
-                return (
-                  <div key={lane.id} className="bf-lane">
-                    <span className="bf-lane-label">{lane.label}</span>
-                    {groups.map(group => {
-                      const top = group.cards[0];
-                      const d = state.derived.byCardId[top.id];
-                      const isAtk = Boolean(state.combat.attackers[top.id]);
-                      const isBlk = Boolean(state.combat.blockers[top.id]);
-                      const canAtk = legalAttackerIds.has(top.id) && !isAtk;
-                      const canBlk = legalBlockerIds.has(top.id) && !isBlk;
-                      const isValidTgt = validTargetCardIds.has(top.id);
-                      const isBuffed = Boolean(d?.hasPT && ((d.basePower !== null && (d.power || 0) > d.basePower) || (d.baseToughness !== null && (d.toughness || 0) > d.baseToughness)));
-                      const isDebuffed = Boolean(d?.hasPT && ((d.basePower !== null && (d.power || 0) < d.basePower) || (d.baseToughness !== null && (d.toughness || 0) < d.baseToughness) || (d.damage || 0) > 0));
-                      const counterPairs = Object.entries(top.counters).filter(([, n]) => n > 0);
+            <div className="seat-board-body">
+              <div className="seat-lanes">
+                {mirrorTop ? (
+                  <>
+                    {backlineRow}
+                    {frontlineRow}
+                  </>
+                ) : (
+                  <>
+                    {frontlineRow}
+                    {backlineRow}
+                  </>
+                )}
+              </div>
 
-                      return (
-                        <div key={group.key} className="card-group">
-                          <div
-                            data-card-id={top.id}
-                            className={
-                              'card-tile' +
-                              (top.tapped ? ' is-tapped' : '') +
-                              (isAtk ? ' is-attacking' : '') +
-                              (isBlk ? ' is-blocking' : '') +
-                              (canAtk ? ' is-can-attack' : '') +
-                              (canBlk ? ' is-can-block' : '') +
-                              (isValidTgt ? ' is-valid-target' : '') +
-                              (top.isCommander ? ' is-commander' : '')
-                            }
-                            onMouseEnter={e => {
-                              onInspect(top);
-                              onCardHover?.(top, e.clientX);
-                            }}
-                            onMouseLeave={() => onCardHover?.(null)}
-                            onClick={() => {
-                              if (isValidTgt && onSelectTarget) {
-                                onSelectTarget({ kind: 'card', id: top.id, seatIdx: player.seatIdx, label: d?.name || top.name });
-                                return;
-                              }
-                              onCardClick(top, player.seatIdx);
-                            }}
-                            onContextMenu={e => onCardContext(e, top, player.seatIdx)}
-                            title={`${d?.name || top.name} — Click to tap/act, Right-click for menu`}
-                          >
-                            {top.img ? (
-                              <img src={top.img} alt={d?.name || top.name} />
-                            ) : (
-                              <div className="card-fallback">
-                                <strong>{d?.name || top.name}</strong>
-                                <span style={{ color: 'var(--muted)' }}>{d?.typeLine || top.typeLine}</span>
-                              </div>
-                            )}
-
-                            {group.cards.length > 1 && (
-                              <span className="card-stack-badge">&times;{group.cards.length}</span>
-                            )}
-
-                            {counterPairs.length > 0 && (
-                              <div className="card-ctrs">
-                                {counterPairs.map(([ck, val]) => (
-                                  <span key={ck} className={`card-ctr-chip ${ck === '-1/-1' ? 'minus' : ''}`}>
-                                    {ck === '+1/+1' ? `+${val}/+${val}` : ck === '-1/-1' ? `-${val}/-${val}` : `${ck}:${val}`}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-
-                            {d && d.keywords.length > 0 && (
-                              <div className="card-kws" title={d.keywords.join(', ')}>
-                                {d.keywords.slice(0, 4).map(kw => (
-                                  <span key={kw} className="card-kw-pip">{KW_ICON[kw] || kw.slice(0, 3)}</span>
-                                ))}
-                              </div>
-                            )}
-
-                            {d && d.hasPT && (
-                              <span className={`card-pt ${isDebuffed ? 'debuffed' : isBuffed ? 'buffed' : ''}`}>
-                                {d.power}/{d.toughness}{d.damage > 0 ? `(-${d.damage})` : ''}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
+              {/* Visual Tabletop Zone Piles Column (Library, Graveyard, Exile, Command) */}
+              <div className="seat-zones-col">
+                <button
+                  type="button"
+                  className="zone-pile is-library"
+                  onClick={() => onOpenZones(player.seatIdx, 'library')}
+                  onContextMenu={e => {
+                    if (isPrimary) {
+                      e.preventDefault();
+                      onDispatch({ type: 'DRAW_CARD', seatIdx: player.seatIdx, count: 1 });
+                    }
+                  }}
+                  title={isPrimary ? 'Click to search Library • Right-click to Draw 1' : 'Click to view Library'}
+                >
+                  <div className="zone-pile-info">
+                    <span className="zone-pile-title">LIB</span>
+                    <span className="zone-pile-count">{player.zones.library.length}</span>
                   </div>
-                );
-              })}
+                </button>
+
+                <button
+                  type="button"
+                  className="zone-pile is-graveyard"
+                  onClick={() => onOpenZones(player.seatIdx, 'graveyard')}
+                  onMouseEnter={e => {
+                    if (topGyCard) {
+                      onInspect(topGyCard);
+                      onCardHover?.(topGyCard, e.clientX);
+                    }
+                  }}
+                  onMouseLeave={() => onCardHover?.(null)}
+                  title={topGyCard ? `Graveyard (Top: ${topGyCard.name})` : 'Graveyard (Empty)'}
+                >
+                  {topGyCard?.img && <img className="zone-pile-bg" src={topGyCard.img} alt="" />}
+                  <div className="zone-pile-info">
+                    <span className="zone-pile-title">GY</span>
+                    <span className="zone-pile-count">{player.zones.graveyard.length}</span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  className="zone-pile is-exile"
+                  onClick={() => onOpenZones(player.seatIdx, 'exile')}
+                  onMouseEnter={e => {
+                    if (topExileCard) {
+                      onInspect(topExileCard);
+                      onCardHover?.(topExileCard, e.clientX);
+                    }
+                  }}
+                  onMouseLeave={() => onCardHover?.(null)}
+                  title={topExileCard ? `Exile (Top: ${topExileCard.name})` : 'Exile (Empty)'}
+                >
+                  {topExileCard?.img && <img className="zone-pile-bg" src={topExileCard.img} alt="" />}
+                  <div className="zone-pile-info">
+                    <span className="zone-pile-title">EXILE</span>
+                    <span className="zone-pile-count">{player.zones.exile.length}</span>
+                  </div>
+                </button>
+
+                {showCommandPile && (
+                  <button
+                    type="button"
+                    className="zone-pile is-command"
+                    onClick={() => onOpenZones(player.seatIdx, 'command')}
+                    onMouseEnter={e => {
+                      if (topCmdCard) {
+                        onInspect(topCmdCard);
+                        onCardHover?.(topCmdCard, e.clientX);
+                      }
+                    }}
+                    onMouseLeave={() => onCardHover?.(null)}
+                    title={`Command Zone (Tax +${player.commanderTax})`}
+                  >
+                    {topCmdCard?.img && <img className="zone-pile-bg" src={topCmdCard.img} alt="" />}
+                    <div className="zone-pile-info">
+                      <span className="zone-pile-title">CMD</span>
+                      <span className="zone-pile-count">
+                        {player.zones.command.length}
+                        {player.commanderTax > 0 ? ` (+${player.commanderTax})` : ''}
+                      </span>
+                    </div>
+                  </button>
+                )}
+              </div>
             </div>
           </section>
         );

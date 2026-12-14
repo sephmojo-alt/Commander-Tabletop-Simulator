@@ -51,6 +51,70 @@ const STEP_SHORT: Record<StepId, string> = {
   CLEANUP: 'Cln'
 };
 
+const MANA_META: Array<{ key: ManaType; cls: string; label: string; svg: React.ReactNode }> = [
+  {
+    key: 'W',
+    cls: 'w',
+    label: 'White',
+    svg: (
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none">
+        <circle cx="12" cy="12" r="4.5" fill="currentColor" />
+        <path d="M12 1.8v3.1M12 19.1v3.1M1.8 12h3.1M19.1 12h3.1M4.8 4.8l2.2 2.2M17 17l2.2 2.2M19.2 4.8L17 7M7 17l-2.2 2.2" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+      </svg>
+    )
+  },
+  {
+    key: 'U',
+    cls: 'u',
+    label: 'Blue',
+    svg: (
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
+        <path d="M12 2.5C12 2.5 5.5 10.3 5.5 15a6.5 6.5 0 0 0 13 0C18.5 10.3 12 2.5 12 2.5z" />
+      </svg>
+    )
+  },
+  {
+    key: 'B',
+    cls: 'b',
+    label: 'Black',
+    svg: (
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
+        <path d="M12 3C7.6 3 4.5 6 4.5 10c0 2.5 1.2 4.6 3 5.7V19a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-3.3c1.8-1.1 3-3.2 3-5.7 0-4-3.1-7-7.5-7zm-2.8 8.3a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2zm5.6 0a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2zM10.5 16h3v2h-3v-2z" />
+      </svg>
+    )
+  },
+  {
+    key: 'R',
+    cls: 'r',
+    label: 'Red',
+    svg: (
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
+        <path d="M13.5 2.3c.6 3.1-1.2 5.2-2.7 6.8-1.5 1.6-2.8 3.2-2.8 5.5A4 4 0 0 0 12 18.6c2.5 0 4.5-2 4.5-4.8 0-2.5-1.3-4.6-2.1-5.8 2.6 1.4 4.6 4.2 4.6 7.5 0 3.9-3.1 6.7-7 6.7S5 19.4 5 15.2c0-3.8 2.6-6.9 4.9-9.1 1.6-1.5 2.9-2.6 3.6-3.8z" />
+      </svg>
+    )
+  },
+  {
+    key: 'G',
+    cls: 'g',
+    label: 'Green',
+    svg: (
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
+        <path d="M12 2.5a5.2 5.2 0 0 0-5.1 4.5 4.2 4.2 0 0 0-2.4 3.8c0 2.3 1.9 4.2 4.2 4.2h1.9v4.2l-2.1 1.8h7l-2.1-1.8V15h1.9a4.2 4.2 0 0 0 4.2-4.2c0-1.7-1-3.1-2.4-3.8A5.2 5.2 0 0 0 12 2.5z" />
+      </svg>
+    )
+  },
+  {
+    key: 'C',
+    cls: 'c',
+    label: 'Colorless',
+    svg: (
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
+        <path d="M12 2.2 20.2 12 12 21.8 3.8 12 12 2.2zm0 4.5L7.6 12 12 17.3 16.4 12 12 6.7z" />
+      </svg>
+    )
+  }
+];
+
 interface ArrowLine {
   key: string;
   d: string;
@@ -917,7 +981,7 @@ export const App: React.FC = () => {
                     <div
                       key={c.id}
                       className={`card-tile ${isPlayable ? 'is-playable' : ''}`}
-                      style={{ height: 102 }}
+                      style={{ height: 118 }}
                       onMouseEnter={e => {
                         setInspectedCard(c);
                         handleCardHover(c, e.clientX);
@@ -944,28 +1008,48 @@ export const App: React.FC = () => {
 
               <aside className="mana-panel">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10.5 }}>
-                  <strong>Floating Mana</strong>
-                  <button type="button" style={{ padding: '1px 6px', fontSize: 10 }} onClick={() => ctrl.dispatch({ type: 'EMPTY_MANA_POOL', seatIdx: ctrl.activeControlSeat })}>
-                    Empty
+                  <strong style={{ letterSpacing: '0.03em', textTransform: 'uppercase', color: '#cbd5e1' }}>Floating Mana</strong>
+                  <button
+                    type="button"
+                    className="mana-clear-btn"
+                    onClick={() => ctrl.dispatch({ type: 'EMPTY_MANA_POOL', seatIdx: ctrl.activeControlSeat })}
+                  >
+                    Clear Pool
                   </button>
                 </div>
                 <div className="mana-grid">
-                  {(['W', 'U', 'B', 'R', 'G', 'C'] as ManaType[]).map(m => (
-                    <button
-                      key={m}
-                      type="button"
-                      className="mana-btn"
-                      onClick={() => ctrl.dispatch({ type: 'ADD_MANA', seatIdx: ctrl.activeControlSeat, manaType: m, amount: 1 })}
-                      onContextMenu={e => {
-                        e.preventDefault();
-                        ctrl.dispatch({ type: 'ADD_MANA', seatIdx: ctrl.activeControlSeat, manaType: m, amount: -1 });
-                      }}
-                      title="Left-click +1, Right-click -1"
-                    >
-                      <span>{m}</span>
-                      <span>{activeSeatObj.manaPool[m]}</span>
-                    </button>
-                  ))}
+                  {MANA_META.map(m => {
+                    const count = activeSeatObj.manaPool[m.key];
+                    return (
+                      <div key={m.key} className={`mana-chip mana-${m.cls} ${count > 0 ? 'has-mana' : ''}`} title={`${m.label} Mana`}>
+                        <button
+                          type="button"
+                          className="mana-adj-btn"
+                          aria-label={`Subtract ${m.label} mana`}
+                          onClick={() => ctrl.dispatch({ type: 'ADD_MANA', seatIdx: ctrl.activeControlSeat, manaType: m.key, amount: -1 })}
+                        >
+                          &minus;
+                        </button>
+                        <button
+                          type="button"
+                          className="mana-symbol-btn"
+                          aria-label={`Add ${m.label} mana`}
+                          onClick={() => ctrl.dispatch({ type: 'ADD_MANA', seatIdx: ctrl.activeControlSeat, manaType: m.key, amount: 1 })}
+                        >
+                          <span className={`mana-pip mana-pip-${m.cls}`} aria-hidden="true">{m.svg}</span>
+                          <span className="mana-count">{count}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="mana-adj-btn"
+                          aria-label={`Add ${m.label} mana`}
+                          onClick={() => ctrl.dispatch({ type: 'ADD_MANA', seatIdx: ctrl.activeControlSeat, manaType: m.key, amount: 1 })}
+                        >
+                          +
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </aside>
             </div>
