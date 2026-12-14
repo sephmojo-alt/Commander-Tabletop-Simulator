@@ -600,6 +600,7 @@ function executeCreateToken(
     keywords?: string[];
     oracleText?: string;
     img?: string;
+    tapped?: boolean;
     count: number;
   },
   events: ReduceResult['events'],
@@ -640,6 +641,7 @@ function executeCreateToken(
       oracleText: params.oracleText || '',
       img: params.img || '',
       isToken: true,
+      tapped: Boolean(params.tapped),
       summoningSick: true
     });
     state.cards[id] = tok;
@@ -1300,6 +1302,9 @@ function executeEffectListInternal(
             typeLine: eff.tokenTypeLine || 'Token Creature',
             power: eff.tokenPower,
             toughness: eff.tokenToughness,
+            keywords: eff.keywords,
+            oracleText: eff.tokenOracleText,
+            tapped: eff.tapped,
             count: eff.count || 1
           },
           events
@@ -1376,7 +1381,16 @@ function executeTriggerBodyInternal(
         }
       }
     } else if (qe.type === 'token') {
-      executeCreateToken(state, ctrlSeat, { name: qe.tokenName || 'Token', typeLine: 'Token', count: amt }, events);
+      const rawName = qe.tokenName || 'Token';
+      const ptMatch = rawName.match(/^(.+?)\s+(\d+)\/(\d+)$/);
+      executeCreateToken(
+        state,
+        ctrlSeat,
+        ptMatch
+          ? { name: ptMatch[1], typeLine: `Token Creature — ${ptMatch[1]}`, power: ptMatch[2], toughness: ptMatch[3], count: amt }
+          : { name: rawName, typeLine: `Token Artifact — ${rawName}`, count: amt },
+        events
+      );
     } else if (qe.type === 'tempBuff' && item.sourceCardId && state.cards[item.sourceCardId]?.zone === 'battlefield') {
       const parsed = parsePtModString(qe.ptMod || '+1/+1');
       state.manualContinuousEffects.push({

@@ -511,4 +511,111 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     expect(solo.turnNumber).toBe(2);
     expect(solo.winnerSeat).toBeNull();
   });
+
+  it('automatically creates creature, flying, Clue (Investigate), and tapped named land tokens when stack triggers resolve', () => {
+    let s = createInitialGameState({
+      format: 'MODERN',
+      players: [{ name: 'Alice' }]
+    });
+
+    // 1. Ajani, Nacatl Pariah ETB -> creates a 2/1 Cat Warrior creature token
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({
+        name: 'Ajani, Nacatl Pariah',
+        manaCost: '{1}{W}',
+        manaValue: 2,
+        typeLine: 'Legendary Creature — Cat Warrior',
+        basePower: '1',
+        baseToughness: '2',
+        oracleText: 'When Ajani, Nacatl Pariah enters, create a 2/1 white Cat Warrior creature token.'
+      })
+    }).state;
+    const ajaniId = s.players[0].zones.hand[0];
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: ajaniId }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state; // Resolves Ajani -> queues ETB trigger
+    expect(s.triggerQueue.length).toBe(1);
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state; // Resolves trigger -> creates Cat Warrior!
+    const catTok = s.players[0].zones.battlefield
+      .map(id => s.cards[id])
+      .find(c => c.isToken && c.name === 'Cat Warrior');
+    expect(catTok).toBeDefined();
+    expect(catTok?.basePower).toBe('2');
+    expect(catTok?.baseToughness).toBe('1');
+    expect(catTok?.typeLine).toContain('Token Creature');
+
+    // 2. Overlord of the Mistmoors ETB -> creates 2× 2/1 Insect tokens with Flying
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({
+        name: 'Overlord of the Mistmoors',
+        manaCost: '{5}{W}{W}',
+        manaValue: 7,
+        typeLine: 'Enchantment Creature — Avatar Horror',
+        basePower: '6',
+        baseToughness: '6',
+        oracleText: 'Whenever Overlord of the Mistmoors enters or attacks, create two 2/1 white Insect creature tokens with flying.'
+      })
+    }).state;
+    const mistId = s.players[0].zones.hand[0];
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: mistId }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    const insects = s.players[0].zones.battlefield
+      .map(id => s.cards[id])
+      .filter(c => c.isToken && c.name === 'Insect');
+    expect(insects.length).toBe(2);
+    expect(insects[0].keywords).toContain('Flying');
+
+    // 3. Thraben Inspector ETB (Investigate) -> creates a Clue artifact token
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({
+        name: 'Thraben Inspector',
+        manaCost: '{W}',
+        manaValue: 1,
+        typeLine: 'Creature — Human Soldier',
+        basePower: '1',
+        baseToughness: '2',
+        oracleText: 'When Thraben Inspector enters, investigate.'
+      })
+    }).state;
+    const inspId = s.players[0].zones.hand[0];
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: inspId }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    const clueTok = s.players[0].zones.battlefield
+      .map(id => s.cards[id])
+      .find(c => c.isToken && c.name === 'Clue');
+    expect(clueTok).toBeDefined();
+    expect(clueTok?.oracleText).toContain('Draw a card');
+
+    // 4. Overlord of the Hauntwoods ETB -> creates tapped Everywhere land token
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({
+        name: 'Overlord of the Hauntwoods',
+        manaCost: '{3}{G}{G}',
+        manaValue: 5,
+        typeLine: 'Enchantment Creature — Avatar Horror',
+        basePower: '6',
+        baseToughness: '5',
+        oracleText: 'Whenever Overlord of the Hauntwoods enters or attacks, create a tapped colorless Land enchantment token named Everywhere.'
+      })
+    }).state;
+    const hauntId = s.players[0].zones.hand[0];
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: hauntId }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    const everywhere = s.players[0].zones.battlefield
+      .map(id => s.cards[id])
+      .find(c => c.isToken && c.name === 'Everywhere');
+    expect(everywhere).toBeDefined();
+    expect(everywhere?.tapped).toBe(true);
+    expect(everywhere?.typeLine).toContain('Land');
+  });
 });

@@ -296,6 +296,7 @@ export interface SpellEffectSpec {
   tokenTypeLine?: string;
   tokenPower?: string;
   tokenToughness?: string;
+  tokenOracleText?: string;
   tapped?: boolean;
   extraToHand?: boolean;
   grantControllerLifePower?: boolean; // Swords to Plowshares

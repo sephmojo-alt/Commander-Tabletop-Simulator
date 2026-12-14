@@ -843,25 +843,80 @@ function parseClauseSpellEffects(clause: string): {
   if (selfGain) {
     effects.push({ kind: 'GAIN_LIFE', target: 'self', amount: parseInt(selfGain[1], 10) });
   }
-  const tokCre = txt.match(/\bcreate\s+(a|an|one|two|three|four|five|\d+)\s+(\d+\/\d+)\s+[^.,;]*?\b(Soldier|Goblin|Zombie|Spirit|Saproling|Elf|Angel|Dragon|Beast|Bird|Knight|Human|Wizard|Thopter|Servo)\b/i);
-  const tokArt = !tokCre ? txt.match(/\bcreate\s+(a|an|one|two|three|four|five|\d+)\s+(Treasure|Clue|Food|Blood|Map)\s+tokens?\b/i) : null;
+  // 8d. Universal Token Creation (Creature tokens of ANY subtype, Predefined Artifact tokens, Investigate, Named Land tokens!)
+  const PREDEFINED_TOKEN_ORACLE: Record<string, string> = {
+    Treasure: '{T}, Sacrifice this artifact: Add one mana of any color.',
+    Clue: '{2}, Sacrifice this artifact: Draw a card.',
+    Food: '{2}, {T}, Sacrifice this artifact: You gain 3 life.',
+    Blood: '{1}, {T}, Discard a card, Sacrifice this artifact: Draw a card.',
+    Map: '{1}, {T}, Sacrifice this artifact: Target creature you control explores.'
+  };
+
+  const tokCre = txt.match(
+    /\bcreate\s+(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+(?:(tapped(?:\s+and\s+attacking)?)\s+)?(\d+\/\d+)\s+([^.,;]+?)\s+creature\s+tokens?(?:\s+with\s+([^.,;]+?))?(?:\s+named\s+([A-Z][A-Za-z0-9' -]+?))?(?=[.,;\n]|$|\s+that\b)/i
+  );
+  const tokArt = !tokCre
+    ? txt.match(/\bcreate\s+(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+(?:(tapped)\s+)?(Treasure|Clue|Food|Blood|Map|Powerstone|Junk|Gold|Shard)\s+tokens?\b/i)
+    : null;
+  const tokNamed = !tokCre && !tokArt
+    ? txt.match(/\bcreate\s+(a|an|one|two|three|four|five|\d+)\s+(?:(tapped)\s+)?[^.,;]*?\b(land|artifact|enchantment)\b[^.,;]*?\btokens?\s+named\s+([A-Z][A-Za-z0-9' -]+?)(?=[.,;\n]|$|\s+that\b|\s+with\b)/i)
+    : null;
+
   if (tokCre) {
-    const [pw, tg] = tokCre[2].split('/');
+    const [pw, tg] = tokCre[3].split('/');
+    const rawDesc = tokCre[4].trim();
+    const subtypes = rawDesc
+      .split(/\s+/)
+      .filter(w => !/^(white|blue|black|red|green|colorless|artifact|enchantment|legendary|and)$/i.test(w))
+      .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+      .join(' ') || 'Creature';
+    const isArtCre = /\bartifact\b/i.test(rawDesc);
+    const isEnchCre = /\benchantment\b/i.test(rawDesc);
+    const typePrefix = `Token${isEnchCre ? ' Enchantment' : ''}${isArtCre ? ' Artifact' : ''} Creature`;
+    const tokName = tokCre[6]?.trim() || subtypes;
+    const kwList = tokCre[5] ? extractKeywordsFromClause(tokCre[5]) : [];
+    const tapped = Boolean(tokCre[2] || /\bthat\s+(?:is|are)\s+tapped\b/i.test(txt));
     effects.push({
       kind: 'CREATE_TOKEN',
       count: parseWordOrInt(tokCre[1], 1),
-      tokenName: `${tokCre[3]} ${tokCre[2]}`,
-      tokenTypeLine: `Token Creature — ${tokCre[3]}`,
+      tokenName: tokName,
+      tokenTypeLine: `${typePrefix} — ${subtypes}`,
       tokenPower: pw,
-      tokenToughness: tg
+      tokenToughness: tg,
+      keywords: kwList,
+      tapped
     });
   } else if (tokArt) {
-    const tName = tokArt[2].charAt(0).toUpperCase() + tokArt[2].slice(1).toLowerCase();
+    const tName = tokArt[3].charAt(0).toUpperCase() + tokArt[3].slice(1).toLowerCase();
     effects.push({
       kind: 'CREATE_TOKEN',
       count: parseWordOrInt(tokArt[1], 1),
       tokenName: tName,
-      tokenTypeLine: `Token Artifact — ${tName}`
+      tokenTypeLine: `Token Artifact — ${tName}`,
+      tokenOracleText: PREDEFINED_TOKEN_ORACLE[tName] || '',
+      tapped: Boolean(tokArt[2])
+    });
+  } else if (tokNamed) {
+    const tKind = tokNamed[3].charAt(0).toUpperCase() + tokNamed[3].slice(1).toLowerCase();
+    const tName = tokNamed[4].trim();
+    const isLand = tKind === 'Land';
+    effects.push({
+      kind: 'CREATE_TOKEN',
+      count: parseWordOrInt(tokNamed[1], 1),
+      tokenName: tName,
+      tokenTypeLine: `Token ${tKind}`,
+      tokenOracleText: isLand ? '({T}: Add {W}, {U}, {B}, {R}, or {G}.)' : '',
+      tapped: Boolean(tokNamed[2])
+    });
+  }
+
+  if (/\binvestigate\b/i.test(low)) {
+    effects.push({
+      kind: 'CREATE_TOKEN',
+      count: 1,
+      tokenName: 'Clue',
+      tokenTypeLine: 'Token Artifact — Clue',
+      tokenOracleText: PREDEFINED_TOKEN_ORACLE.Clue
     });
   }
 
