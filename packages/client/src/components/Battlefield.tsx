@@ -30,7 +30,6 @@ interface BattlefieldProps {
   validTargetPlayerSeats: Set<number>;
   onSelectTarget?: (target: TargetRef) => void;
   onInspect: (card: CardObject) => void;
-  onCardHover?: (card: CardObject | null, clientX?: number) => void;
   onCardClick: (card: CardObject, seatIdx: number) => void;
   onCardContext: (e: React.MouseEvent, card: CardObject, seatIdx: number) => void;
   onOpenZones: (seatIdx: number, tab: ZoneId) => void;
@@ -81,7 +80,6 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
   validTargetPlayerSeats,
   onSelectTarget,
   onInspect,
-  onCardHover,
   onCardClick,
   onCardContext,
   onOpenZones,
@@ -190,11 +188,7 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                         (top.isCommander ? ' is-commander' : '')
                       }
                       style={{ zIndex: 3 }}
-                      onMouseEnter={e => {
-                        onInspect(top);
-                        onCardHover?.(top, e.clientX);
-                      }}
-                      onMouseLeave={() => onCardHover?.(null)}
+                      onMouseEnter={() => onInspect(top)}
                       onClick={() => {
                         if (isValidTgt && onSelectTarget) {
                           onSelectTarget({ kind: 'card', id: top.id, seatIdx: player.seatIdx, label: d?.name || top.name });
@@ -339,13 +333,9 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                   type="button"
                   className="zone-pile is-graveyard"
                   onClick={() => onOpenZones(player.seatIdx, 'graveyard')}
-                  onMouseEnter={e => {
-                    if (topGyCard) {
-                      onInspect(topGyCard);
-                      onCardHover?.(topGyCard, e.clientX);
-                    }
+                  onMouseEnter={() => {
+                    if (topGyCard) onInspect(topGyCard);
                   }}
-                  onMouseLeave={() => onCardHover?.(null)}
                   title={topGyCard ? `Graveyard (Top: ${topGyCard.name})` : 'Graveyard (Empty)'}
                 >
                   {topGyCard?.img && <img className="zone-pile-bg" src={topGyCard.img} alt="" />}
@@ -359,13 +349,9 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                   type="button"
                   className="zone-pile is-exile"
                   onClick={() => onOpenZones(player.seatIdx, 'exile')}
-                  onMouseEnter={e => {
-                    if (topExileCard) {
-                      onInspect(topExileCard);
-                      onCardHover?.(topExileCard, e.clientX);
-                    }
+                  onMouseEnter={() => {
+                    if (topExileCard) onInspect(topExileCard);
                   }}
-                  onMouseLeave={() => onCardHover?.(null)}
                   title={topExileCard ? `Exile (Top: ${topExileCard.name})` : 'Exile (Empty)'}
                 >
                   {topExileCard?.img && <img className="zone-pile-bg" src={topExileCard.img} alt="" />}
@@ -380,13 +366,9 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                     type="button"
                     className="zone-pile is-command"
                     onClick={() => onOpenZones(player.seatIdx, 'command')}
-                    onMouseEnter={e => {
-                      if (topCmdCard) {
-                        onInspect(topCmdCard);
-                        onCardHover?.(topCmdCard, e.clientX);
-                      }
+                    onMouseEnter={() => {
+                      if (topCmdCard) onInspect(topCmdCard);
                     }}
-                    onMouseLeave={() => onCardHover?.(null)}
                     title={`Command Zone (Tax +${player.commanderTax})`}
                   >
                     {topCmdCard?.img && <img className="zone-pile-bg" src={topCmdCard.img} alt="" />}
