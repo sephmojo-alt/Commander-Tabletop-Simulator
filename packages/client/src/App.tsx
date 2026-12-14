@@ -28,6 +28,7 @@ import {
   ModalSpellPickerModal,
   SandboxModal,
   ScrySurveilModal,
+  TokenCreatorModal,
   TutorLibraryModal,
   ZoneDrawerModal
 } from './components/Modals.js';
@@ -146,7 +147,7 @@ export const App: React.FC = () => {
     const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 360));
     setCtxMenu({ ...payload, x, y });
   };
-  const [modal, setModal] = useState<null | { kind: 'layers' | 'deck' | 'sandbox' | 'bug'; card?: CardObject } | { kind: 'zones'; seatIdx: number; tab: ZoneId }>(null);
+  const [modal, setModal] = useState<null | { kind: 'layers' | 'deck' | 'sandbox' | 'bug' | 'token'; card?: CardObject } | { kind: 'zones'; seatIdx: number; tab: ZoneId }>(null);
   const [pendingCast, setPendingCast] = useState<{ card: CardObject; targets: TargetRef[]; chosenModeIdx?: number } | null>(null);
   const [pendingAbility, setPendingAbility] = useState<{ card: CardObject; abilityIdx: number; label: string; targets: TargetRef[] } | null>(null);
   const [pendingModalSpell, setPendingModalSpell] = useState<{ card: CardObject; options: ModalSpellOption[] } | null>(null);
@@ -1243,9 +1244,10 @@ export const App: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: ctrl.activeControlSeat, name: 'Soldier 1/1', typeLine: 'Token Creature — Soldier', power: '1', toughness: '1', count: 1 })}
+                  onClick={() => setModal({ kind: 'token' })}
+                  title="Search any official Scryfall token or create custom tokens (unlimited quantity)"
                 >
-                  + 1/1 Token
+                  + Token
                 </button>
                 <button type="button" onClick={() => setModal({ kind: 'zones', seatIdx: ctrl.activeControlSeat, tab: 'library' })}>
                   Search Zones
@@ -1561,6 +1563,62 @@ export const App: React.FC = () => {
                         🔄 Transform
                       </button>
                     )}
+                    {liveCard.isToken && (
+                      <>
+                        <div className="ctx-sep" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            ctrl.dispatch({
+                              type: 'CREATE_TOKEN',
+                              seatIdx: ctxMenu.seatIdx,
+                              name: liveCard.name,
+                              typeLine: liveCard.typeLine,
+                              power: liveCard.basePower,
+                              toughness: liveCard.baseToughness,
+                              colors: liveCard.colors,
+                              keywords: liveCard.keywords,
+                              oracleText: liveCard.oracleText,
+                              img: liveCard.img,
+                              count: 1
+                            });
+                            setCtxMenu(null);
+                          }}
+                        >
+                          🪙 Duplicate Token (+1)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            ctrl.dispatch({
+                              type: 'CREATE_TOKEN',
+                              seatIdx: ctxMenu.seatIdx,
+                              name: liveCard.name,
+                              typeLine: liveCard.typeLine,
+                              power: liveCard.basePower,
+                              toughness: liveCard.baseToughness,
+                              colors: liveCard.colors,
+                              keywords: liveCard.keywords,
+                              oracleText: liveCard.oracleText,
+                              img: liveCard.img,
+                              count: 5
+                            });
+                            setCtxMenu(null);
+                          }}
+                        >
+                          🪙 Duplicate Token (+5)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, toZone: 'exile' });
+                            setCtxMenu(null);
+                          }}
+                        >
+                          🗑️ Delete Token
+                        </button>
+                      </>
+                    )}
                   </>
                 )}
                 {liveCard.zone === 'hand' && (
@@ -1826,8 +1884,11 @@ export const App: React.FC = () => {
                 👁️ Surveil 1
               </button>
               <div className="ctx-sep" />
+              <button type="button" onClick={() => { setModal({ kind: 'token' }); setCtxMenu(null); }}>
+                🪙 Token Search / Custom Token...
+              </button>
               <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: ctxMenu.seatIdx, name: 'Soldier', typeLine: 'Token Creature — Soldier', power: '1', toughness: '1', count: 1 }); setCtxMenu(null); }}>
-                🛡️ Create 1/1 Soldier Token
+                🛡️ Quick 1/1 Soldier Token
               </button>
               <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: ctxMenu.seatIdx, name: 'Treasure', typeLine: 'Token Artifact — Treasure', count: 1 }); setCtxMenu(null); }}>
                 💰 Create Treasure Token
@@ -1868,6 +1929,9 @@ export const App: React.FC = () => {
       )}
       {modal?.kind === 'bug' && (
         <BugReporterModal state={state} flaggedCard={modal.card} replayBundle={ctrl.exportReplayBundle()} onToast={ctrl.showToast} onClose={() => setModal(null)} />
+      )}
+      {modal?.kind === 'token' && (
+        <TokenCreatorModal state={state} defaultSeat={ctrl.activeControlSeat} onDispatch={ctrl.dispatch} onToast={ctrl.showToast} onClose={() => setModal(null)} />
       )}
       {pendingModalSpell && (
         <ModalSpellPickerModal

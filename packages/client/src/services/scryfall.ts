@@ -137,6 +137,54 @@ export async function fetchScryfallCardByName(name: string): Promise<ImportedCar
   }
 }
 
+export interface ScryfallTokenResult {
+  id: string;
+  name: string;
+  typeLine: string;
+  power: string;
+  toughness: string;
+  colors: Color[];
+  keywords: string[];
+  oracleText: string;
+  img: string;
+  setCode: string;
+}
+
+const scryfallTokenCache = new Map<string, ScryfallTokenResult[]>();
+
+export async function searchScryfallTokens(query: string): Promise<ScryfallTokenResult[]> {
+  const clean = query.trim();
+  const key = clean.toLowerCase();
+  if (scryfallTokenCache.has(key)) {
+    return scryfallTokenCache.get(key)!;
+  }
+  const q = clean ? `is:token ${clean}` : 'is:token';
+  try {
+    const res = await fetch(`https://api.scryfall.com/cards/search?q=${encodeURIComponent(q)}&unique=cards&order=released`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const list: ScryfallTokenResult[] = (data.data || []).slice(0, 24).map((sc: Record<string, any>) => {
+      const f0 = Array.isArray(sc.card_faces) ? sc.card_faces[0] : undefined;
+      return {
+        id: String(sc.id || Math.random()),
+        name: String(sc.name || f0?.name || 'Token'),
+        typeLine: String(sc.type_line || f0?.type_line || 'Token'),
+        power: sc.power !== undefined ? String(sc.power) : (f0?.power !== undefined ? String(f0.power) : ''),
+        toughness: sc.toughness !== undefined ? String(sc.toughness) : (f0?.toughness !== undefined ? String(f0.toughness) : ''),
+        colors: (Array.isArray(sc.colors) ? sc.colors : f0?.colors || []) as Color[],
+        keywords: Array.isArray(sc.keywords) ? sc.keywords : [],
+        oracleText: String(sc.oracle_text || f0?.oracle_text || ''),
+        img: String(sc.image_uris?.normal || f0?.image_uris?.normal || ''),
+        setCode: String(sc.set || '').toUpperCase()
+      };
+    });
+    scryfallTokenCache.set(key, list);
+    return list;
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchScryfallRulings(oracleId: string): Promise<string[]> {
   if (!oracleId) return [];
   try {

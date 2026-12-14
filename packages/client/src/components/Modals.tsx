@@ -6,6 +6,7 @@ import {
   parsePtModString,
   validateDeckLegality,
   type CardObject,
+  type Color,
   type EnginePrompt,
   type GameAction,
   type GameState,
@@ -17,7 +18,9 @@ import {
   fetchScryfallCardByName,
   fetchScryfallDeck,
   parseDecklistText,
-  SAMPLE_DECKS
+  SAMPLE_DECKS,
+  searchScryfallTokens,
+  type ScryfallTokenResult
 } from '../services/scryfall.js';
 
 export const LayersModal: React.FC<{
@@ -664,6 +667,254 @@ export const ModalSpellPickerModal: React.FC<{
         </div>
         <div className="modal-foot">
           <button type="button" onClick={onClose}>Cancel</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface QuickTokenPreset {
+  name: string;
+  typeLine: string;
+  power?: string;
+  toughness?: string;
+  colors?: Color[];
+  keywords?: string[];
+  oracleText?: string;
+}
+
+const COMMON_TOKEN_PRESETS: QuickTokenPreset[] = [
+  { name: 'Treasure', typeLine: 'Token Artifact — Treasure', oracleText: '{T}, Sacrifice this artifact: Add one mana of any color.' },
+  { name: 'Clue', typeLine: 'Token Artifact — Clue', oracleText: '{2}, Sacrifice this artifact: Draw a card.' },
+  { name: 'Food', typeLine: 'Token Artifact — Food', oracleText: '{2}, {T}, Sacrifice this artifact: You gain 3 life.' },
+  { name: 'Soldier', typeLine: 'Token Creature — Soldier', power: '1', toughness: '1', colors: ['W'] },
+  { name: 'Goblin', typeLine: 'Token Creature — Goblin', power: '1', toughness: '1', colors: ['R'] },
+  { name: 'Zombie', typeLine: 'Token Creature — Zombie', power: '2', toughness: '2', colors: ['B'] },
+  { name: 'Spirit', typeLine: 'Token Creature — Spirit', power: '1', toughness: '1', colors: ['W'], keywords: ['Flying'], oracleText: 'Flying' },
+  { name: 'Angel', typeLine: 'Token Creature — Angel', power: '4', toughness: '4', colors: ['W'], keywords: ['Flying'], oracleText: 'Flying' },
+  { name: 'Beast', typeLine: 'Token Creature — Beast', power: '3', toughness: '3', colors: ['G'] },
+  { name: 'Thopter', typeLine: 'Token Artifact Creature — Thopter', power: '1', toughness: '1', keywords: ['Flying'], oracleText: 'Flying' },
+  { name: 'Elf Warrior', typeLine: 'Token Creature — Elf Warrior', power: '1', toughness: '1', colors: ['G'] },
+  { name: 'Saproling', typeLine: 'Token Creature — Saproling', power: '1', toughness: '1', colors: ['G'] }
+];
+
+export const TokenCreatorModal: React.FC<{
+  state: GameState;
+  defaultSeat: number;
+  onDispatch: (a: GameAction) => void;
+  onToast: (msg: string) => void;
+  onClose: () => void;
+}> = ({ state, defaultSeat, onDispatch, onToast, onClose }) => {
+  const [targetSeat, setTargetSeat] = useState(defaultSeat);
+  const [count, setCount] = useState(1);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [results, setResults] = useState<ScryfallTokenResult[]>([]);
+  const [searchedOnce, setSearchedOnce] = useState(false);
+
+  // Custom token fields
+  const [customName, setCustomName] = useState('Token');
+  const [customType, setCustomType] = useState('Token Creature');
+  const [customPower, setCustomPower] = useState('2');
+  const [customToughness, setCustomToughness] = useState('2');
+  const [customKeywords, setCustomKeywords] = useState('');
+  const [customOracle, setCustomOracle] = useState('');
+  const [customColors, setCustomColors] = useState<Color[]>([]);
+
+  const safeQty = Math.max(1, Math.floor(Number(count) || 1));
+
+  const runSearch = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    setSearching(true);
+    setSearchedOnce(true);
+    try {
+      const found = await searchScryfallTokens(searchQuery);
+      setResults(found);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const spawnToken = (tok: {
+    name: string;
+    typeLine: string;
+    power?: string;
+    toughness?: string;
+    colors?: Color[];
+    keywords?: string[];
+    oracleText?: string;
+    img?: string;
+  }) => {
+    onDispatch({
+      type: 'CREATE_TOKEN',
+      seatIdx: targetSeat,
+      name: tok.name || 'Token',
+      typeLine: tok.typeLine || 'Token Creature',
+      power: tok.power,
+      toughness: tok.toughness,
+      colors: tok.colors,
+      keywords: tok.keywords,
+      oracleText: tok.oracleText,
+      img: tok.img,
+      count: safeQty
+    });
+    onToast(`Created ${safeQty}× ${tok.name} token(s) for S${targetSeat + 1}.`);
+    onClose();
+  };
+
+  const toggleColor = (col: Color) => {
+    setCustomColors(prev => (prev.includes(col) ? prev.filter(c => c !== col) : [...prev, col]));
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" style={{ maxWidth: 740 }} onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>🪙 Create Token &mdash; Scryfall Token Search &amp; Custom Builder</h3>
+          <button type="button" onClick={onClose}>&times;</button>
+        </div>
+
+        {/* Quantity & Target Seat Strip */}
+        <div className="lobby-row" style={{ justifyContent: 'space-between' }}>
+          <div className="lobby-row">
+            <label style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+              Quantity:
+              <input
+                type="number"
+                min={1}
+                style={{ width: 68, marginLeft: 6 }}
+                value={count}
+                onChange={e => setCount(Math.max(1, parseInt(e.target.value, 10) || 1))}
+              />
+            </label>
+            {[1, 2, 5, 10, 20].map(q => (
+              <button key={q} type="button" className={safeQty === q ? 'active-pill' : ''} onClick={() => setCount(q)}>
+                &times;{q}
+              </button>
+            ))}
+          </div>
+          <select value={targetSeat} onChange={e => setTargetSeat(Number(e.target.value))}>
+            {state.players.map(p => (
+              <option key={p.seatIdx} value={p.seatIdx}>For S{p.seatIdx + 1}: {p.name}</option>
+            ))}
+          </select>
+        </div>
+
+        <div className="modal-body">
+          {/* 1. Scryfall Live Token Search */}
+          <form className="lobby-row" onSubmit={runSearch}>
+            <input
+              style={{ flex: 1 }}
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              placeholder="Search any official MTG token on Scryfall (e.g. Treasure, Goblin, Angel, Eldrazi, Construct, Marit Lage)..."
+              autoFocus
+            />
+            <button type="submit" className="primary" disabled={searching}>
+              {searching ? 'Searching...' : '🔍 Search Tokens'}
+            </button>
+          </form>
+
+          {searchedOnce && (
+            results.length === 0 ? (
+              <p style={{ fontSize: 11.5, color: 'var(--muted)', margin: '2px 0' }}>
+                No official Scryfall tokens matched "{searchQuery}". Try another term or use the Custom Builder below.
+              </p>
+            ) : (
+              <div className="token-results-grid">
+                {results.map(tok => (
+                  <button
+                    key={tok.id}
+                    type="button"
+                    className="token-result-card"
+                    onClick={() => spawnToken(tok)}
+                    title={`Create ${safeQty}× ${tok.name} (${tok.typeLine})`}
+                  >
+                    {tok.img ? (
+                      <img src={tok.img} alt={tok.name} />
+                    ) : (
+                      <div className="token-result-fallback">{tok.name}</div>
+                    )}
+                    <div className="token-result-meta">
+                      <strong>{tok.name}</strong>
+                      <span>
+                        {tok.power !== '' && tok.toughness !== '' ? `${tok.power}/${tok.toughness} • ` : ''}
+                        {tok.setCode}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )
+          )}
+
+          {/* 2. Quick Common Token Presets */}
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--muted)', marginBottom: 5, textTransform: 'uppercase' }}>
+              Quick Common Tokens (1-Click Create &times;{safeQty})
+            </div>
+            <div className="lobby-row">
+              {COMMON_TOKEN_PRESETS.map(p => (
+                <button key={p.name} type="button" onClick={() => spawnToken(p)}>
+                  {p.name}{p.power ? ` ${p.power}/${p.toughness}` : ''}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 3. Custom Token Builder */}
+          <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+            <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--muted)', marginBottom: 6, textTransform: 'uppercase' }}>
+              Custom Token Builder
+            </div>
+            <div className="lobby-row">
+              <input style={{ flex: 1, minWidth: 120 }} value={customName} onChange={e => setCustomName(e.target.value)} placeholder="Token name" />
+              <input style={{ flex: 1.2, minWidth: 150 }} value={customType} onChange={e => setCustomType(e.target.value)} placeholder="Type line (e.g. Token Creature — Dragon)" />
+              <input style={{ width: 52 }} value={customPower} onChange={e => setCustomPower(e.target.value)} placeholder="Pow" title="Power (leave blank for noncreature)" />
+              <span style={{ color: 'var(--muted)' }}>/</span>
+              <input style={{ width: 52 }} value={customToughness} onChange={e => setCustomToughness(e.target.value)} placeholder="Tgh" title="Toughness (leave blank for noncreature)" />
+            </div>
+            <div className="lobby-row" style={{ marginTop: 6 }}>
+              <input style={{ flex: 1 }} value={customKeywords} onChange={e => setCustomKeywords(e.target.value)} placeholder="Keywords (e.g. Flying, Vigilance, Lifelink)" />
+              <input style={{ flex: 1.2 }} value={customOracle} onChange={e => setCustomOracle(e.target.value)} placeholder="Oracle text (optional)" />
+            </div>
+            <div className="lobby-row" style={{ marginTop: 6, justifyContent: 'space-between' }}>
+              <div className="lobby-row">
+                <span style={{ fontSize: 11, color: 'var(--muted)' }}>Colors:</span>
+                {(['W', 'U', 'B', 'R', 'G'] as Color[]).map(col => (
+                  <button
+                    key={col}
+                    type="button"
+                    className={customColors.includes(col) ? 'active-pill' : ''}
+                    onClick={() => toggleColor(col)}
+                  >
+                    {col}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="success"
+                onClick={() =>
+                  spawnToken({
+                    name: customName.trim() || 'Token',
+                    typeLine: customType.trim() || 'Token Creature',
+                    power: customPower.trim(),
+                    toughness: customToughness.trim(),
+                    colors: customColors,
+                    keywords: customKeywords.split(',').map(k => k.trim()).filter(Boolean),
+                    oracleText: customOracle.trim()
+                  })
+                }
+              >
+                Create &times;{safeQty} Custom Token
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="modal-foot">
+          <button type="button" onClick={onClose}>Close</button>
         </div>
       </div>
     </div>
