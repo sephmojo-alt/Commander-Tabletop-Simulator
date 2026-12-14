@@ -1,0 +1,41 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      ".read": false,
+      ".write": false,
+      "$roomCode": {
+        ".read": "$roomCode.matches(/^[A-Za-z0-9_-]{4,16}$/)",
+        ".write": false,
+        "staging": {
+          ".write": "$roomCode.matches(/^[A-Za-z0-9_-]{4,16}$/)"
+        },
+        "joins": {
+          "$playerId": {
+            ".write": "$roomCode.matches(/^[A-Za-z0-9_-]{4,16}$/) && $playerId.matches(/^[A-Za-z0-9_-]{1,64}$/)"
+          }
+        },
+        "readyFlags": {
+          "$playerId": {
+            ".write": "$roomCode.matches(/^[A-Za-z0-9_-]{4,16}$/) && $playerId.matches(/^[A-Za-z0-9_-]{1,64}$/)"
+          }
+        },
+        "game": {
+          ".write": "$roomCode.matches(/^[A-Za-z0-9_-]{4,16}$/)"
+        },
+        "presence": {
+          "$playerId": {
+            ".write": "$roomCode.matches(/^[A-Za-z0-9_-]{4,16}$/) && $playerId.matches(/^[A-Za-z0-9_-]{1,64}$/)"
+          }
+        },
+        "activityStatus": {
+          ".write": "$roomCode.matches(/^[A-Za-z0-9_-]{4,16}$/)"
+        },
+        "activityEvents": {
+          ".write": "$roomCode.matches(/^[A-Za-z0-9_-]{4,16}$/)"
+        }
+      }
+    }
+  }
+}
