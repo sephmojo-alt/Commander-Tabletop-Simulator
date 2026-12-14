@@ -70,6 +70,7 @@ export interface FormatRules {
   singleton: boolean;
   maxCopies: number;
   firstPlayerSkipsDraw: boolean;
+  freeMulligans: number;
 }
 
 export interface ParsedManaCost {
@@ -499,6 +500,8 @@ export interface PlayerState {
   maxLandsPerTurn: number;
   handRevealedToAll: boolean;
   playWithTopRevealed: boolean;
+  mulligansTaken: number;
+  openingHandKept: boolean;
   zones: Record<ZoneId, string[]>; // Ordered arrays of card IDs
 }
 
@@ -545,6 +548,15 @@ export type EnginePrompt =
       tapped?: boolean;
       filterSubtypes?: string[];
       cardIds: string[];
+    }
+  | {
+      id: string;
+      kind: 'MULLIGAN_DECISION';
+      seatIdx: number;
+      mulligansTaken: number;
+      freeMulligans: number;
+      cardsToBottom: number;
+      phase: 'decide' | 'bottom';
     };
 
 export interface ReplaceableEvent {
@@ -599,7 +611,10 @@ export interface GameState {
 // ============================================================================
 
 export type GameAction =
-  | { type: 'LOAD_DECK'; seatIdx: number; cards: Omit<CardObject, 'id' | 'ownerSeat' | 'controllerSeat' | 'zone' | 'timestamp'>[]; shuffle?: boolean }
+  | { type: 'LOAD_DECK'; seatIdx: number; cards: Omit<CardObject, 'id' | 'ownerSeat' | 'controllerSeat' | 'zone' | 'timestamp'>[]; shuffle?: boolean; startOpeningHand?: boolean }
+  | { type: 'START_OPENING_HAND'; seatIdx: number; targetSeat?: number }
+  | { type: 'TAKE_MULLIGAN'; seatIdx: number; promptId: string }
+  | { type: 'KEEP_OPENING_HAND'; seatIdx: number; promptId: string; bottomCardIds?: string[] }
   | { type: 'DRAW_CARD'; seatIdx: number; count?: number }
   | { type: 'PLAY_LAND'; seatIdx: number; cardId: string }
   | { type: 'CAST_SPELL'; seatIdx: number; cardId: string; targets?: TargetRef[]; payMana?: boolean; autoTap?: boolean; chosenModeIdx?: number }

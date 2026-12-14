@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   compileCardDSL,
   extractKeywordsFromClause,
+  FORMAT_RULES,
   getLegalTargetsForRequirement,
   parsePtModString,
   validateDeckLegality,
@@ -235,12 +236,9 @@ export const DeckbuilderModal: React.FC<{
       const { cards, legalityEntries, missing } = await fetchScryfallDeck(parsed);
       const leg = validateDeckLegality(state.format, legalityEntries);
       setReport(leg);
-      onDispatch({ type: 'LOAD_DECK', seatIdx, cards, shuffle: true });
-      if (drawSeven) {
-        onDispatch({ type: 'DRAW_CARD', seatIdx, count: 7 });
-      }
+      onDispatch({ type: 'LOAD_DECK', seatIdx, cards, shuffle: true, startOpeningHand: drawSeven });
       onToast(`Loaded ${cards.length} cards to Seat ${seatIdx + 1}${missing.length ? ` (${missing.length} proxy)` : ''}.`);
-      if (leg.valid) onClose();
+      if (leg.valid || drawSeven) onClose();
     } finally {
       setLoading(false);
     }
@@ -273,7 +271,7 @@ export const DeckbuilderModal: React.FC<{
         <div className="modal-foot">
           <button type="button" onClick={onClose}>Cancel</button>
           <button type="button" className="primary" disabled={loading} onClick={() => importAndValidate(true)}>
-            {loading ? 'Fetching Scryfall...' : 'Import, Validate & Draw 7'}
+            {loading ? 'Fetching Scryfall...' : 'Import & Opening Hand (7)'}
           </button>
         </div>
       </div>
@@ -915,6 +913,174 @@ export const TokenCreatorModal: React.FC<{
 
         <div className="modal-foot">
           <button type="button" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const OpeningHandModal: React.FC<{
+  state: GameState;
+  prompt: Extract<EnginePrompt, { kind: 'MULLIGAN_DECISION' }>;
+  onDispatch: (a: GameAction) => void;
+  onInspect: (c: CardObject) => void;
+  onClose: () => void;
+}> = ({ state, prompt, onDispatch, onInspect, onClose }) => {
+  const [selectingBottom, setSelectingBottom] = useState<boolean>(prompt.phase === 'bottom');
+  const [selectedBottomIds, setSelectedBottomIds] = useState<string[]>([]);
+
+  const player = state.players[prompt.seatIdx];
+  const rules = FORMAT_RULES[state.format];
+  const handCards = (player?.zones.hand || []).map(id => state.cards[id]).filter(Boolean);
+  const landCount = handCards.filter(c => /\bland\b/i.test(c.typeLine)).length;
+  const spellCount = handCards.length - landCount;
+
+  const requiredBottom = Math.min(handCards.length, prompt.cardsToBottom);
+  const keepSize = Math.max(0, handCards.length - requiredBottom);
+  const nextMulliganNum = prompt.mulligansTaken + 1;
+  const nextIsFree = nextMulliganNum <= prompt.freeMulligans;
+  const nextBottomCount = Math.min(7, Math.max(0, nextMulliganNum - prompt.freeMulligans));
+  const canMulliganAgain = prompt.mulligansTaken < 7 + prompt.freeMulligans && (player?.zones.library.length || 0) + handCards.length > 0;
+
+  const toggleBottomCard = (cid: string) => {
+    if (!selectingBottom) return;
+    setSelectedBottomIds(prev => {
+      if (prev.includes(cid)) return prev.filter(id => id !== cid);
+      if (prev.length >= requiredBottom) {
+        return [...prev.slice(1), cid];
+      }
+      return [...prev, cid];
+    });
+  };
+
+  const handleMulligan = () => {
+    setSelectingBottom(false);
+    setSelectedBottomIds([]);
+    onDispatch({ type: 'TAKE_MULLIGAN', seatIdx: prompt.seatIdx, promptId: prompt.id });
+  };
+
+  const handleKeepClick = () => {
+    if (requiredBottom === 0) {
+      onDispatch({ type: 'KEEP_OPENING_HAND', seatIdx: prompt.seatIdx, promptId: prompt.id, bottomCardIds: [] });
+      return;
+    }
+    setSelectedBottomIds([]);
+    setSelectingBottom(true);
+  };
+
+  const handleConfirmBottom = () => {
+    if (selectedBottomIds.length !== requiredBottom) return;
+    onDispatch({
+      type: 'KEEP_OPENING_HAND',
+      seatIdx: prompt.seatIdx,
+      promptId: prompt.id,
+      bottomCardIds: selectedBottomIds
+    });
+  };
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-card" style={{ maxWidth: 880 }} onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>
+            🎴 Opening Hand &mdash; {player?.name || `Seat ${prompt.seatIdx + 1}`}
+            {prompt.mulligansTaken > 0 ? ` (Mulligan #${prompt.mulligansTaken})` : ''}
+          </h3>
+          <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
+        </div>
+
+        {/* Format Mulligan Rule Banner */}
+        <div className="opening-rule-banner">
+          <div className="lobby-row">
+            <span className="badge accent">{rules.label}</span>
+            <span className="badge">{landCount} Land{landCount === 1 ? '' : 's'} &bull; {spellCount} Spell{spellCount === 1 ? '' : 's'}</span>
+            {prompt.freeMulligans > 0 ? (
+              <span className="badge live">
+                {prompt.mulligansTaken < prompt.freeMulligans
+                  ? '1st Mulligan FREE (Multiplayer)'
+                  : 'Free Mulligan Used'}
+              </span>
+            ) : (
+              <span className="badge">London Mulligan (0 Free)</span>
+            )}
+          </div>
+          <div style={{ fontSize: 11.5, color: '#fde68a', fontWeight: 700 }}>
+            {selectingBottom
+              ? `Select ${requiredBottom} card${requiredBottom === 1 ? '' : 's'} to put on the bottom of your library (${selectedBottomIds.length}/${requiredBottom} selected)`
+              : requiredBottom === 0
+              ? `Keep all ${handCards.length} cards (0 to bottom)`
+              : `Keeping requires putting ${requiredBottom} card${requiredBottom === 1 ? '' : 's'} on the bottom of your library (keep ${keepSize})`}
+          </div>
+        </div>
+
+        <div className="modal-body">
+          <div className="opening-hand-grid">
+            {handCards.map(c => {
+              const selIdx = selectedBottomIds.indexOf(c.id);
+              const isSelected = selIdx !== -1;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`opening-hand-card ${selectingBottom ? 'is-pickable' : ''} ${isSelected ? 'is-selected-bottom' : ''}`}
+                  onMouseEnter={() => onInspect(c)}
+                  onClick={() => toggleBottomCard(c.id)}
+                >
+                  {isSelected && (
+                    <span className="opening-bottom-badge">⬇ Bottom #{selIdx + 1}</span>
+                  )}
+                  {c.img ? (
+                    <img src={c.img} alt={c.name} />
+                  ) : (
+                    <div className="opening-hand-fallback">
+                      <strong>{c.name}</strong>
+                      <span>{c.manaCost}</span>
+                      <span style={{ fontSize: 9.5, color: 'var(--muted)' }}>{c.typeLine}</span>
+                    </div>
+                  )}
+                  <div className="opening-hand-name">{c.name}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="modal-foot" style={{ justifyContent: 'space-between' }}>
+          {!selectingBottom ? (
+            <>
+              <button
+                type="button"
+                className="warn"
+                disabled={!canMulliganAgain}
+                onClick={handleMulligan}
+              >
+                🔀 Mulligan to 7 {nextIsFree ? '(FREE!)' : `(Bottom ${nextBottomCount})`}
+              </button>
+              <button type="button" className="success" onClick={handleKeepClick}>
+                ✅ Keep Hand {requiredBottom > 0 ? `(Choose ${requiredBottom} to Bottom)` : `(${keepSize} Cards)`}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectingBottom(false);
+                  setSelectedBottomIds([]);
+                }}
+              >
+                &larr; Back
+              </button>
+              <button
+                type="button"
+                className="success"
+                disabled={selectedBottomIds.length !== requiredBottom}
+                onClick={handleConfirmBottom}
+              >
+                ✅ Confirm Keep {keepSize} (Bottom {selectedBottomIds.length}/{requiredBottom})
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

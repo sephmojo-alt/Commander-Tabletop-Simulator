@@ -297,6 +297,21 @@ export const RightRail: React.FC<RightRailProps> = ({
                     )}
                   </>
                 )}
+                {pr.kind === 'MULLIGAN_DECISION' && (
+                  <>
+                    <strong>🎴 Opening Hand Decision (Seat {pr.seatIdx + 1})</strong>
+                    <div className="stack-oracle">
+                      Mulligan #{pr.mulligansTaken} &bull; {pr.cardsToBottom > 0 ? `Keep puts ${pr.cardsToBottom} on bottom` : '0 cards to bottom'}
+                    </div>
+                    {pr.seatIdx === activeControlSeat && onOpenPrompt && (
+                      <div className="row-actions">
+                        <button type="button" className="primary" onClick={() => onOpenPrompt(pr.id)}>
+                          Open Mulligan Decision
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             ))}
           </div>

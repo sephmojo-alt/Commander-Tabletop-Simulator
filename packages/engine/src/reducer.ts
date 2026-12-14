@@ -1014,7 +1014,168 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       } else {
         player.zones.library = libIds;
       }
+      player.mulligansTaken = 0;
+      player.openingHandKept = false;
       appendLog(state, action.seatIdx, 'system', `${player.name} loaded a ${action.cards.length}-card deck.`);
+
+      if (action.startOpeningHand && player.zones.library.length > 0) {
+        // Remove any prior mulligan prompt for this seat
+        state.prompts = state.prompts.filter(p => !(p.kind === 'MULLIGAN_DECISION' && p.seatIdx === action.seatIdx));
+        const drawCount = Math.min(7, player.zones.library.length);
+        for (let i = 0; i < drawCount; i++) {
+          const cid = player.zones.library.pop();
+          if (cid && state.cards[cid]) {
+            state.cards[cid].zone = 'hand';
+            player.zones.hand.push(cid);
+          }
+        }
+        const freeMulligans = FORMAT_RULES[state.format].freeMulligans;
+        state.prompts.push({
+          id: `mull_${state.seq}_${action.seatIdx}`,
+          kind: 'MULLIGAN_DECISION',
+          seatIdx: action.seatIdx,
+          mulligansTaken: 0,
+          freeMulligans,
+          cardsToBottom: 0,
+          phase: 'decide'
+        });
+        appendLog(state, action.seatIdx, 'action', `${player.name} drew an opening hand of ${drawCount} cards.`);
+      }
+      break;
+    }
+
+    case 'START_OPENING_HAND': {
+      const seat = action.targetSeat ?? action.seatIdx;
+      const player = state.players[seat];
+      if (!player) break;
+      // Return current hand cards back into library before drawing a fresh 7
+      for (const cid of [...player.zones.hand]) {
+        const c = state.cards[cid];
+        if (c) {
+          c.zone = 'library';
+          player.zones.library.push(cid);
+        }
+      }
+      player.zones.hand = [];
+      if (player.zones.library.length === 0) {
+        warnings.push(`${player.name}'s library is empty — load a deck first.`);
+        break;
+      }
+      const shuffled = deterministicShuffle(player.zones.library, state.rngSeed);
+      player.zones.library = shuffled.items;
+      state.rngSeed = shuffled.seed;
+
+      const drawCount = Math.min(7, player.zones.library.length);
+      for (let i = 0; i < drawCount; i++) {
+        const cid = player.zones.library.pop();
+        if (cid && state.cards[cid]) {
+          state.cards[cid].zone = 'hand';
+          player.zones.hand.push(cid);
+        }
+      }
+      player.mulligansTaken = 0;
+      player.openingHandKept = false;
+      state.prompts = state.prompts.filter(p => !(p.kind === 'MULLIGAN_DECISION' && p.seatIdx === seat));
+      const freeMulligans = FORMAT_RULES[state.format].freeMulligans;
+      state.prompts.push({
+        id: `mull_${state.seq}_${seat}`,
+        kind: 'MULLIGAN_DECISION',
+        seatIdx: seat,
+        mulligansTaken: 0,
+        freeMulligans,
+        cardsToBottom: 0,
+        phase: 'decide'
+      });
+      appendLog(state, seat, 'action', `${player.name} drew a new opening hand of ${drawCount} cards.`);
+      break;
+    }
+
+    case 'TAKE_MULLIGAN': {
+      const pIdx = state.prompts.findIndex(p => p.id === action.promptId && p.kind === 'MULLIGAN_DECISION');
+      if (pIdx === -1) break;
+      const prompt = state.prompts[pIdx];
+      if (prompt.kind !== 'MULLIGAN_DECISION') break;
+      const player = state.players[prompt.seatIdx];
+      if (!player) break;
+
+      const freeMulligans = FORMAT_RULES[state.format].freeMulligans;
+      const nextMulligans = prompt.mulligansTaken + 1;
+      const maxMulligans = 7 + freeMulligans;
+      if (nextMulligans > maxMulligans) {
+        warnings.push('Cannot mulligan below 0 cards.');
+        break;
+      }
+
+      // Return all cards in hand to library, shuffle deterministically, draw 7 (London Mulligan CR 103.5!)
+      for (const cid of [...player.zones.hand]) {
+        const c = state.cards[cid];
+        if (c) {
+          c.zone = 'library';
+          player.zones.library.push(cid);
+        }
+      }
+      player.zones.hand = [];
+      const shuffled = deterministicShuffle(player.zones.library, state.rngSeed);
+      player.zones.library = shuffled.items;
+      state.rngSeed = shuffled.seed;
+
+      const drawCount = Math.min(7, player.zones.library.length);
+      for (let i = 0; i < drawCount; i++) {
+        const cid = player.zones.library.pop();
+        if (cid && state.cards[cid]) {
+          state.cards[cid].zone = 'hand';
+          player.zones.hand.push(cid);
+        }
+      }
+
+      const cardsToBottom = Math.min(drawCount, Math.max(0, nextMulligans - freeMulligans));
+      player.mulligansTaken = nextMulligans;
+      prompt.mulligansTaken = nextMulligans;
+      prompt.freeMulligans = freeMulligans;
+      prompt.cardsToBottom = cardsToBottom;
+      prompt.phase = 'decide';
+
+      const freeNote = nextMulligans <= freeMulligans ? ' (FREE multiplayer mulligan)' : ` (keep requires putting ${cardsToBottom} on bottom)`;
+      appendLog(state, prompt.seatIdx, 'action', `${player.name} took Mulligan #${nextMulligans} and drew ${drawCount}${freeNote}.`);
+      break;
+    }
+
+    case 'KEEP_OPENING_HAND': {
+      const pIdx = state.prompts.findIndex(p => p.id === action.promptId && p.kind === 'MULLIGAN_DECISION');
+      if (pIdx === -1) break;
+      const prompt = state.prompts[pIdx];
+      if (prompt.kind !== 'MULLIGAN_DECISION') break;
+      const player = state.players[prompt.seatIdx];
+      if (!player) break;
+
+      const required = Math.min(player.zones.hand.length, prompt.cardsToBottom);
+      const chosen = Array.from(new Set(action.bottomCardIds || [])).filter(id => player.zones.hand.includes(id));
+
+      if (required > 0 && chosen.length !== required) {
+        prompt.phase = 'bottom';
+        warnings.push(`Must select exactly ${required} card(s) from your hand to put on the bottom of your library.`);
+        break;
+      }
+
+      // Move chosen cards to the bottom of the library (index 0 = bottom!) in chosen order
+      for (const cid of chosen) {
+        const idx = player.zones.hand.indexOf(cid);
+        if (idx !== -1) player.zones.hand.splice(idx, 1);
+        const c = state.cards[cid];
+        if (c) {
+          c.zone = 'library';
+          player.zones.library.unshift(cid);
+        }
+      }
+
+      player.openingHandKept = true;
+      state.prompts.splice(pIdx, 1);
+      appendLog(
+        state,
+        prompt.seatIdx,
+        'action',
+        `${player.name} kept ${player.zones.hand.length} card(s)${chosen.length > 0 ? ` (${chosen.length} put on bottom of library)` : ''}.`
+      );
       break;
     }
 

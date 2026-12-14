@@ -27,7 +27,8 @@ export const FORMAT_RULES: Record<GameFormat, FormatRules> = {
     exactDeckSize: 100,
     singleton: true,
     maxCopies: 1,
-    firstPlayerSkipsDraw: false
+    firstPlayerSkipsDraw: false,
+    freeMulligans: 1
   },
   COMMANDER_1V1: {
     id: 'COMMANDER_1V1',
@@ -40,7 +41,8 @@ export const FORMAT_RULES: Record<GameFormat, FormatRules> = {
     exactDeckSize: 100,
     singleton: true,
     maxCopies: 1,
-    firstPlayerSkipsDraw: true
+    firstPlayerSkipsDraw: true,
+    freeMulligans: 0
   },
   MODERN: {
     id: 'MODERN',
@@ -52,7 +54,8 @@ export const FORMAT_RULES: Record<GameFormat, FormatRules> = {
     minDeckSize: 60,
     singleton: false,
     maxCopies: 4,
-    firstPlayerSkipsDraw: true
+    firstPlayerSkipsDraw: true,
+    freeMulligans: 0
   },
   STANDARD: {
     id: 'STANDARD',
@@ -64,7 +67,8 @@ export const FORMAT_RULES: Record<GameFormat, FormatRules> = {
     minDeckSize: 60,
     singleton: false,
     maxCopies: 4,
-    firstPlayerSkipsDraw: true
+    firstPlayerSkipsDraw: true,
+    freeMulligans: 0
   },
   LEGACY: {
     id: 'LEGACY',
@@ -76,7 +80,8 @@ export const FORMAT_RULES: Record<GameFormat, FormatRules> = {
     minDeckSize: 60,
     singleton: false,
     maxCopies: 4,
-    firstPlayerSkipsDraw: true
+    firstPlayerSkipsDraw: true,
+    freeMulligans: 0
   },
   PREMODERN: {
     id: 'PREMODERN',
@@ -88,7 +93,8 @@ export const FORMAT_RULES: Record<GameFormat, FormatRules> = {
     minDeckSize: 60,
     singleton: false,
     maxCopies: 4,
-    firstPlayerSkipsDraw: true
+    firstPlayerSkipsDraw: true,
+    freeMulligans: 0
   },
   PAUPER: {
     id: 'PAUPER',
@@ -100,7 +106,8 @@ export const FORMAT_RULES: Record<GameFormat, FormatRules> = {
     minDeckSize: 60,
     singleton: false,
     maxCopies: 4,
-    firstPlayerSkipsDraw: true
+    firstPlayerSkipsDraw: true,
+    freeMulligans: 0
   },
   LIMITED: {
     id: 'LIMITED',
@@ -112,7 +119,8 @@ export const FORMAT_RULES: Record<GameFormat, FormatRules> = {
     minDeckSize: 40,
     singleton: false,
     maxCopies: 99,
-    firstPlayerSkipsDraw: true
+    firstPlayerSkipsDraw: true,
+    freeMulligans: 0
   },
   SANDBOX: {
     id: 'SANDBOX',
@@ -124,7 +132,8 @@ export const FORMAT_RULES: Record<GameFormat, FormatRules> = {
     minDeckSize: 1,
     singleton: false,
     maxCopies: 99,
-    firstPlayerSkipsDraw: false
+    firstPlayerSkipsDraw: false,
+    freeMulligans: 1
   }
 };
 
@@ -289,6 +298,8 @@ export function createInitialGameState(opts: CreateGameOptions = {}): GameState 
     maxLandsPerTurn: 1,
     handRevealedToAll: false,
     playWithTopRevealed: false,
+    mulligansTaken: 0,
+    openingHandKept: false,
     zones: createEmptyZones()
   }));
 

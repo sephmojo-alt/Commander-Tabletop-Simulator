@@ -57,11 +57,31 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
 
   // 1. Always resolve any pending prompt addressed to this seat first!
   const myPrompt = state.prompts.find(p =>
+    (p.kind === 'MULLIGAN_DECISION' && p.seatIdx === seatIdx) ||
     (p.kind === 'LEGEND_RULE' && p.seatIdx === seatIdx) ||
     (p.kind === 'REPLACEMENT_CHOICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'ROLLBACK_VOTE' && p.requiredSeats.includes(seatIdx) && !p.approvals.includes(seatIdx))
   );
   if (myPrompt) {
+    if (myPrompt.kind === 'MULLIGAN_DECISION') {
+      const handCards = player.zones.hand.map(id => state.cards[id]).filter(Boolean);
+      const lands = handCards.filter(c => /\bland\b/i.test(c.typeLine));
+      const nonLands = handCards.filter(c => !/\bland\b/i.test(c.typeLine));
+      // Keep if 2-5 lands OR already mulliganed 2+ times
+      const shouldKeep = (lands.length >= 2 && lands.length <= 5) || myPrompt.mulligansTaken >= 2 || handCards.length === 0;
+      if (!shouldKeep) {
+        return { type: 'TAKE_MULLIGAN', seatIdx, promptId: myPrompt.id };
+      }
+      const needBottom = Math.min(handCards.length, myPrompt.cardsToBottom);
+      const bottomCardIds: string[] = [];
+      if (needBottom > 0) {
+        const ranked = [...nonLands].sort((a, b) => b.manaValue - a.manaValue).concat(lands);
+        for (let i = 0; i < needBottom && i < ranked.length; i++) {
+          bottomCardIds.push(ranked[i].id);
+        }
+      }
+      return { type: 'KEEP_OPENING_HAND', seatIdx, promptId: myPrompt.id, bottomCardIds };
+    }
     if (myPrompt.kind === 'LEGEND_RULE') {
       // Keep the legendary copy with the highest power+toughness or fewest damage
       const bestId = [...myPrompt.cardIds].sort((a, b) => {

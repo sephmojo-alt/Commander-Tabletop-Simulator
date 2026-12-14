@@ -26,6 +26,7 @@ import {
   DeckbuilderModal,
   LayersModal,
   ModalSpellPickerModal,
+  OpeningHandModal,
   SandboxModal,
   ScrySurveilModal,
   TokenCreatorModal,
@@ -213,6 +214,11 @@ export const App: React.FC = () => {
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
+
+  // Reset dismissed prompt IDs whenever starting/switching games
+  useEffect(() => {
+    setDismissedPromptIds(new Set());
+  }, [ctrl.screen, ctrl.roomId, state?.id]);
 
   // 1-second live countdown ticker for WS Turn Timers
   useEffect(() => {
@@ -951,7 +957,11 @@ export const App: React.FC = () => {
     handleHandCardClick(dragCard);
   };
 
-  // Active interactive Scry/Surveil or Library Tutor prompt for the current player
+  // Active interactive Scry/Surveil, Library Tutor, or Mulligan prompt for the current player
+  const activeMulliganPrompt = state.prompts.find(
+    (p): p is Extract<typeof state.prompts[number], { kind: 'MULLIGAN_DECISION' }> =>
+      p.kind === 'MULLIGAN_DECISION' && p.seatIdx === ctrl.activeControlSeat && !dismissedPromptIds.has(p.id)
+  );
   const activeScryPrompt = state.prompts.find(
     (p): p is Extract<typeof state.prompts[number], { kind: 'SCRY_SURVEIL' }> =>
       p.kind === 'SCRY_SURVEIL' && p.seatIdx === ctrl.activeControlSeat && !dismissedPromptIds.has(p.id)
@@ -1241,6 +1251,13 @@ export const App: React.FC = () => {
                 ))}
                 <button type="button" className="primary" onClick={() => ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: ctrl.activeControlSeat, count: 1 })}>
                   Draw (D)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => ctrl.dispatch({ type: 'START_OPENING_HAND', seatIdx: ctrl.activeControlSeat })}
+                  title="Shuffle hand into library, draw 7, and run format-aware London Mulligan"
+                >
+                  🎴 Opening Hand
                 </button>
                 <button
                   type="button"
@@ -1669,6 +1686,10 @@ export const App: React.FC = () => {
                 <div className="ctx-menu-title">{p.name} &mdash; {zoneLabel} ({p.zones[ctxMenu.zone].length})</div>
                 {ctxMenu.zone === 'library' && (
                   <>
+                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'START_OPENING_HAND', seatIdx: ctxMenu.seatIdx, targetSeat: ctxMenu.seatIdx }); setCtxMenu(null); }}>
+                      🎴 New Opening Hand (Mulligan)
+                    </button>
+                    <div className="ctx-sep" />
                     <button type="button" onClick={() => { ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: ctxMenu.seatIdx, count: 1 }); setCtxMenu(null); }}>
                       🃏 Draw 1 Card
                     </button>
@@ -1941,6 +1962,16 @@ export const App: React.FC = () => {
           options={pendingModalSpell.options}
           onPickMode={idx => handlePickModalMode(pendingModalSpell.card, idx)}
           onClose={() => setPendingModalSpell(null)}
+        />
+      )}
+      {activeMulliganPrompt && (
+        <OpeningHandModal
+          key={`${activeMulliganPrompt.id}_${activeMulliganPrompt.mulligansTaken}`}
+          state={state}
+          prompt={activeMulliganPrompt}
+          onDispatch={ctrl.dispatch}
+          onInspect={setInspectedCard}
+          onClose={() => setDismissedPromptIds(prev => new Set(prev).add(activeMulliganPrompt.id))}
         />
       )}
       {activeScryPrompt && (

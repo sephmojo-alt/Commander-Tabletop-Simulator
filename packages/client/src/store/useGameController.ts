@@ -177,6 +177,7 @@ export function useGameController() {
     let actingAiSeat: number | null = null;
     for (const sIdx of aiSeats) {
       const hasPrompt = gameState.prompts.some(p =>
+        (p.kind === 'MULLIGAN_DECISION' && p.seatIdx === sIdx) ||
         (p.kind === 'LEGEND_RULE' && p.seatIdx === sIdx) ||
         (p.kind === 'REPLACEMENT_CHOICE' && p.seatIdx === sIdx) ||
         (p.kind === 'ROLLBACK_VOTE' && p.requiredSeats.includes(sIdx) && !p.approvals.includes(sIdx))
