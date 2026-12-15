@@ -1316,4 +1316,85 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     expect(s.cards[goyfId].controllerSeat).toBe(1);
     expect(s.cards[goyfId].exiledUntilSourceLeavesId).toBeUndefined();
   });
+
+  it('returns cards exiled by Phelia, Exuberant Shepherd at the beginning of the next end step and puts a +1/+1 counter on Phelia if it entered under your control', () => {
+    let s = createInitialGameState({
+      format: 'MODERN',
+      players: [{ name: 'Alice' }, { name: 'Bob' }]
+    });
+
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({
+        name: 'Phelia, Exuberant Shepherd',
+        manaCost: '{1}{W}',
+        manaValue: 2,
+        colors: ['W'],
+        typeLine: 'Legendary Creature — Dog',
+        basePower: '2',
+        baseToughness: '2',
+        keywords: ['Flash'],
+        oracleText: 'Flash\nWhenever Phelia attacks, exile up to one other target nonland permanent. At the beginning of the next end step, return that card to the battlefield under its owner\'s control. If it entered under your control, put a +1/+1 counter on Phelia.'
+      })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({
+        name: 'Guide of Souls',
+        manaCost: '{W}',
+        manaValue: 1,
+        colors: ['W'],
+        typeLine: 'Creature — Human Cleric',
+        basePower: '1',
+        baseToughness: '2'
+      })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield',
+      card: makeCard({
+        name: 'Tarmogoyf',
+        manaCost: '{1}{G}',
+        manaValue: 2,
+        colors: ['G'],
+        typeLine: 'Creature — Lhurgoyf',
+        basePower: '3',
+        baseToughness: '4'
+      })
+    }).state;
+
+    const pheliaId = s.players[0].zones.battlefield[0];
+    const guideId = s.players[0].zones.battlefield[1];
+    s.cards[pheliaId].summoningSick = false;
+
+    // Move to DECLARE_ATTACKERS and attack with Phelia
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // BEGIN_COMBAT
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_ATTACKERS
+    s = reduce(s, { type: 'DECLARE_ATTACKER', seatIdx: 0, cardId: pheliaId, targetKind: 'player', targetSeat: 1 }).state;
+
+    expect(s.triggerQueue.some(tr => tr.sourceName === 'Phelia, Exuberant Shepherd')).toBe(true);
+    const trig = s.triggerQueue.find(tr => tr.sourceName === 'Phelia, Exuberant Shepherd')!;
+    s = reduce(s, {
+      type: 'STACK_TRIGGER',
+      seatIdx: 0,
+      triggerId: trig.id,
+      targets: [{ kind: 'card', id: guideId, seatIdx: 0, label: 'Guide of Souls' }]
+    }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+
+    // Guide of Souls is exiled and marked for end-step return
+    expect(s.cards[guideId].zone).toBe('exile');
+    expect(s.cards[guideId].delayedReturnEndStep).toBeDefined();
+
+    // Advance to END_STEP -> Guide of Souls returns to Alice's battlefield AND Phelia gets a +1/+1 counter!
+    let safety = 0;
+    while (s.step !== 'END_STEP' && safety++ < 15) {
+      s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: s.priority.holderSeat }).state;
+    }
+    expect(s.step).toBe('END_STEP');
+    expect(s.cards[guideId].zone).toBe('battlefield');
+    expect(s.cards[guideId].controllerSeat).toBe(0);
+    expect(s.cards[guideId].delayedReturnEndStep).toBeUndefined();
+    expect(s.cards[pheliaId].counters['+1/+1']).toBe(1);
+  });
 });

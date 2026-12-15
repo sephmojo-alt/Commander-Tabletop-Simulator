@@ -764,14 +764,21 @@ function parseSingleSentenceEffects(
     effects.push({ kind: 'COUNTER_SPELL', target: 'spell' });
   }
 
-  // 2. Swords to Plowshares / Path to Exile / Targeted Exile / Graveyard Exile
+  // 2. Swords to Plowshares / Path to Exile / Targeted Exile / Graveyard Exile / Flicker
   const untilSourceLeaves = /until\s+(?:~|this\s+\w+)\s+leaves\s+the\s+battlefield/i.test(low);
+  const returnAtNextEndStep =
+    /at\s+the\s+beginning\s+of\s+the\s+next\s+end\s+step,\s+return\s+(?:that|those|it)\b[^.]*to\s+the\s+battlefield|return\s+(?:that|those|it)\b[^.]*to\s+the\s+battlefield[^.]*at\s+the\s+beginning\s+of\s+the\s+next\s+end\s+step/i.test(low);
+  const returnImmediately =
+    !returnAtNextEndStep &&
+    /then\s+return\s+(?:that|those|it)\b[^.]*to\s+the\s+battlefield/i.test(low);
+  const putCounterOnSourceIfOwnReturn =
+    /if\s+it\s+entered\s+under\s+your\s+control,\s+put\s+(?:a|one)\s+\+1\/\+1\s+counter\s+on\s+~/i.test(low);
   if (/\bexile\s+all\s+graveyards\b/i.test(low)) {
     effects.push({ kind: 'EXILE_GRAVEYARD', target: 'all_graveyards' });
   } else if (/\bexile\s+(?:all\s+cards\s+from\s+)?target\s+(?:player|opponent)'?s\s+graveyard\b/i.test(low)) {
     setTarget('player');
     effects.push({ kind: 'EXILE_GRAVEYARD', target: 'player' });
-  } else if (/\bexile\s+(?:up to one\s+)?(?:other\s+)?target\s+creature\b/i.test(low)) {
+  } else if (/\bexile\s+(?:up to one\s+)?(?:another\s+|other\s+)?target\s+creature\b/i.test(low)) {
     setTarget('creature');
     const isSwords = /(?:its|that creature'?s)?\s*controller gains life equal to its power/i.test(low);
     const isPath = /search their library for a basic land/i.test(low);
@@ -780,14 +787,34 @@ function parseSingleSentenceEffects(
       target: 'creature',
       grantControllerLifePower: isSwords,
       grantControllerBasicLand: isPath,
-      untilSourceLeaves: untilSourceLeaves || undefined
+      untilSourceLeaves: untilSourceLeaves || undefined,
+      returnAtNextEndStep: returnAtNextEndStep || undefined,
+      returnImmediately: returnImmediately || undefined,
+      putCounterOnSourceIfOwnReturn: putCounterOnSourceIfOwnReturn || undefined
     });
-  } else if (/\bexile\s+(?:up to one\s+)?(?:other\s+)?target\s+nonland(?:,\s*nontoken)?\s+permanent\b/i.test(low)) {
+    if (returnAtNextEndStep || returnImmediately) return effects;
+  } else if (/\bexile\s+(?:up to one\s+)?(?:another\s+|other\s+)?target\s+nonland(?:,\s*nontoken)?\s+permanent\b/i.test(low)) {
     setTarget('nonland_permanent');
-    effects.push({ kind: 'EXILE', target: 'nonland_permanent', untilSourceLeaves: untilSourceLeaves || undefined });
-  } else if (/\bexile\s+(?:up to one\s+)?(?:other\s+)?target\s+permanent\b/i.test(low)) {
+    effects.push({
+      kind: 'EXILE',
+      target: 'nonland_permanent',
+      untilSourceLeaves: untilSourceLeaves || undefined,
+      returnAtNextEndStep: returnAtNextEndStep || undefined,
+      returnImmediately: returnImmediately || undefined,
+      putCounterOnSourceIfOwnReturn: putCounterOnSourceIfOwnReturn || undefined
+    });
+    if (returnAtNextEndStep || returnImmediately) return effects;
+  } else if (/\bexile\s+(?:up to one\s+)?(?:another\s+|other\s+)?target\s+permanent\b/i.test(low)) {
     setTarget('permanent');
-    effects.push({ kind: 'EXILE', target: 'permanent', untilSourceLeaves: untilSourceLeaves || undefined });
+    effects.push({
+      kind: 'EXILE',
+      target: 'permanent',
+      untilSourceLeaves: untilSourceLeaves || undefined,
+      returnAtNextEndStep: returnAtNextEndStep || undefined,
+      returnImmediately: returnImmediately || undefined,
+      putCounterOnSourceIfOwnReturn: putCounterOnSourceIfOwnReturn || undefined
+    });
+    if (returnAtNextEndStep || returnImmediately) return effects;
   } else if (/\bexile all creatures\b/i.test(low)) {
     effects.push({ kind: 'EXILE', target: 'all_creatures' });
   } else if (/exile\s+all\s+cards\s+from\s+target\s+player'?s\s+library/i.test(low)) {
@@ -1261,7 +1288,8 @@ function parseClauseSpellEffects(clause: string): {
   }
 
   const isLinkedWhole =
-    (/exile\s+(?:up to one\s+)?(?:other\s+)?target\s+creature/i.test(raw) && /(controller gains life equal to its power|search their library for a basic land)/i.test(raw)) ||
+    (/exile\s+(?:up to one\s+)?(?:another\s+|other\s+)?target\s+creature/i.test(raw) && /(controller gains life equal to its power|search their library for a basic land)/i.test(raw)) ||
+    (/exile\s+[^.]*target/i.test(raw) && /return\s+(?:that|those|it)\b[^.]*to\s+the\s+battlefield/i.test(raw)) ||
     (/look at the top/i.test(raw) && /put them back in any order/i.test(raw)) ||
     (/exile all cards from target player'?s library/i.test(raw) && /shuffles?/i.test(raw));
 

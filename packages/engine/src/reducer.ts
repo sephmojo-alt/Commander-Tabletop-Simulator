@@ -513,7 +513,10 @@ function executeMoveCardWithReplacement(
     card.attachedTo = null;
     card.ptMod = '';
     card.noUntap = false;
-    if (finalZone !== 'exile') card.exiledUntilSourceLeavesId = undefined;
+    if (finalZone !== 'exile') {
+      card.exiledUntilSourceLeavesId = undefined;
+      card.delayedReturnEndStep = undefined;
+    }
     delete state.combat.attackers[card.id];
     delete state.combat.blockers[card.id];
     const owner = state.players[card.ownerSeat];
@@ -828,6 +831,25 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
       enqueueTriggersForEvent(state, 'PHASE_MAIN_2', state.activeSeat);
       break;
     case 'END_STEP':
+      // Delayed flicker returns at the beginning of the next end step (e.g., Phelia, Flickerwisp, Yorion)!
+      for (const pl of state.players) {
+        for (const exId of [...pl.zones.exile]) {
+          const exCard = state.cards[exId];
+          if (exCard && exCard.delayedReturnEndStep) {
+            const info = exCard.delayedReturnEndStep;
+            exCard.delayedReturnEndStep = undefined;
+            exCard.controllerSeat = exCard.ownerSeat;
+            executeMoveCardWithReplacement(state, exCard, 'battlefield', events);
+            appendLog(state, exCard.ownerSeat, 'action', `${exCard.name} returned to the battlefield at the beginning of the end step.`);
+            if (info.putPlusCounterOnSourceIfOwnControl && exCard.ownerSeat === info.sourceSeat && info.sourceCardId) {
+              const srcCard = state.cards[info.sourceCardId];
+              if (srcCard && srcCard.zone === 'battlefield') {
+                executeAddCounters(state, info.sourceSeat, srcCard.id, '+1/+1', 1, events);
+              }
+            }
+          }
+        }
+      }
       enqueueTriggersForEvent(state, 'PHASE_END_STEP', state.activeSeat);
       break;
     case 'CLEANUP': {
@@ -1241,15 +1263,28 @@ function executeEffectListInternal(
             const targetCtrl = tc.controllerSeat;
             const targetPow = Math.max(0, td?.power || 0);
             executeMoveCardWithReplacement(state, tc, 'exile', events);
-            if (eff.untilSourceLeaves && item.sourceCardId && (tc.zone as ZoneId) === 'exile') {
-              tc.exiledUntilSourceLeavesId = item.sourceCardId;
+            if (eff.returnImmediately && (tc.zone as ZoneId) === 'exile') {
+              tc.controllerSeat = tc.ownerSeat;
+              executeMoveCardWithReplacement(state, tc, 'battlefield', events);
+              appendLog(state, ctrlSeat, 'action', `${item.name} flickered ${tc.name} (exiled and returned to the battlefield).`);
+            } else {
+              if (eff.untilSourceLeaves && item.sourceCardId && (tc.zone as ZoneId) === 'exile') {
+                tc.exiledUntilSourceLeavesId = item.sourceCardId;
+              }
+              if (eff.returnAtNextEndStep && (tc.zone as ZoneId) === 'exile') {
+                tc.delayedReturnEndStep = {
+                  sourceCardId: item.sourceCardId,
+                  sourceSeat: ctrlSeat,
+                  putPlusCounterOnSourceIfOwnControl: eff.putCounterOnSourceIfOwnReturn
+                };
+              }
+              appendLog(
+                state,
+                ctrlSeat,
+                'action',
+                `${item.name} exiled ${tc.name}${eff.untilSourceLeaves ? ` until ${item.name} leaves the battlefield` : eff.returnAtNextEndStep ? ' (returns at the beginning of the next end step)' : ''}.`
+              );
             }
-            appendLog(
-              state,
-              ctrlSeat,
-              'action',
-              `${item.name} exiled ${tc.name}${eff.untilSourceLeaves ? ` until ${item.name} leaves the battlefield` : ''}.`
-            );
             if (eff.grantControllerLifePower && targetPow > 0 && state.players[targetCtrl]) {
               state.players[targetCtrl].life += targetPow;
               enqueueTriggersForEvent(state, 'LIFE_GAINED', targetCtrl, undefined, targetPow);

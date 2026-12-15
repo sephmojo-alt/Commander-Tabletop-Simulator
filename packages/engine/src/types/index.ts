@@ -375,6 +375,9 @@ export interface SpellEffectSpec {
   reanimateDest?: 'battlefield' | 'hand';
   playPermissionUntilEot?: boolean;
   untilSourceLeaves?: boolean;
+  returnAtNextEndStep?: boolean;
+  returnImmediately?: boolean;
+  putCounterOnSourceIfOwnReturn?: boolean;
   unlessPayCost?: {
     manaCost?: string;
     energyCost?: number;
@@ -475,6 +478,12 @@ export interface CardObject {
   playableFromExileBy?: Record<number, number>; // seatIdx -> expires on turnNumber
   /** CR 610.3: card ID of the permanent (e.g. Static Prison, Banishing Light) whose departure returns this card to the battlefield */
   exiledUntilSourceLeavesId?: string;
+  /** Delayed flicker return at the beginning of the next end step (e.g. Phelia, Flickerwisp, Yorion) */
+  delayedReturnEndStep?: {
+    sourceCardId?: string;
+    sourceSeat: number;
+    putPlusCounterOnSourceIfOwnControl?: boolean;
+  };
   dsl?: CardDSL;
   rulings?: string[];
   legalities?: Record<string, string>;
