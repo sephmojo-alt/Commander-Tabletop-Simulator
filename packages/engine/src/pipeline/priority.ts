@@ -120,6 +120,13 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
           if (trig.scope === 'self') fires = Boolean(evCard && evCard.id === card.id);
           else if (trig.scope === 'attached_host') fires = Boolean(evCard && card.attachedTo === evCard.id);
           else if (trig.scope === 'your_creature') fires = event.seatIdx === controllerSeat;
+          else if (trig.scope.startsWith('non_subtype:')) {
+            const sub = trig.scope.slice('non_subtype:'.length);
+            fires = Boolean(evIsCreature && event.seatIdx === controllerSeat && !new RegExp(`\\b${sub}\\b`, 'i').test(evType));
+          } else if (trig.scope.startsWith('subtype:')) {
+            const sub = trig.scope.slice('subtype:'.length);
+            fires = Boolean(evIsCreature && event.seatIdx === controllerSeat && new RegExp(`\\b${sub}\\b`, 'i').test(evType));
+          }
           break;
         case 'BLOCKS':
           if (trig.scope === 'self') fires = Boolean(evCard && evCard.id === card.id);
@@ -128,6 +135,13 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
           if (trig.scope === 'self') fires = Boolean(evCard && evCard.id === card.id);
           else if (trig.scope === 'attached_host') fires = Boolean(evCard && card.attachedTo === evCard.id);
           else if (trig.scope === 'your_creature') fires = event.seatIdx === controllerSeat;
+          else if (trig.scope.startsWith('non_subtype:')) {
+            const sub = trig.scope.slice('non_subtype:'.length);
+            fires = Boolean(evIsCreature && event.seatIdx === controllerSeat && !new RegExp(`\\b${sub}\\b`, 'i').test(evType));
+          } else if (trig.scope.startsWith('subtype:')) {
+            const sub = trig.scope.slice('subtype:'.length);
+            fires = Boolean(evIsCreature && event.seatIdx === controllerSeat && new RegExp(`\\b${sub}\\b`, 'i').test(evType));
+          }
           break;
         case 'LIFE_GAINED':
           if (trig.scope === 'you') fires = event.seatIdx === controllerSeat;

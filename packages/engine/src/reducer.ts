@@ -602,7 +602,7 @@ function executeDrawCard(
       card.zone = 'hand';
       card.timestamp = state.nextTimestamp++;
       player.zones.hand.push(card.id);
-      enqueueTriggersForEvent(state, 'CARD_DRAWN', seatIdx, card);
+      enqueueTriggersForEvent(state, 'CARD_DRAWN', seatIdx, card, 1, undefined, seatIdx);
       events.push({ type: 'CARD_DRAWN', detail: { seatIdx, cardId: card.id } });
     }
   }
@@ -1369,9 +1369,13 @@ function executeEffectListInternal(
         const n = Math.min(eff.lookTopCount || 4, p.zones.library.length);
         const topIds = p.zones.library.slice(p.zones.library.length - n).reverse();
         const filt = eff.lookTopFilter || 'any';
+        const subFilt = eff.lookTopSubtypes;
         const matchingIds = topIds.filter(cid => {
           const c = state.cards[cid];
           if (!c) return false;
+          if (subFilt && subFilt.length > 0 && !subFilt.some(s => new RegExp(`\\b${s}\\b`, 'i').test(c.typeLine))) {
+            return false;
+          }
           if (filt === 'any') return true;
           if (filt === 'colorless') return (c.colors || []).length === 0;
           if (filt === 'creature') return /\bcreature\b/i.test(c.typeLine);
@@ -1385,7 +1389,11 @@ function executeEffectListInternal(
           kind: 'TUTOR_LIBRARY',
           seatIdx: ctrlSeat,
           sourceName: `${item.name} (Top ${n})`,
-          destination: 'hand',
+          destination: eff.lookTopDest || 'hand',
+          tapped: eff.tapped,
+          attacking: eff.attacking,
+          grantKeywordsEot: eff.grantKeywordsEot,
+          filterSubtypes: subFilt,
           cardIds: matchingIds,
           sourceTopCardIds: topIds
         });
@@ -1448,10 +1456,18 @@ function executeEffectListInternal(
         break;
 
       case 'OPPONENTS_LOSE_LIFE':
-        for (const p of state.players) {
-          if (p.seatIdx !== ctrlSeat && !p.lost) {
+        if (eff.target === 'damaged_player' && item.affectedSeat !== undefined && state.players[item.affectedSeat]) {
+          const p = state.players[item.affectedSeat];
+          if (!p.lost) {
             p.life -= eff.amount || 1;
             enqueueTriggersForEvent(state, 'LIFE_LOST', p.seatIdx, undefined, eff.amount || 1);
+          }
+        } else {
+          for (const p of state.players) {
+            if (p.seatIdx !== ctrlSeat && !p.lost) {
+              p.life -= eff.amount || 1;
+              enqueueTriggersForEvent(state, 'LIFE_LOST', p.seatIdx, undefined, eff.amount || 1);
+            }
           }
         }
         break;
@@ -3572,7 +3588,41 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
             if (prompt.destination === 'battlefield' && prompt.tapped) {
               found.tapped = true;
             }
-            appendLog(state, prompt.seatIdx, 'action', `${player.name} tutored ${found.name} to ${prompt.destination}.`);
+            if (prompt.destination === 'battlefield' && prompt.attacking) {
+              const defSeat =
+                Object.values(state.combat.attackers)[0]?.targetSeat ??
+                state.players.find(p => p.seatIdx !== prompt.seatIdx && !p.lost)?.seatIdx ??
+                0;
+              state.combat.attackers[found.id] = {
+                attackerId: found.id,
+                attackerSeat: prompt.seatIdx,
+                targetKind: 'player',
+                targetSeat: defSeat
+              };
+            }
+            if (prompt.destination === 'battlefield' && prompt.grantKeywordsEot?.length) {
+              state.manualContinuousEffects.push({
+                id: `lookkw_${state.seq}_${state.nextTimestamp}`,
+                subId: 'look_grant_kw',
+                auto: false,
+                enabled: true,
+                sourceName: prompt.sourceName,
+                sourceSeat: prompt.seatIdx,
+                targetCardId: found.id,
+                layer: 6,
+                scope: 'specific_card',
+                addKeywords: prompt.grantKeywordsEot,
+                duration: 'eot',
+                summary: `${prompt.sourceName}: ${prompt.grantKeywordsEot.join(', ')} EOT`,
+                timestamp: state.nextTimestamp++
+              });
+            }
+            appendLog(
+              state,
+              prompt.seatIdx,
+              'action',
+              `${player.name} put ${found.name} onto ${prompt.destination}${prompt.attacking ? ' tapped and attacking' : ''}${prompt.grantKeywordsEot?.length ? ` (${prompt.grantKeywordsEot.join(', ')} EOT)` : ''}.`
+            );
           } else {
             appendLog(state, prompt.seatIdx, 'action', `${player.name} failed to find / declined tutor (${prompt.sourceName}).`);
           }

@@ -306,11 +306,27 @@ function classifyTriggerCondition(
   if (/\ba player draws\b/.test(c)) return { event: 'CARD_DRAWN', scope: 'any' };
 
   if (/^(?:~|this\s+\w+)\s+deals combat damage to a player\b/.test(c)) return { event: 'COMBAT_DAMAGE_PLAYER', scope: 'self' };
-  if (/\b(?:equipped|enchanted) creature deals combat damage to a player\b/.test(c)) return { event: 'COMBAT_DAMAGE_PLAYER', scope: 'attached_host' };
+  if (/\b(?:equipped|enchanted) creature deals combat damage\b/.test(c)) return { event: 'COMBAT_DAMAGE_PLAYER', scope: 'attached_host' };
+  const dmgSubMatch = c.match(/\b(?:a|an|one or more)\s+(non-[a-z]+|[a-z]+)\s+(?:creatures?\s+)?you control deals? combat damage to a player\b/);
+  if (dmgSubMatch && !/^(?:creature|creatures|permanent|permanents)$/.test(dmgSubMatch[1])) {
+    const rawSub = dmgSubMatch[1].replace(/s$/, '');
+    return {
+      event: 'COMBAT_DAMAGE_PLAYER',
+      scope: rawSub.startsWith('non-') ? `non_subtype:${rawSub.slice(4)}` : `subtype:${rawSub}`
+    };
+  }
   if (/\b(?:one or more )?creatures? you control deals? combat damage to a player\b/.test(c)) return { event: 'COMBAT_DAMAGE_PLAYER', scope: 'your_creature' };
 
   if (/^(?:~|this\s+\w+)\s+attacks\b/.test(c)) return { event: 'ATTACKS', scope: 'self' };
   if (/\b(?:equipped|enchanted) creature attacks\b/.test(c)) return { event: 'ATTACKS', scope: 'attached_host' };
+  const atkNonSubMatch = c.match(/\ba\s+non-([a-z]+)\s+creature\s+you\s+control\s+attacks\b/);
+  if (atkNonSubMatch) {
+    return { event: 'ATTACKS', scope: `non_subtype:${atkNonSubMatch[1]}` };
+  }
+  const atkSubMatch = c.match(/\b(?:a|an|another)\s+([a-z]+)\s+(?:creature\s+)?you\s+control\s+attacks\b/);
+  if (atkSubMatch && !/^(?:creature|permanent|token|nontoken)$/.test(atkSubMatch[1])) {
+    return { event: 'ATTACKS', scope: `subtype:${atkSubMatch[1]}` };
+  }
   if (/\b(?:a creature you control|one or more creatures you control|you)\s+attacks?\b/.test(c)) return { event: 'ATTACKS', scope: 'your_creature' };
   if (/^(?:~|this\s+\w+)\s+blocks\b/.test(c)) return { event: 'BLOCKS', scope: 'self' };
 
@@ -725,9 +741,9 @@ function parseSingleSentenceEffects(
   } else if (/\bexile\s+(?:all\s+cards\s+from\s+)?target\s+(?:player|opponent)'?s\s+graveyard\b/i.test(low)) {
     setTarget('player');
     effects.push({ kind: 'EXILE_GRAVEYARD', target: 'player' });
-  } else if (/\bexile target creature\b/i.test(low)) {
+  } else if (/\bexile\s+(?:up to one\s+)?(?:other\s+)?target\s+creature\b/i.test(low)) {
     setTarget('creature');
-    const isSwords = /controller gains life equal to its power/i.test(low);
+    const isSwords = /(?:its|that creature'?s)?\s*controller gains life equal to its power/i.test(low);
     const isPath = /search their library for a basic land/i.test(low);
     effects.push({
       kind: 'EXILE',
@@ -735,7 +751,7 @@ function parseSingleSentenceEffects(
       grantControllerLifePower: isSwords,
       grantControllerBasicLand: isPath
     });
-  } else if (/\bexile target nonland permanent\b/i.test(low)) {
+  } else if (/\bexile\s+(?:up to one\s+)?(?:other\s+)?target\s+nonland(?:,\s*nontoken)?\s+permanent\b/i.test(low)) {
     setTarget('nonland_permanent');
     effects.push({ kind: 'EXILE', target: 'nonland_permanent' });
   } else if (/\bexile all creatures\b/i.test(low)) {
@@ -990,6 +1006,12 @@ function parseSingleSentenceEffects(
     }
   }
 
+  if (/\bconnives?\b/i.test(low)) {
+    effects.push({ kind: 'DRAW', target: 'self', count: 1 });
+    effects.push({ kind: 'DISCARD_CARDS', target: 'self', count: 1 });
+    effects.push({ kind: 'ADD_COUNTERS', target: 'self', counterType: '+1/+1', amount: 1 });
+  }
+
   const selfLose = txt.match(/\byou\s+lose\s+(\d+)\s+life\b/i);
   if (selfLose) {
     effects.push({ kind: 'SELF_LOSE_LIFE', target: 'self', amount: parseInt(selfLose[1], 10) });
@@ -997,6 +1019,10 @@ function parseSingleSentenceEffects(
   const oppLose = txt.match(/\beach\s+opponent\s+loses\s+(\d+)\s+life\b/i);
   if (oppLose) {
     effects.push({ kind: 'OPPONENTS_LOSE_LIFE', target: 'each_opponent', amount: parseInt(oppLose[1], 10) });
+  }
+  const theyLose = !oppLose ? txt.match(/\b(?:they|that\s+player)\s+loses?\s+(\d+)\s+life\b/i) : null;
+  if (theyLose) {
+    effects.push({ kind: 'OPPONENTS_LOSE_LIFE', target: 'damaged_player', amount: parseInt(theyLose[1], 10) });
   }
   const selfGain = txt.match(/\byou\s+gain\s+(\d+)\s+life\b/i);
   if (selfGain) {
@@ -1161,6 +1187,31 @@ function parseClauseSpellEffects(clause: string): {
     return { spellEffects: effects, targetRequirement, unparsedClauses };
   }
 
+  // Special multi-sentence Winota / Collected Company / Muxus: Look at top N cards -> put a <Subtype> creature onto battlefield (tapped and attacking + optional keyword EOT)!
+  const lookBfMatch = raw.match(
+    /(?:look\s+at|reveal)\s+the\s+top\s+(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+cards?\s+of\s+your\s+library[^.]*\.\s*you\s+may\s+put\s+(?:a|an|one)\s+(?:([A-Za-z]+)\s+)?creature\s+cards?\s+(?:from\s+among\s+them\s+)?onto\s+the\s+battlefield(\s+tapped(?:\s+and\s+attacking)?)?/i
+  );
+  if (lookBfMatch) {
+    const n = parseWordOrInt(lookBfMatch[1], 6);
+    const sub = lookBfMatch[2] && !/^(?:nonland|colorless)$/i.test(lookBfMatch[2]) ? [lookBfMatch[2]] : undefined;
+    const tapAtk = (lookBfMatch[3] || '').toLowerCase();
+    const grantKws: string[] = [];
+    if (/gains?\s+indestructible\s+until\s+end\s+of\s+turn/i.test(raw)) grantKws.push('Indestructible');
+    if (/gains?\s+haste\s+until\s+end\s+of\s+turn/i.test(raw)) grantKws.push('Haste');
+    effects.push({
+      kind: 'LOOK_TOP_PICK',
+      target: 'self',
+      lookTopCount: n,
+      lookTopFilter: 'creature',
+      lookTopDest: 'battlefield',
+      lookTopSubtypes: sub,
+      tapped: /tapped/.test(tapAtk),
+      attacking: /attacking/.test(tapAtk),
+      grantKeywordsEot: grantKws.length ? grantKws : undefined
+    });
+    return { spellEffects: effects, targetRequirement, unparsedClauses };
+  }
+
   // Special multi-sentence Impulse / Ancient Stirrings / Atraxa look-at-top-N-and-pick!
   const lookPickMatch = raw.match(
     /(?:look\s+at|reveal)\s+the\s+top\s+(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+cards?\s+of\s+your\s+library[^.]*\.\s*(?:you\s+may\s+)?(?:reveal\s+|put\s+)(?:a|an|one)\s+(?:(colorless|creature|land|instant\s+or\s+sorcery|permanent)\s+)?cards?\s+(?:from\s+among\s+them\s+)?(?:and\s+put\s+it\s+)?into\s+your\s+hand/i
@@ -1176,7 +1227,7 @@ function parseClauseSpellEffects(clause: string): {
   }
 
   const isLinkedWhole =
-    (/exile target creature/i.test(raw) && /(controller gains life equal to its power|search their library for a basic land)/i.test(raw)) ||
+    (/exile\s+(?:up to one\s+)?(?:other\s+)?target\s+creature/i.test(raw) && /(controller gains life equal to its power|search their library for a basic land)/i.test(raw)) ||
     (/look at the top/i.test(raw) && /put them back in any order/i.test(raw)) ||
     (/exile all cards from target player'?s library/i.test(raw) && /shuffles?/i.test(raw));
 
@@ -1570,7 +1621,7 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
 
   const triggers: TriggeredAbilitySpec[] = [];
   lines.forEach((line, idx) => {
-    const stripped = line.replace(/^[A-Za-z ]{3,22}\s*[—–-]\s*/, '');
+    const stripped = line.replace(/^[A-Za-z ]{3,22}(?:\s*[—–]\s*|\s+-\s+)/, '');
     const m = stripped.match(/^(When|Whenever|At the beginning of)\s+([^,]+),\s*(.+)$/i);
     if (!m) return;
     const classified = classifyTriggerCondition(m[1], m[2]);

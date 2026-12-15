@@ -346,6 +346,10 @@ export interface SpellEffectSpec {
   energyCost?: number;
   lookTopCount?: number;
   lookTopFilter?: 'any' | 'colorless' | 'creature' | 'land' | 'instant_or_sorcery' | 'permanent';
+  lookTopDest?: 'hand' | 'battlefield';
+  lookTopSubtypes?: string[];
+  attacking?: boolean;
+  grantKeywordsEot?: string[];
   ptMod?: string;
   keywords?: string[];
   counterType?: string;
@@ -667,9 +671,11 @@ export type EnginePrompt =
       sourceName: string;
       destination: 'hand' | 'battlefield';
       tapped?: boolean;
+      attacking?: boolean;
+      grantKeywordsEot?: string[];
       filterSubtypes?: string[];
       cardIds: string[];
-      sourceTopCardIds?: string[]; // For LOOK_TOP_PICK (Ancient Stirrings, Impulse): unpicked cards go to bottom!
+      sourceTopCardIds?: string[]; // For LOOK_TOP_PICK (Ancient Stirrings, Impulse, Winota): unpicked cards go to bottom!
     }
   | {
       id: string;

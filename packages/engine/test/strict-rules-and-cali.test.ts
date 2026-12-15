@@ -1144,4 +1144,76 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     expect(castRes.state.cards[islandId].tapped).toBe(true);
     expect(castRes.state.cards[signetId].tapped).toBe(true);
   });
+
+  it('Winota triggers ONLY on non-Human attackers, puts a Human from top 6 onto battlefield tapped & attacking with Indestructible EOT, and Sheoldred drains drawing opponent', () => {
+    let s = createInitialGameState({ format: 'COMMANDER_1V1', players: [{ name: 'Alice' }, { name: 'Bob' }] });
+
+    // Alice has Winota (Human Warrior), Ragavan (non-Human Monkey Pirate), and a library with a Human (Thalia) + non-Humans
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({
+        name: 'Winota, Joiner of Forces', colors: ['R', 'W'], typeLine: 'Legendary Creature — Human Warrior',
+        basePower: '4', baseToughness: '4',
+        oracleText: 'Whenever a non-Human creature you control attacks, look at the top six cards of your library. You may put a Human creature card from among them onto the battlefield tapped and attacking. It gains indestructible until end of turn. Put the rest of the cards on the bottom of your library in a random order.'
+      })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Ragavan, Nimble Pilferer', colors: ['R'], typeLine: 'Legendary Creature — Monkey Pirate', basePower: '2', baseToughness: '1', keywords: ['Haste'] })
+    }).state;
+    // Library top 6: 5 Mountains + 1 Thalia (Human Soldier)
+    for (let i = 0; i < 5; i++) {
+      s = reduce(s, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'library', card: makeCard({ name: `Mountain ${i}`, typeLine: 'Basic Land — Mountain' }) }).state;
+    }
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'library',
+      card: makeCard({ name: 'Thalia, Guardian of Thraben', colors: ['W'], typeLine: 'Legendary Creature — Human Soldier', basePower: '2', baseToughness: '1', keywords: ['First strike'] })
+    }).state;
+
+    const [winotaId, ragId] = s.players[0].zones.battlefield;
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // BEGIN_COMBAT
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_ATTACKERS
+
+    // 1. Attacking with Winota (a Human) does NOT trigger Winota!
+    s = reduce(s, { type: 'DECLARE_ATTACKER', seatIdx: 0, cardId: winotaId, targetKind: 'player', targetSeat: 1 }).state;
+    expect(s.triggerQueue.length).toBe(0);
+
+    // 2. Attacking with Ragavan (a non-Human) DOES trigger Winota -> puts trigger on stack -> resolves -> top-6 Human prompt!
+    s = reduce(s, { type: 'DECLARE_ATTACKER', seatIdx: 0, cardId: ragId, targetKind: 'player', targetSeat: 1 }).state;
+    expect(s.triggerQueue.length).toBe(1);
+    expect(s.triggerQueue[0].sourceName).toBe('Winota, Joiner of Forces');
+
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+
+    const winotaPrompt = s.prompts.find(p => p.kind === 'TUTOR_LIBRARY');
+    expect(winotaPrompt).toBeDefined();
+    if (winotaPrompt && winotaPrompt.kind === 'TUTOR_LIBRARY') {
+      expect(winotaPrompt.cardIds.length).toBe(1);
+      const thaliaId = winotaPrompt.cardIds[0];
+      expect(s.cards[thaliaId].name).toBe('Thalia, Guardian of Thraben');
+      s = reduce(s, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: winotaPrompt.id, choice: thaliaId }).state;
+      // Thalia is on the battlefield, tapped, attacking Seat 1, and has Indestructible until EOT!
+      expect(s.cards[thaliaId].zone).toBe('battlefield');
+      expect(s.cards[thaliaId].tapped).toBe(true);
+      expect(s.combat.attackers[thaliaId]?.targetSeat).toBe(1);
+      expect(s.derived.byCardId[thaliaId]?.keywords).toContain('Indestructible');
+      expect(s.players[0].zones.library.length).toBe(5);
+    }
+
+    // 3. Sheoldred, the Apocalypse drains ONLY the opponent who drew!
+    let sSh = createInitialGameState({ format: 'MODERN', players: [{ name: 'Alice' }, { name: 'Bob' }] });
+    sSh = reduce(sSh, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Sheoldred, the Apocalypse', colors: ['B'], typeLine: 'Legendary Creature — Phyrexian Praetor', basePower: '4', baseToughness: '5', oracleText: 'Whenever an opponent draws a card, they lose 2 life.' })
+    }).state;
+    sSh = reduce(sSh, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'library', card: makeCard({ name: 'Island', typeLine: 'Basic Land — Island' }) }).state;
+    sSh = reduce(sSh, { type: 'DRAW_CARD', seatIdx: 1, count: 1 }).state;
+    expect(sSh.triggerQueue.length).toBe(1);
+    sSh = reduce(sSh, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    sSh = reduce(sSh, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    sSh = reduce(sSh, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(sSh.players[1].life).toBe(18);
+  });
 });
