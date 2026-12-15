@@ -10,6 +10,7 @@ import {
   type Color,
   type EnginePrompt,
   type GameAction,
+  type GameFormat,
   type GameState,
   type LegalityReport,
   type ModalSpellOption,
@@ -238,18 +239,30 @@ export const DeckbuilderModal: React.FC<{
   onToast: (msg: string) => void;
   onClose: () => void;
 }> = ({ state, defaultSeat, onDispatch, onToast, onClose }) => {
-  const formatDecks = getMetaDecksForFormat(state.format);
+  const [browseFormat, setBrowseFormat] = useState<GameFormat>(state.format);
+  const formatDecks = getMetaDecksForFormat(browseFormat);
   const rules = FORMAT_RULES[state.format];
+  const browseRules = FORMAT_RULES[browseFormat];
   const [seatIdx, setSeatIdx] = useState(defaultSeat);
   const [selectedPresetId, setSelectedPresetId] = useState<string>(formatDecks[0]?.id || '');
   const [text, setText] = useState<string>(() => formatDecks[0]?.decklist || SAMPLE_DECKS.MODERN_ANGELS);
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<LegalityReport | null>(null);
 
+  const handleBrowseFormatChange = (nextFmt: GameFormat) => {
+    setBrowseFormat(nextFmt);
+    const nextDecks = getMetaDecksForFormat(nextFmt);
+    if (nextDecks[0]) {
+      setSelectedPresetId(nextDecks[0].id);
+      setText(nextDecks[0].decklist);
+      setReport(null);
+    }
+  };
+
   const importAndValidate = async (drawSeven: boolean) => {
     setLoading(true);
     try {
-      const hasCmd = FORMAT_RULES[state.format].hasCommander;
+      const hasCmd = FORMAT_RULES[state.format].hasCommander || FORMAT_RULES[browseFormat].hasCommander;
       const parsed = parseDecklistText(text, hasCmd);
       const { cards, legalityEntries, missing } = await fetchScryfallDeck(parsed);
       const leg = validateDeckLegality(state.format, legalityEntries);
@@ -265,26 +278,39 @@ export const DeckbuilderModal: React.FC<{
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" style={{ maxWidth: 740 }} onClick={e => e.stopPropagation()}>
+      <div className="modal-card" style={{ maxWidth: 760 }} onClick={e => e.stopPropagation()}>
         <div className="modal-head">
-          <h3>📚 Deckbuilder &amp; Top {rules.label} Meta Decks</h3>
+          <h3>📚 Deckbuilder &amp; Top {browseRules.label} Meta Decks</h3>
           <button type="button" onClick={onClose}>&times;</button>
         </div>
-        <div className="lobby-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-          <select value={seatIdx} onChange={e => setSeatIdx(Number(e.target.value))}>
-            {state.players.map(p => (
-              <option key={p.seatIdx} value={p.seatIdx}>Load into S{p.seatIdx + 1}: {p.name}</option>
-            ))}
-          </select>
+        <div className="lobby-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+          <div className="lobby-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <select value={seatIdx} onChange={e => setSeatIdx(Number(e.target.value))}>
+              {state.players.map(p => (
+                <option key={p.seatIdx} value={p.seatIdx}>Load into S{p.seatIdx + 1}: {p.name}</option>
+              ))}
+            </select>
+            <select
+              value={browseFormat}
+              onChange={e => handleBrowseFormatChange(e.target.value as GameFormat)}
+              title="Browse curated Top 5 meta decklists by format"
+            >
+              {(Object.keys(FORMAT_RULES) as GameFormat[]).map(fmt => (
+                <option key={fmt} value={fmt}>
+                  Presets: {FORMAT_RULES[fmt].label}
+                </option>
+              ))}
+            </select>
+          </div>
           <span className="badge accent">
-            {rules.label} &bull; {rules.exactDeckSize ? `${rules.exactDeckSize} cards` : `${rules.minDeckSize}+ cards`}
+            Table: {rules.label} &bull; {rules.exactDeckSize ? `${rules.exactDeckSize} cards` : `${rules.minDeckSize}+ cards`}
           </span>
         </div>
 
-        {/* 5 Curated Top Meta Decklists for the Active Format */}
+        {/* 5 Curated Top Meta Decklists for the Selected Preset Format */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>
-            Top 5 {rules.label} Decklists
+            Top 5 {browseRules.label} Decklists
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             {formatDecks.map(deck => (
