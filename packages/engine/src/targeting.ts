@@ -21,7 +21,38 @@ import type {
 export interface ManaSourceCandidate {
   cardId: string;
   produces: ManaType[];
+  /** When set, tapping produces 1 mana of ANY single color in this list (e.g. Arcane Signet, Command Tower, dual lands) */
+  choiceColors?: ManaType[];
   isBasicLand: boolean;
+  selfDamage?: number;
+  lifeCost?: number;
+}
+
+export interface AutoTapChoice {
+  cardId: string;
+  produced: ManaType[];
+  selfDamage?: number;
+  lifeCost?: number;
+}
+
+/**
+ * CR 903.4: Returns the union of W/U/B/R/G colors in `seatIdx`'s commander(s)' color identity.
+ */
+export function getCommanderColorIdentity(state: GameState, seatIdx: number): ManaType[] {
+  const cols = new Set<ManaType>();
+  for (const c of Object.values(state.cards)) {
+    if (c.ownerSeat === seatIdx && c.isCommander) {
+      for (const ci of c.colorIdentity || []) {
+        if (['W', 'U', 'B', 'R', 'G'].includes(ci)) cols.add(ci as ManaType);
+      }
+      if (!c.colorIdentity?.length && c.colors?.length) {
+        for (const col of c.colors) {
+          if (['W', 'U', 'B', 'R', 'G'].includes(col)) cols.add(col as ManaType);
+        }
+      }
+    }
+  }
+  return Array.from(cols);
 }
 
 export function getUntappedManaSources(state: GameState, seatIdx: number): ManaSourceCandidate[] {
@@ -48,32 +79,73 @@ export function getUntappedManaSources(state: GameState, seatIdx: number): ManaS
     }
 
     const dsl = compileCardDSL(card);
-    const manaAb = dsl.activatedAbilities.find(a => a.isManaAbility && a.producesMana?.length);
-    if (manaAb && manaAb.producesMana) {
+    const manaAbs = dsl.activatedAbilities.filter(a => a.isManaAbility && !a.sacSelf);
+    if (!manaAbs.length) continue;
+
+    const cmdIdAb = manaAbs.find(a => a.producesCommanderIdentity);
+    if (cmdIdAb) {
+      const idCols = getCommanderColorIdentity(state, seatIdx);
+      if (idCols.length > 0) {
+        out.push({
+          cardId: cid,
+          produces: [idCols[0]],
+          choiceColors: idCols,
+          isBasicLand: false,
+          selfDamage: cmdIdAb.selfDamage,
+          lifeCost: cmdIdAb.lifeCost
+        });
+      }
+      continue;
+    }
+
+    // Multiple single-mana color choices (dual lands, shocklands, fastlands, Mana Confluence)
+    const singleColorAbs = manaAbs.filter(a => a.producesMana?.length === 1);
+    const multiManaAb = manaAbs.find(a => (a.producesMana?.length || 0) >= 2);
+    if (singleColorAbs.length > 1 && !multiManaAb) {
+      const uniqCols = Array.from(new Set(singleColorAbs.map(a => a.producesMana![0])));
       out.push({
         cardId: cid,
-        produces: manaAb.producesMana,
-        isBasicLand: Boolean(d?.isBasicLand)
+        produces: [uniqCols[0]],
+        choiceColors: uniqCols,
+        isBasicLand: Boolean(d?.isBasicLand),
+        selfDamage: singleColorAbs[0].selfDamage,
+        lifeCost: singleColorAbs[0].lifeCost
       });
+    } else {
+      const bestAb = multiManaAb || singleColorAbs[0];
+      if (bestAb?.producesMana?.length) {
+        out.push({
+          cardId: cid,
+          produces: bestAb.producesMana,
+          isBasicLand: Boolean(d?.isBasicLand),
+          selfDamage: bestAb.selfDamage,
+          lifeCost: bestAb.lifeCost
+        });
+      }
     }
   }
 
-  // Prefer tapping basic lands first, then single-mana sources, then multi-mana rocks (like Sol Ring)
+  // Prefer tapping painless basic lands first, then single-mana sources, then multi-mana / painful sources (Ancient Tomb)
   return out.sort((a, b) => {
+    const aPain = (a.selfDamage || 0) + (a.lifeCost || 0);
+    const bPain = (b.selfDamage || 0) + (b.lifeCost || 0);
+    if ((aPain > 0) !== (bPain > 0)) return aPain > 0 ? 1 : -1;
     if (a.isBasicLand !== b.isBasicLand) return a.isBasicLand ? -1 : 1;
-    return a.produces.length - b.produces.length;
+    const aFlex = a.choiceColors?.length || a.produces.length;
+    const bFlex = b.choiceColors?.length || b.produces.length;
+    return aFlex - bFlex;
   });
 }
 
 /**
- * Computes the minimal list of untapped mana sources to tap to pay `cost`
+ * Computes the exact untapped sources & chosen mana colors to pay `cost`
  * given `seatIdx`'s current floating `manaPool`. Returns `null` if unpayable!
  */
-export function computeAutoTapPlan(
+export function computeAutoTapChoices(
   state: GameState,
   seatIdx: number,
   cost: ParsedManaCost
-): string[] | null {
+): AutoTapChoice[] | null {
   const player = state.players[seatIdx];
   if (!player) return null;
 
@@ -81,17 +153,20 @@ export function computeAutoTapPlan(
   if (canPayManaCost(pool, cost)) return [];
 
   const sources = getUntappedManaSources(state, seatIdx);
-  const used: string[] = [];
+  const used: AutoTapChoice[] = [];
   const usedSet = new Set<string>();
 
   // Step 1: Satisfy colored & explicit colorless pips first
   for (const col of ['W', 'U', 'B', 'R', 'G', 'C'] as const) {
     while (pool[col] < cost[col]) {
-      const src = sources.find(s => !usedSet.has(s.cardId) && s.produces.includes(col));
+      const src = sources.find(
+        s => !usedSet.has(s.cardId) && (s.choiceColors ? s.choiceColors.includes(col) : s.produces.includes(col))
+      );
       if (!src) return null;
       usedSet.add(src.cardId);
-      used.push(src.cardId);
-      for (const m of src.produces) pool[m] += 1;
+      const produced: ManaType[] = src.choiceColors ? [col] : [...src.produces];
+      used.push({ cardId: src.cardId, produced, selfDamage: src.selfDamage, lifeCost: src.lifeCost });
+      for (const m of produced) pool[m] += 1;
     }
   }
 
@@ -100,11 +175,21 @@ export function computeAutoTapPlan(
     const src = sources.find(s => !usedSet.has(s.cardId));
     if (!src) return null;
     usedSet.add(src.cardId);
-    used.push(src.cardId);
-    for (const m of src.produces) pool[m] += 1;
+    const produced: ManaType[] = src.choiceColors ? [src.choiceColors[0]] : [...src.produces];
+    used.push({ cardId: src.cardId, produced, selfDamage: src.selfDamage, lifeCost: src.lifeCost });
+    for (const m of produced) pool[m] += 1;
   }
 
   return used;
+}
+
+export function computeAutoTapPlan(
+  state: GameState,
+  seatIdx: number,
+  cost: ParsedManaCost
+): string[] | null {
+  const choices = computeAutoTapChoices(state, seatIdx, cost);
+  return choices ? choices.map(c => c.cardId) : null;
 }
 
 export function getLegalTargetsForRequirement(

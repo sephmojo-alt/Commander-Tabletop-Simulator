@@ -1099,4 +1099,49 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     expect(s2.players[0].life).toBe(20); // Alice has 0 nonbasics
     expect(s2.players[1].life).toBe(18); // Bob has 2 nonbasics -> takes 2 damage!
   });
+
+  it('Ancient Tomb deals 2 damage when tapped & Arcane Signet produces commander color identity to cast Commander onto The Stack', () => {
+    let s = createInitialGameState({ format: 'COMMANDER_4', players: [{ name: 'Alice' }, { name: 'Bob' }] });
+    // Urza ({2}{U}{U}) in Command Zone + Ancient Tomb + Island + Arcane Signet on battlefield
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'command',
+      card: makeCard({
+        name: 'Urza, Lord High Artificer', manaCost: '{2}{U}{U}', manaValue: 4,
+        colors: ['U'], colorIdentity: ['U'], isCommander: true,
+        typeLine: 'Legendary Creature — Human Artificer', basePower: '1', baseToughness: '4'
+      })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Ancient Tomb', typeLine: 'Land', oracleText: '{T}: Add {C}{C}. Ancient Tomb deals 2 damage to you.' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Island', typeLine: 'Basic Land — Island' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Arcane Signet', typeLine: 'Artifact', oracleText: "{T}: Add one mana of any color in your commander's color identity." })
+    }).state;
+
+    const urzaId = s.players[0].zones.command[0];
+    const [tombId, islandId, signetId] = s.players[0].zones.battlefield;
+
+    // 1. Direct tap of Ancient Tomb deals 2 damage (40 -> 38) and adds {C}{C}; direct tap of Arcane Signet adds {U}!
+    let sManual = reduce(s, { type: 'ACTIVATE_MANA_ABILITY', seatIdx: 0, cardId: tombId }).state;
+    expect(sManual.players[0].life).toBe(38);
+    expect(sManual.players[0].manaPool.C).toBe(2);
+    sManual = reduce(sManual, { type: 'ACTIVATE_MANA_ABILITY', seatIdx: 0, cardId: signetId }).state;
+    expect(sManual.players[0].manaPool.U).toBe(1);
+
+    // 2. Auto-tap cast of Urza from Command Zone uses Island ({U}) + Arcane Signet ({U}) + Ancient Tomb ({C}{C}, deals 2!) -> puts Urza on The Stack!
+    const castRes = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: urzaId, autoTap: true });
+    expect(castRes.warnings).toEqual([]);
+    expect(castRes.state.stack.length).toBe(1);
+    expect(castRes.state.stack[0].name).toBe('Urza, Lord High Artificer');
+    expect(castRes.state.players[0].life).toBe(38);
+    expect(castRes.state.cards[tombId].tapped).toBe(true);
+    expect(castRes.state.cards[islandId].tapped).toBe(true);
+    expect(castRes.state.cards[signetId].tapped).toBe(true);
+  });
 });

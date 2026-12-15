@@ -385,9 +385,11 @@ export interface ActivatedAbilitySpec {
   tapCost: boolean;
   sacSelf: boolean;
   lifeCost?: number;
+  selfDamage?: number;
   loyaltyDelta?: number;
   isManaAbility: boolean;
   producesMana?: ManaType[];
+  producesCommanderIdentity?: boolean;
   fetchSubtypes?: string[];
   requiresTarget?: TargetRequirementKind;
   spellEffects?: SpellEffectSpec[];

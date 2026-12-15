@@ -891,7 +891,10 @@ export const App: React.FC = () => {
       setInspectedCard(card);
       return;
     }
-    if (/\bland\b/i.test(card.typeLine) && !card.tapped) {
+    const hasManaAbility =
+      /\bland\b/i.test(card.typeLine) ||
+      compileCardDSL(card).activatedAbilities.some(a => a.isManaAbility && !a.sacSelf);
+    if (hasManaAbility && !card.tapped) {
       ctrl.dispatch({ type: 'ACTIVATE_MANA_ABILITY', seatIdx: sIdx, cardId: card.id });
     } else {
       ctrl.dispatch({ type: 'TAP_CARD', seatIdx: sIdx, cardId: card.id });

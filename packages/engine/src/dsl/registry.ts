@@ -61,7 +61,7 @@ registerCardDSL('Arcane Signet', {
       tapCost: true,
       sacSelf: false,
       isManaAbility: true,
-      producesMana: ['C'],
+      producesCommanderIdentity: true,
       effectText: 'Add one mana of any color in your commander\'s color identity.'
     }
   ]

@@ -16,7 +16,9 @@ import {
 import { compileCardDSL, parseBasePTNumber, parsePtModString } from './dsl/compiler.js';
 import { evaluateAmountExpr, evaluateInterveningIf, hasProtectionFrom } from './rules/nuances.js';
 import {
+  computeAutoTapChoices,
   computeAutoTapPlan,
+  getCommanderColorIdentity,
   getLegalTargetsForCard,
   getLegalTargetsForRequirement,
   getUntappedManaSources
@@ -2505,12 +2507,30 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       }
 
       const dsl = compileCardDSL(card);
-      const manaAb = dsl.activatedAbilities.find(a => a.isManaAbility);
+      const manaAb = dsl.activatedAbilities.find(a => a.isManaAbility && !a.sacSelf);
       if (manaAb && (!manaAb.tapCost || !card.tapped)) {
+        let produced: import('./types/index.js').ManaType[];
+        if (manaAb.producesCommanderIdentity) {
+          const idCols = getCommanderColorIdentity(state, action.seatIdx);
+          if (!idCols.length) {
+            warnings.push(`${card.name} produces no mana (your commander has no color identity).`);
+            return { state: prevState, events, warnings };
+          }
+          const chosen = action.manaType && idCols.includes(action.manaType) ? action.manaType : idCols[0];
+          produced = [chosen];
+        } else {
+          produced = action.manaType ? [action.manaType] : (manaAb.producesMana || ['C']);
+        }
         if (manaAb.tapCost) card.tapped = true;
-        const produced = action.manaType ? [action.manaType] : (manaAb.producesMana || ['C']);
         for (const m of produced) {
           player.manaPool[m] += 1;
+        }
+        if (manaAb.lifeCost && manaAb.lifeCost > 0) {
+          player.life -= manaAb.lifeCost;
+          enqueueTriggersForEvent(state, 'LIFE_LOST', action.seatIdx, undefined, manaAb.lifeCost);
+        }
+        if (manaAb.selfDamage && manaAb.selfDamage > 0) {
+          applyNonCombatDamageInternal(state, action.seatIdx, 'player', action.seatIdx, undefined, manaAb.selfDamage, events, card);
         }
         appendLog(state, action.seatIdx, 'action', `${player.name} tapped ${card.name} for ${produced.map(m => `{${m}}`).join('')}.`);
       } else {
@@ -2608,18 +2628,23 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       if (ab.manaCost) {
         const parsedCost = parseManaCost(ab.manaCost);
         if (action.autoTap !== false) {
-          const tapIds = computeAutoTapPlan(state, action.seatIdx, parsedCost);
-          if (tapIds === null) {
+          const tapChoices = computeAutoTapChoices(state, action.seatIdx, parsedCost);
+          if (tapChoices === null) {
             warnings.push(`Not enough mana to activate ${ab.label || ab.costText}.`);
             break;
           }
-          const sources = getUntappedManaSources(state, action.seatIdx);
-          for (const srcId of tapIds) {
-            const sc = state.cards[srcId];
-            const sm = sources.find(s => s.cardId === srcId);
-            if (sc && sm) {
+          for (const ch of tapChoices) {
+            const sc = state.cards[ch.cardId];
+            if (sc) {
               sc.tapped = true;
-              for (const m of sm.produces) player.manaPool[m] += 1;
+              for (const m of ch.produced) player.manaPool[m] += 1;
+              if (ch.lifeCost && ch.lifeCost > 0) {
+                player.life -= ch.lifeCost;
+                enqueueTriggersForEvent(state, 'LIFE_LOST', action.seatIdx, undefined, ch.lifeCost);
+              }
+              if (ch.selfDamage && ch.selfDamage > 0) {
+                applyNonCombatDamageInternal(state, action.seatIdx, 'player', action.seatIdx, undefined, ch.selfDamage, events, sc);
+              }
             }
           }
         }
@@ -2916,18 +2941,23 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           parsedCost.generic += player.commanderTax;
         }
         if (action.autoTap) {
-          const tapIds = computeAutoTapPlan(state, action.seatIdx, parsedCost);
-          if (tapIds === null) {
+          const tapChoices = computeAutoTapChoices(state, action.seatIdx, parsedCost);
+          if (tapChoices === null) {
             warnings.push(`Not enough mana available to cast ${card.name} (${card.manaCost}).`);
             break;
           }
-          const sources = getUntappedManaSources(state, action.seatIdx);
-          for (const srcId of tapIds) {
-            const srcCard = state.cards[srcId];
-            const srcMeta = sources.find(s => s.cardId === srcId);
-            if (srcCard && srcMeta) {
+          for (const ch of tapChoices) {
+            const srcCard = state.cards[ch.cardId];
+            if (srcCard) {
               srcCard.tapped = true;
-              for (const m of srcMeta.produces) player.manaPool[m] += 1;
+              for (const m of ch.produced) player.manaPool[m] += 1;
+              if (ch.lifeCost && ch.lifeCost > 0) {
+                player.life -= ch.lifeCost;
+                enqueueTriggersForEvent(state, 'LIFE_LOST', action.seatIdx, undefined, ch.lifeCost);
+              }
+              if (ch.selfDamage && ch.selfDamage > 0) {
+                applyNonCombatDamageInternal(state, action.seatIdx, 'player', action.seatIdx, undefined, ch.selfDamage, events, srcCard);
+              }
             }
           }
         }
@@ -3607,15 +3637,20 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         if (action.choice === 'PAY' && payer) {
           if (prompt.wardCost.mana) {
             const parsed = parseManaCost(prompt.wardCost.mana);
-            const tapIds = computeAutoTapPlan(state, prompt.seatIdx, parsed);
-            if (tapIds !== null) {
-              const sources = getUntappedManaSources(state, prompt.seatIdx);
-              for (const srcId of tapIds) {
-                const sc = state.cards[srcId];
-                const sm = sources.find(s => s.cardId === srcId);
-                if (sc && sm) {
+            const tapChoices = computeAutoTapChoices(state, prompt.seatIdx, parsed);
+            if (tapChoices !== null) {
+              for (const ch of tapChoices) {
+                const sc = state.cards[ch.cardId];
+                if (sc) {
                   sc.tapped = true;
-                  for (const m of sm.produces) payer.manaPool[m] += 1;
+                  for (const m of ch.produced) payer.manaPool[m] += 1;
+                  if (ch.lifeCost && ch.lifeCost > 0) {
+                    payer.life -= ch.lifeCost;
+                    enqueueTriggersForEvent(state, 'LIFE_LOST', prompt.seatIdx, undefined, ch.lifeCost);
+                  }
+                  if (ch.selfDamage && ch.selfDamage > 0) {
+                    applyNonCombatDamageInternal(state, prompt.seatIdx, 'player', prompt.seatIdx, undefined, ch.selfDamage, events, sc);
+                  }
                 }
               }
               const nextPool = payManaCostFromPool(payer.manaPool, parsed);

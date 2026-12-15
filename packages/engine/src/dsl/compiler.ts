@@ -1329,7 +1329,28 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
       return;
     }
 
-    // 6. Standard Mana Ability ("{T}: Add {G}", "{T}: Add {C}{C}", "{T}: Add {R} or {W}", "{T}: Add one mana of any color")
+    // 6. Standard Mana Ability ("{T}: Add {G}", "{T}: Add {C}{C}", "{T}: Add {R} or {W}", Commander Identity, Any Color)
+    const selfDmgMatch = effectText.match(/deals\s+(\d+)\s+damage\s+to\s+you\b/i);
+    const selfDamage = selfDmgMatch ? parseInt(selfDmgMatch[1], 10) : undefined;
+
+    if (/^add\s+one\s+mana\s+of\s+any\s+color\s+in\s+your\s+commander'?s\s+color\s+identity\b/i.test(effectText)) {
+      abilities.push({
+        actIdx: idx,
+        kind: 'MANA',
+        label: 'Add Commander Color',
+        costText,
+        manaCost: manaCostSyms || undefined,
+        tapCost,
+        sacSelf,
+        lifeCost,
+        selfDamage,
+        isManaAbility: true,
+        producesCommanderIdentity: true,
+        effectText
+      });
+      return;
+    }
+
     const anyColorMana = /^add\s+one\s+mana\s+of\s+any\s+color\b/i.test(effectText);
     const choiceManaMatch = effectText.match(/^add\s+(\{[WUBRGC]\}(?:(?:,\s*|\s+or\s+|\s*,\s*or\s+)\{[WUBRGC]\})+)/i);
     if (anyColorMana && !/target/i.test(effectText)) {
@@ -1343,6 +1364,7 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
           tapCost,
           sacSelf,
           lifeCost,
+          selfDamage,
           isManaAbility: true,
           producesMana: [ch],
           effectText
@@ -1363,6 +1385,7 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
           tapCost,
           sacSelf,
           lifeCost,
+          selfDamage,
           isManaAbility: true,
           producesMana: [ch],
           effectText
@@ -1391,6 +1414,7 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
       tapCost,
       sacSelf,
       lifeCost,
+      selfDamage,
       isManaAbility,
       producesMana: producesMana.length ? producesMana : undefined,
       requiresTarget: parsedGeneric.targetRequirement,
