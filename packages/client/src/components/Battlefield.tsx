@@ -512,7 +512,7 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                     : zoneId === 'command'
                     ? `${topCmdCard ? `Command Zone: ${topCmdCard.name} (Tax +${player.commanderTax})` : `Command Zone (Tax +${player.commanderTax})`} • Click to view/cast • Right-click to Cast Commander`
                     : zoneId === 'library'
-                    ? 'Click to view Library • Drag card here for Top of Library • Right-click for actions'
+                    ? 'Left-click to Draw 1 • Right-click for Search Library / Scry / Shuffle • Drag card here for Top of Library'
                     : zoneId === 'graveyard'
                     ? `${topGyCard ? `Graveyard (Top: ${topGyCard.name})` : 'Graveyard'} • Drag card here to discard/destroy • Right-click for actions`
                     : `${topExileCard ? `Exile (Top: ${topExileCard.name})` : 'Exile'} • Drag card here to exile • Right-click for actions`;
@@ -525,6 +525,10 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                       style={isHiddenOppLib ? { cursor: 'default', opacity: 0.9 } : undefined}
                       onClick={() => {
                         if (isHiddenOppLib) return;
+                        if (zoneId === 'library' && isPrimary) {
+                          onDispatch({ type: 'DRAW_CARD', seatIdx: player.seatIdx, count: 1 });
+                          return;
+                        }
                         onOpenZones(player.seatIdx, zoneId);
                       }}
                       onContextMenu={e => {
