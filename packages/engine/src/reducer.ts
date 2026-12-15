@@ -358,7 +358,7 @@ function startNextMatchGame(
     const libIds: string[] = [];
     seatDeck.main.forEach((raw, idx) => {
       const id = `c_${p.seatIdx}_g${state.match.gameNumber}_${state.seq}_${idx}`;
-      const destZone: ZoneId = raw.isCommander && rules.hasCommander ? 'command' : 'library';
+      const destZone: ZoneId = raw.isCommander && (rules.hasCommander || state.format === 'SANDBOX') ? 'command' : 'library';
       const card = makeCardObject(id, p.seatIdx, destZone, state.nextTimestamp++, raw);
       state.cards[id] = card;
       if (destZone === 'command') p.zones.command.push(id);
@@ -2166,7 +2166,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       const libIds: string[] = [];
       action.cards.forEach((raw, idx) => {
         const id = `c_${action.seatIdx}_${state.seq}_${idx}`;
-        const destZone: ZoneId = raw.isCommander && FORMAT_RULES[state.format].hasCommander ? 'command' : 'library';
+        const destZone: ZoneId = raw.isCommander && (FORMAT_RULES[state.format].hasCommander || state.format === 'SANDBOX') ? 'command' : 'library';
         const card = makeCardObject(id, action.seatIdx, destZone, state.nextTimestamp++, raw);
         state.cards[id] = card;
         if (destZone === 'command') player.zones.command.push(id);

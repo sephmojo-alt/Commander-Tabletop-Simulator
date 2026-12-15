@@ -487,9 +487,9 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                 )}
               </div>
 
-              {/* Visual Tabletop Zone Piles Column (Library, Graveyard, Exile, Command) */}
+              {/* Visual Tabletop Zone Piles Column (Command Zone on top, then Library, Graveyard, Exile) */}
               <div className="seat-zones-col">
-                {(['library', 'graveyard', 'exile', ...(showCommandPile ? (['command'] as const) : [])] as const).map(zoneId => {
+                {([...(showCommandPile ? (['command'] as const) : []), 'library', 'graveyard', 'exile'] as const).map(zoneId => {
                   const zoneKey = `zone_${player.seatIdx}_${zoneId}`;
                   const isOwnDrop = Boolean(draggingCard && draggingCard.seatIdx === player.seatIdx);
                   const bgCard =
@@ -499,23 +499,23 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                   const title =
                     zoneId === 'library' ? 'LIB' :
                     zoneId === 'graveyard' ? 'GY' :
-                    zoneId === 'exile' ? 'EXILE' : 'CMD';
+                    zoneId === 'exile' ? 'EXILE' : '👑 CMD';
                   const countText =
-                    zoneId === 'command' && player.commanderTax > 0
-                      ? `${player.zones.command.length} (+${player.commanderTax})`
+                    zoneId === 'command'
+                      ? (player.commanderTax > 0 ? `${player.zones.command.length} (+${player.commanderTax})` : String(player.zones.command.length))
                       : String(player.zones[zoneId].length);
                   const isHiddenOppLib = !isPrimary && zoneId === 'library' && state.rulesMode === 'STRICT';
                   const tooltip = isHiddenOppLib
                     ? `Opponent's Library (${player.zones.library.length} cards — Hidden)`
                     : !isPrimary && state.rulesMode === 'STRICT'
                     ? `Click to inspect ${player.name}'s ${title} (Read-Only)`
+                    : zoneId === 'command'
+                    ? `${topCmdCard ? `Command Zone: ${topCmdCard.name} (Tax +${player.commanderTax})` : `Command Zone (Tax +${player.commanderTax})`} • Click to view/cast • Right-click to Cast Commander`
                     : zoneId === 'library'
                     ? 'Click to view Library • Drag card here for Top of Library • Right-click for actions'
                     : zoneId === 'graveyard'
                     ? `${topGyCard ? `Graveyard (Top: ${topGyCard.name})` : 'Graveyard'} • Drag card here to discard/destroy • Right-click for actions`
-                    : zoneId === 'exile'
-                    ? `${topExileCard ? `Exile (Top: ${topExileCard.name})` : 'Exile'} • Drag card here to exile • Right-click for actions`
-                    : `Command Zone (Tax +${player.commanderTax}) • Drag Commander here • Right-click for actions`;
+                    : `${topExileCard ? `Exile (Top: ${topExileCard.name})` : 'Exile'} • Drag card here to exile • Right-click for actions`;
 
                   return (
                     <button

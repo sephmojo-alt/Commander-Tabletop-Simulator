@@ -39,7 +39,10 @@ function buildSingleton100(
     if (count > 0) basicLines.push(`${count} ${land}`);
   });
   return [
+    'Commander',
     `1 ${commander}`,
+    '',
+    'Deck',
     ...uniqueNonBasics.map(c => `1 ${c}`),
     ...basicLines
   ].join('\n');

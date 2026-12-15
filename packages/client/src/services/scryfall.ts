@@ -31,38 +31,52 @@ export function parseDecklistText(raw: string, hasCommander: boolean): ParsedDec
       if (inCommander) inCommander = false;
       continue;
     }
-    if (/^commander:?$/i.test(line)) {
+    if (/^(?:\/\/\s*)?(?:commander|cmdr):?$/i.test(line)) {
       inCommander = true;
       inSideboard = false;
       continue;
     }
-    if (/^sideboard:?$/i.test(line)) {
+    if (/^(?:\/\/\s*)?sideboard:?$/i.test(line)) {
       inSideboard = true;
       inCommander = false;
       continue;
     }
-    if (/^(deck|mainboard|companion):?$/i.test(line)) {
+    if (/^(?:\/\/\s*)?(?:deck|mainboard|maindeck|companion):?$/i.test(line)) {
       inSideboard = false;
       inCommander = false;
       continue;
     }
     if (line.startsWith('//') || line.startsWith('#')) continue;
 
-    const m = line.match(/^(\d+)x?\s+(.+?)(?:\s+\([A-Z0-9]{2,6}\)(?:\s+\S+)?)?(?:\s+\*[FE]\*)?$/i);
+    // Strip optional inline "CMDR:" prefix
+    let work = line;
+    let inlineCmdr = false;
+    if (/^cmdr:\s*/i.test(work)) {
+      inlineCmdr = true;
+      work = work.replace(/^cmdr:\s*/i, '').trim();
+    }
+
+    const m = work.match(/^(\d+)x?\s+(.+?)(?:\s+\([A-Z0-9]{2,6}\)(?:\s+\S+)?)?(?:\s+\*[FE]\*)?$/i);
     if (!m) continue;
     const quantity = Math.max(1, Math.min(99, parseInt(m[1], 10) || 1));
     let name = m[2].trim();
-    let isCommander = inCommander;
-    if (/\*CMDR\*/i.test(name)) {
+    let isCommander = inCommander || inlineCmdr;
+    if (/\*CMDR\*|\[commander\]|#commander|\(commander\)/i.test(name)) {
       isCommander = true;
-      name = name.replace(/\*CMDR\*/gi, '').trim();
+      name = name.replace(/\*CMDR\*|\[commander\]|#commander|\(commander\)/gi, '').trim();
     }
     out.push({
       quantity,
       name,
-      isCommander: hasCommander && isCommander,
+      isCommander,
       isSideboard: inSideboard
     });
+  }
+
+  // Fallback for Commander formats: if the user pasted a plain list with no Commander header/tag, promote the first 1-of card!
+  if (hasCommander && !out.some(e => e.isCommander)) {
+    const firstSingle = out.find(e => !e.isSideboard && e.quantity === 1);
+    if (firstSingle) firstSingle.isCommander = true;
   }
 
   return out;

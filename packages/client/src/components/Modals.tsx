@@ -262,7 +262,10 @@ export const DeckbuilderModal: React.FC<{
   const importAndValidate = async (drawSeven: boolean) => {
     setLoading(true);
     try {
-      const hasCmd = FORMAT_RULES[state.format].hasCommander || FORMAT_RULES[browseFormat].hasCommander;
+      const hasCmd =
+        state.format !== 'SANDBOX'
+          ? FORMAT_RULES[state.format].hasCommander
+          : browseFormat !== 'SANDBOX' && FORMAT_RULES[browseFormat].hasCommander;
       const parsed = parseDecklistText(text, hasCmd);
       const { cards, legalityEntries, missing } = await fetchScryfallDeck(parsed);
       const leg = validateDeckLegality(state.format, legalityEntries);
