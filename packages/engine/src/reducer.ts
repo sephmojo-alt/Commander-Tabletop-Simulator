@@ -742,12 +742,19 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
       };
       if (activePlayer) {
         activePlayer.landsPlayedThisTurn = 0;
+        let untappedCount = 0;
         for (const cid of activePlayer.zones.battlefield) {
           const c = state.cards[cid];
           if (!c) continue;
           c.summoningSick = false;
           c.loyaltyUsedThisTurn = false;
-          if (!c.noUntap) c.tapped = false;
+          if (c.tapped && !c.noUntap) {
+            c.tapped = false;
+            untappedCount += 1;
+          }
+        }
+        if (untappedCount > 0) {
+          appendLog(state, state.activeSeat, 'action', `${activePlayer.name} untapped ${untappedCount} permanent(s).`);
         }
       }
       break;
@@ -2549,7 +2556,12 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         if (manaAb.selfDamage && manaAb.selfDamage > 0) {
           applyNonCombatDamageInternal(state, action.seatIdx, 'player', action.seatIdx, undefined, manaAb.selfDamage, events, card);
         }
-        appendLog(state, action.seatIdx, 'action', `${player.name} tapped ${card.name} for ${produced.map(m => `{${m}}`).join('')}.`);
+        appendLog(
+          state,
+          action.seatIdx,
+          'action',
+          `${player.name} tapped ${card.name} for ${produced.map(m => `{${m}}`).join('')}${manaAb.lifeCost ? ` (paid ${manaAb.lifeCost} life -> ${player.life})` : ''}.`
+        );
       } else {
         warnings.push(`${card.name} cannot be tapped for mana right now.`);
       }
@@ -2893,13 +2905,27 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
     case 'ADD_MANA': {
       const player = state.players[action.seatIdx];
       if (!player) break;
-      player.manaPool[action.manaType] = Math.max(0, player.manaPool[action.manaType] + action.amount);
+      const before = player.manaPool[action.manaType];
+      const next = Math.max(0, before + action.amount);
+      const delta = next - before;
+      player.manaPool[action.manaType] = next;
+      if (delta > 0) {
+        appendLog(state, action.seatIdx, 'action', `${player.name} added ${delta}× {${action.manaType}} to their mana pool.`);
+      } else if (delta < 0) {
+        appendLog(state, action.seatIdx, 'action', `${player.name} removed ${Math.abs(delta)}× {${action.manaType}} from their mana pool.`);
+      }
       break;
     }
 
     case 'EMPTY_MANA_POOL': {
       const player = state.players[action.seatIdx];
-      if (player) player.manaPool = createEmptyManaPool();
+      if (player) {
+        const hadMana = Object.values(player.manaPool).some(v => v > 0);
+        player.manaPool = createEmptyManaPool();
+        if (hadMana) {
+          appendLog(state, action.seatIdx, 'action', `${player.name} emptied their mana pool.`);
+        }
+      }
       break;
     }
 
@@ -3293,9 +3319,16 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
     }
 
     case 'REMOVE_ATTACKER': {
-      delete state.combat.attackers[action.cardId];
-      for (const [bId, b] of Object.entries(state.combat.blockers)) {
-        if (b.attackerId === action.cardId) delete state.combat.blockers[bId];
+      const atkCard = state.cards[action.cardId];
+      const actor = state.players[action.seatIdx];
+      if (state.combat.attackers[action.cardId]) {
+        delete state.combat.attackers[action.cardId];
+        for (const [bId, b] of Object.entries(state.combat.blockers)) {
+          if (b.attackerId === action.cardId) delete state.combat.blockers[bId];
+        }
+        if (atkCard) {
+          appendLog(state, action.seatIdx, 'combat', `${actor?.name || 'Player'} removed ${atkCard.name} from attackers.`);
+        }
       }
       break;
     }
@@ -3340,7 +3373,14 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
     }
 
     case 'REMOVE_BLOCKER': {
-      delete state.combat.blockers[action.blockerId];
+      const blkCard = state.cards[action.blockerId];
+      const actor = state.players[action.seatIdx];
+      if (state.combat.blockers[action.blockerId]) {
+        delete state.combat.blockers[action.blockerId];
+        if (blkCard) {
+          appendLog(state, action.seatIdx, 'combat', `${actor?.name || 'Player'} removed ${blkCard.name} from blockers.`);
+        }
+      }
       break;
     }
 
@@ -3386,7 +3426,12 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         warnings.push(`You can only tap or untap permanents you control.`);
         return { state: prevState, events, warnings };
       }
-      card.tapped = action.tapped !== undefined ? action.tapped : !card.tapped;
+      const nextTapped = action.tapped !== undefined ? action.tapped : !card.tapped;
+      if (card.tapped !== nextTapped) {
+        card.tapped = nextTapped;
+        const actor = state.players[action.seatIdx];
+        appendLog(state, action.seatIdx, 'action', `${actor?.name || 'Player'} ${card.tapped ? 'tapped' : 'untapped'} ${card.name}.`);
+      }
       break;
     }
 
@@ -3397,15 +3442,33 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         warnings.push(`You cannot move an opponent's card.`);
         return { state: prevState, events, warnings };
       }
-      executeMoveCardWithReplacement(state, card, action.toZone, events, action.position || 'top');
+      const fromZone = card.zone;
+      const moved = executeMoveCardWithReplacement(state, card, action.toZone, events, action.position || 'top');
+      if (moved) {
+        const actor = state.players[action.seatIdx];
+        const destLabel =
+          card.zone === 'library'
+            ? `library (${action.position || 'top'})`
+            : card.zone === 'exile'
+            ? 'exile'
+            : card.zone === 'command'
+            ? 'command zone'
+            : card.zone;
+        appendLog(state, action.seatIdx, 'action', `${actor?.name || 'Player'} moved ${card.name} from ${fromZone} to ${destLabel}.`);
+      }
       break;
     }
 
     case 'ADJUST_LIFE': {
       const p = state.players[action.targetSeat];
-      if (!p) break;
+      if (!p || action.delta === 0) break;
       p.life += action.delta;
-      appendLog(state, action.seatIdx, 'action', `${p.name} life ${action.delta >= 0 ? '+' : ''}${action.delta} -> ${p.life}.`);
+      appendLog(
+        state,
+        action.seatIdx,
+        'action',
+        `${p.name} ${action.delta > 0 ? 'gained' : 'lost'} ${Math.abs(action.delta)} life (now ${p.life}).`
+      );
       if (action.delta > 0) enqueueTriggersForEvent(state, 'LIFE_GAINED', action.targetSeat, undefined, action.delta);
       else if (action.delta < 0) enqueueTriggersForEvent(state, 'LIFE_LOST', action.targetSeat, undefined, Math.abs(action.delta));
       break;
@@ -3434,7 +3497,9 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       if (dmg <= 0) break;
 
       if (action.isLifelink && state.players[action.sourceSeat]) {
-        state.players[action.sourceSeat].life += dmg;
+        const srcPlayer = state.players[action.sourceSeat];
+        srcPlayer.life += dmg;
+        appendLog(state, action.sourceSeat, 'action', `${srcPlayer.name} gained ${dmg} life from lifelink (now ${srcPlayer.life}).`);
         enqueueTriggersForEvent(state, 'LIFE_GAINED', action.sourceSeat, undefined, dmg);
       }
 
@@ -3443,14 +3508,15 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         if (tgt) {
           if (action.isInfect) {
             tgt.counters.poison = (tgt.counters.poison || 0) + dmg;
+            appendLog(state, action.sourceSeat, 'action', `Dealt ${dmg} infect damage to ${tgt.name} (poison now ${tgt.counters.poison}).`);
           } else {
             tgt.life -= dmg;
             if (action.isCommander) {
               tgt.commanderDamageTaken[action.sourceSeat] = (tgt.commanderDamageTaken[action.sourceSeat] || 0) + dmg;
             }
             enqueueTriggersForEvent(state, 'LIFE_LOST', targetSeat, undefined, dmg);
+            appendLog(state, action.sourceSeat, 'action', `Dealt ${dmg} damage to ${tgt.name} (life now ${tgt.life}).`);
           }
-          appendLog(state, action.sourceSeat, 'action', `Dealt ${dmg} damage to ${tgt.name}.`);
         }
       } else if (action.targetCardId && state.cards[action.targetCardId]) {
         const tgtCard = state.cards[action.targetCardId];
@@ -3484,8 +3550,19 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         return { state: prevState, events, warnings };
       }
       const p = state.players[action.targetSeat];
-      if (!p) break;
-      p.counters[action.counterType] = Math.max(0, (p.counters[action.counterType] || 0) + action.amount);
+      if (!p || action.amount === 0) break;
+      const before = p.counters[action.counterType] || 0;
+      const next = Math.max(0, before + action.amount);
+      p.counters[action.counterType] = next;
+      const delta = next - before;
+      if (delta !== 0) {
+        appendLog(
+          state,
+          action.seatIdx,
+          'action',
+          `${p.name} ${delta > 0 ? 'gained' : 'lost'} ${Math.abs(delta)} ${action.counterType} counter(s) (now ${next}).`
+        );
+      }
       break;
     }
 
@@ -3517,7 +3594,16 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         return { state: prevState, events, warnings };
       }
       card.attachedTo = action.hostCardId;
-      appendLog(state, action.seatIdx, 'action', action.hostCardId ? `Attached ${card.name}.` : `Detached ${card.name}.`);
+      const actor = state.players[action.seatIdx];
+      const host = action.hostCardId ? state.cards[action.hostCardId] : null;
+      appendLog(
+        state,
+        action.seatIdx,
+        'action',
+        action.hostCardId
+          ? `${actor?.name || 'Player'} attached ${card.name} to ${host?.name || 'permanent'}.`
+          : `${actor?.name || 'Player'} detached ${card.name}.`
+      );
       break;
     }
 
@@ -3530,7 +3616,8 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       if (card && card.faces && card.faces.length > 1) {
         card.activeFaceIndex = (card.activeFaceIndex + 1) % card.faces.length;
         const face = card.faces[card.activeFaceIndex];
-        appendLog(state, action.seatIdx, 'action', `Transformed ${card.name} -> ${face.name}.`);
+        const actor = state.players[action.seatIdx];
+        appendLog(state, action.seatIdx, 'action', `${actor?.name || 'Player'} flipped ${card.name} -> ${face.name}.`);
       }
       break;
     }
