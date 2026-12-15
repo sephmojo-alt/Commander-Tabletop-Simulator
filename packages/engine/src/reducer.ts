@@ -2013,7 +2013,7 @@ function resolveTopOfStackInternal(state: GameState, events: ReduceResult['event
           filterSubtypes: subs,
           cardIds: matches
         });
-        appendLog(state, item.controllerSeat, 'action', `${player.name} resolved ${item.name} (${matches.length} fetchable land(s)).`);
+        appendLog(state, item.controllerSeat, 'action', `${player.name} is searching their library for ${item.name} (${matches.length} fetchable land(s)).`);
       }
     } else if (item.abilityEffects?.length) {
       const req = item.targetRequirement || (item.targets.length > 0 ? 'permanent' : undefined);
@@ -2113,6 +2113,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
     'RESPOND_DRAW',
     'LOAD_DECK',
     'CHAT_MESSAGE',
+    'INSPECT_ZONE',
     'REQUEST_ROLLBACK',
     'VOTE_ROLLBACK',
     'SET_RULES_MODE'
@@ -3906,6 +3907,30 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       const nextStartingSeat = action.play ? action.seatIdx : otherSeat;
       startNextMatchGame(state, nextStartingSeat, events);
       break;
+    }
+
+    case 'INSPECT_ZONE': {
+      const actor = state.players[action.seatIdx];
+      const target = state.players[action.targetSeat];
+      if (!actor || !target) return { state: prevState, events, warnings };
+      if (isStrict && (action.zone === 'library' || action.zone === 'hand')) {
+        warnings.push('Cannot inspect hidden zones in Strict mode.');
+        return { state: prevState, events, warnings };
+      }
+      const count = target.zones[action.zone]?.length ?? 0;
+      const zoneLabel =
+        action.zone === 'exile'
+          ? 'exile zone'
+          : action.zone === 'command'
+          ? 'command zone'
+          : action.zone;
+      const msg =
+        action.seatIdx === action.targetSeat
+          ? `${actor.name} searched their ${zoneLabel} (${count} card${count === 1 ? '' : 's'}).`
+          : `${actor.name} searched ${target.name}'s ${zoneLabel} (${count} card${count === 1 ? '' : 's'}).`;
+      appendLog(state, action.seatIdx, 'action', msg);
+      events.push({ type: 'ZONE_INSPECTED', detail: { seatIdx: action.seatIdx, targetSeat: action.targetSeat, zone: action.zone } });
+      return { state, events, warnings };
     }
 
     case 'START_MATCH': {

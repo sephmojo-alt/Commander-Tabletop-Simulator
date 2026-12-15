@@ -868,7 +868,8 @@ export type GameAction =
   | { type: 'OFFER_DRAW'; seatIdx: number; scope: 'game' | 'match' }
   | { type: 'RESPOND_DRAW'; seatIdx: number; accept: boolean }
   | { type: 'CHOOSE_PLAY_DRAW'; seatIdx: number; play: boolean }
-  | { type: 'START_MATCH'; seatIdx: number };
+  | { type: 'START_MATCH'; seatIdx: number }
+  | { type: 'INSPECT_ZONE'; seatIdx: number; targetSeat: number; zone: ZoneId };
 
 export interface ReduceResult {
   state: GameState;

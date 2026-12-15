@@ -204,7 +204,17 @@ export const ZoneDrawerModal: React.FC<{
         <div className="lobby-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
           <div className="lobby-row" style={{ gap: 6, flexWrap: 'wrap' }}>
             {allowedTabs.map(z => (
-              <button key={z} type="button" className={activeTab === z ? 'active-pill' : ''} onClick={() => setTab(z)}>
+              <button
+                key={z}
+                type="button"
+                className={activeTab === z ? 'active-pill' : ''}
+                onClick={() => {
+                  if (z !== activeTab) {
+                    onDispatch({ type: 'INSPECT_ZONE', seatIdx: viewerSeat, targetSeat: seatIdx, zone: z });
+                  }
+                  setTab(z);
+                }}
+              >
                 {z === 'command' ? '👑 CMD' : z.toUpperCase()} ({player?.zones[z].length || 0})
               </button>
             ))}

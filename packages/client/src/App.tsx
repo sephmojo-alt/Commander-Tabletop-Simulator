@@ -916,6 +916,13 @@ export const App: React.FC = () => {
     }
   };
 
+  const openZoneModal = (targetSeat: number, tab: ZoneId) => {
+    if (!ctrl.isSpectator) {
+      ctrl.dispatch({ type: 'INSPECT_ZONE', seatIdx: ctrl.activeControlSeat, targetSeat, zone: tab });
+    }
+    setModal({ kind: 'zones', seatIdx: targetSeat, tab });
+  };
+
   return (
     <div
       className="app-shell"
@@ -1243,7 +1250,7 @@ export const App: React.FC = () => {
             onTableContext={(e, seatIdx) => {
               openCtxAt(e, { kind: 'table', seatIdx });
             }}
-            onOpenZones={(seatIdx, tab) => setModal({ kind: 'zones', seatIdx, tab })}
+            onOpenZones={(seatIdx, tab) => openZoneModal(seatIdx, tab)}
             onDispatch={ctrl.dispatch}
           />
 
@@ -1848,7 +1855,7 @@ export const App: React.FC = () => {
                       🔒 Opponent&apos;s Library is Hidden
                     </button>
                   ) : (
-                    <button type="button" onClick={() => { setModal({ kind: 'zones', seatIdx: ctxMenu.seatIdx, tab: ctxMenu.zone }); setCtxMenu(null); }}>
+                    <button type="button" onClick={() => { openZoneModal(ctxMenu.seatIdx, ctxMenu.zone); setCtxMenu(null); }}>
                       📂 Inspect {zoneLabel} (Read-Only)
                     </button>
                   )}
@@ -1897,7 +1904,7 @@ export const App: React.FC = () => {
                         🔀 Shuffle Library
                       </button>
                       <div className="ctx-sep" />
-                      <button type="button" onClick={() => { setModal({ kind: 'zones', seatIdx: ctxMenu.seatIdx, tab: 'library' }); setCtxMenu(null); }}>
+                      <button type="button" onClick={() => { openZoneModal(ctxMenu.seatIdx, 'library'); setCtxMenu(null); }}>
                         🔍 Search / View Library
                       </button>
                     </>
@@ -1905,7 +1912,7 @@ export const App: React.FC = () => {
                 )}
                 {ctxMenu.zone === 'graveyard' && (
                   <>
-                    <button type="button" onClick={() => { setModal({ kind: 'zones', seatIdx: ctxMenu.seatIdx, tab: 'graveyard' }); setCtxMenu(null); }}>
+                    <button type="button" onClick={() => { openZoneModal(ctxMenu.seatIdx, 'graveyard'); setCtxMenu(null); }}>
                       📂 Open Graveyard
                     </button>
                     {!isStrict && topCard && (
@@ -1933,7 +1940,7 @@ export const App: React.FC = () => {
                 )}
                 {ctxMenu.zone === 'exile' && (
                   <>
-                    <button type="button" onClick={() => { setModal({ kind: 'zones', seatIdx: ctxMenu.seatIdx, tab: 'exile' }); setCtxMenu(null); }}>
+                    <button type="button" onClick={() => { openZoneModal(ctxMenu.seatIdx, 'exile'); setCtxMenu(null); }}>
                       📂 Open Exile Zone
                     </button>
                     {!isStrict && topCard && (
@@ -1945,7 +1952,7 @@ export const App: React.FC = () => {
                 )}
                 {ctxMenu.zone === 'command' && (
                   <>
-                    <button type="button" onClick={() => { setModal({ kind: 'zones', seatIdx: ctxMenu.seatIdx, tab: 'command' }); setCtxMenu(null); }}>
+                    <button type="button" onClick={() => { openZoneModal(ctxMenu.seatIdx, 'command'); setCtxMenu(null); }}>
                       📂 Open Command Zone
                     </button>
                     {p.zones.command[0] && (
@@ -1967,7 +1974,7 @@ export const App: React.FC = () => {
               return (
                 <>
                   <div className="ctx-menu-title">S{p.seatIdx + 1}: {p.name} ({p.life} life)</div>
-                  <button type="button" onClick={() => { setModal({ kind: 'zones', seatIdx: p.seatIdx, tab: 'graveyard' }); setCtxMenu(null); }}>
+                  <button type="button" onClick={() => { openZoneModal(p.seatIdx, 'graveyard'); setCtxMenu(null); }}>
                     📂 Inspect Public Zones (GY / Exile)
                   </button>
                   {ctrl.mode === 'WS' && (
