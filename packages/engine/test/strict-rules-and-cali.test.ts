@@ -1216,4 +1216,104 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     sSh = reduce(sSh, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
     expect(sSh.players[1].life).toBe(18);
   });
+
+  it('enforces ongoing-cost phase triggers (Static Prison precombat main {E}{E} upkeep) and returns exiled permanents when sacrificed', () => {
+    let s = createInitialGameState({
+      format: 'MODERN',
+      players: [{ name: 'Alice' }, { name: 'Bob' }]
+    });
+
+    // Spawn opponent's creature and Alice's Plains + Static Prison
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield',
+      card: makeCard({ name: 'Tarmogoyf', colors: ['G'], typeLine: 'Creature — Lhurgoyf', basePower: '3', baseToughness: '4' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Plains', typeLine: 'Basic Land — Plains', oracleText: '{T}: Add {W}.' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({
+        name: 'Static Prison',
+        manaCost: '{W}',
+        manaValue: 1,
+        colors: ['W'],
+        typeLine: 'Enchantment',
+        oracleText: 'When Static Prison enters, exile target nonland permanent an opponent controls until Static Prison leaves the battlefield. You get {E}{E}.\nAt the beginning of your precombat main phase, sacrifice Static Prison unless you pay {E}{E}.'
+      })
+    }).state;
+    // Give both players libraries so draw steps don't mill out
+    for (let i = 0; i < 10; i++) {
+      s = reduce(s, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'library', card: makeCard({ name: 'Plains', typeLine: 'Basic Land — Plains' }) }).state;
+      s = reduce(s, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'library', card: makeCard({ name: 'Forest', typeLine: 'Basic Land — Forest' }) }).state;
+    }
+
+    const goyfId = s.players[1].zones.battlefield[0];
+    const prisonId = s.players[0].zones.hand[0];
+
+    // Cast Static Prison and resolve it
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: prisonId, autoTap: true }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    // ETB trigger queued -> stack targeting Tarmogoyf and resolve
+    expect(s.triggerQueue.length).toBe(1);
+    s = reduce(s, {
+      type: 'STACK_TRIGGER',
+      seatIdx: 0,
+      triggerId: s.triggerQueue[0].id,
+      targets: [{ kind: 'card', id: goyfId, seatIdx: 1, label: 'Tarmogoyf' }]
+    }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+
+    // Tarmogoyf is exiled until Static Prison leaves, and Alice got {E}{E}
+    expect(s.cards[goyfId].zone).toBe('exile');
+    expect(s.cards[goyfId].exiledUntilSourceLeavesId).toBe(prisonId);
+    expect(s.players[0].counters.energy).toBe(2);
+
+    // Advance to Alice's next precombat main phase (Turn 3 MAIN_1)
+    s = reduce(s, { type: 'PASS_TURN', seatIdx: 0 }).state; // Bob's turn
+    s = reduce(s, { type: 'PASS_TURN', seatIdx: 1 }).state; // Alice's turn (UNTAP -> UPKEEP -> DRAW -> MAIN_1)
+    let safety = 0;
+    while ((s.activeSeat !== 0 || s.step !== 'MAIN_1') && safety++ < 20) {
+      s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: s.activeSeat }).state;
+    }
+    expect(s.activeSeat).toBe(0);
+    expect(s.step).toBe('MAIN_1');
+
+    // Static Prison's precombat main phase trigger MUST be detected!
+    expect(s.triggerQueue.some(tr => tr.sourceName === 'Static Prison' && tr.eventType === 'PHASE_MAIN_1')).toBe(true);
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+
+    // PAY_OR_SACRIFICE prompt appears -> Alice pays {E}{E} to keep Static Prison!
+    const payPrompt1 = s.prompts.find(p => p.kind === 'PAY_OR_SACRIFICE');
+    expect(payPrompt1).toBeDefined();
+    s = reduce(s, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: payPrompt1!.id, choice: 'PAY' }).state;
+    expect(s.players[0].counters.energy).toBe(0);
+    expect(s.cards[prisonId].zone).toBe('battlefield');
+    expect(s.cards[goyfId].zone).toBe('exile');
+
+    // Advance to Alice's NEXT precombat main phase (with 0 energy!)
+    s = reduce(s, { type: 'PASS_TURN', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_TURN', seatIdx: 1 }).state;
+    safety = 0;
+    while ((s.activeSeat !== 0 || s.step !== 'MAIN_1') && safety++ < 20) {
+      s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: s.activeSeat }).state;
+    }
+    expect(s.triggerQueue.some(tr => tr.sourceName === 'Static Prison')).toBe(true);
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+
+    // Alice cannot pay {E}{E} -> sacrifices Static Prison -> Tarmogoyf returns to Bob's battlefield!
+    const payPrompt2 = s.prompts.find(p => p.kind === 'PAY_OR_SACRIFICE');
+    expect(payPrompt2).toBeDefined();
+    s = reduce(s, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: payPrompt2!.id, choice: 'SACRIFICE' }).state;
+    expect(s.cards[prisonId].zone).toBe('graveyard');
+    expect(s.cards[goyfId].zone).toBe('battlefield');
+    expect(s.cards[goyfId].controllerSeat).toBe(1);
+    expect(s.cards[goyfId].exiledUntilSourceLeavesId).toBeUndefined();
+  });
 });

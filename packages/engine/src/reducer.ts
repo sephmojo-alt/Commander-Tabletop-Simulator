@@ -513,6 +513,7 @@ function executeMoveCardWithReplacement(
     card.attachedTo = null;
     card.ptMod = '';
     card.noUntap = false;
+    if (finalZone !== 'exile') card.exiledUntilSourceLeavesId = undefined;
     delete state.combat.attackers[card.id];
     delete state.combat.blockers[card.id];
     const owner = state.players[card.ownerSeat];
@@ -533,6 +534,19 @@ function executeMoveCardWithReplacement(
       enqueueTriggersForEvent(state, 'DIES', prevController, snapshot, undefined, previouslyAttachedIds);
     }
     enqueueTriggersForEvent(state, 'LEAVES_BATTLEFIELD', prevController, snapshot, undefined, previouslyAttachedIds);
+
+    // CR 610.3: Return any permanents exiled "until ~ leaves the battlefield" (e.g. Static Prison, Banishing Light, Leyline Binding)!
+    for (const pl of state.players) {
+      for (const exId of [...pl.zones.exile]) {
+        const exCard = state.cards[exId];
+        if (exCard && exCard.exiledUntilSourceLeavesId === card.id) {
+          exCard.exiledUntilSourceLeavesId = undefined;
+          exCard.controllerSeat = exCard.ownerSeat;
+          executeMoveCardWithReplacement(state, exCard, 'battlefield', events);
+          appendLog(state, exCard.ownerSeat, 'action', `${exCard.name} returned to the battlefield (${card.name} left the battlefield).`);
+        }
+      }
+    }
   } else if (finalZone === 'battlefield' && fromZone !== 'battlefield') {
     enqueueTriggersForEvent(state, 'ENTERS_BATTLEFIELD', card.controllerSeat, card);
     if (/\bland\b/i.test(card.typeLine)) {
@@ -773,6 +787,9 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
       enqueueTriggersForEvent(state, 'PHASE_DRAW', state.activeSeat);
       break;
     }
+    case 'MAIN_1':
+      enqueueTriggersForEvent(state, 'PHASE_MAIN_1', state.activeSeat);
+      break;
     case 'BEGIN_COMBAT':
       enqueueTriggersForEvent(state, 'PHASE_BEGIN_COMBAT', state.activeSeat);
       break;
@@ -806,6 +823,9 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
     }
     case 'END_COMBAT':
       state.combat = { attackers: {}, blockers: {}, firstStrikeDealt: false, regularDamageDealt: false };
+      break;
+    case 'MAIN_2':
+      enqueueTriggersForEvent(state, 'PHASE_MAIN_2', state.activeSeat);
       break;
     case 'END_STEP':
       enqueueTriggersForEvent(state, 'PHASE_END_STEP', state.activeSeat);
@@ -1221,7 +1241,15 @@ function executeEffectListInternal(
             const targetCtrl = tc.controllerSeat;
             const targetPow = Math.max(0, td?.power || 0);
             executeMoveCardWithReplacement(state, tc, 'exile', events);
-            appendLog(state, ctrlSeat, 'action', `${item.name} exiled ${tc.name}.`);
+            if (eff.untilSourceLeaves && item.sourceCardId && (tc.zone as ZoneId) === 'exile') {
+              tc.exiledUntilSourceLeavesId = item.sourceCardId;
+            }
+            appendLog(
+              state,
+              ctrlSeat,
+              'action',
+              `${item.name} exiled ${tc.name}${eff.untilSourceLeaves ? ` until ${item.name} leaves the battlefield` : ''}.`
+            );
             if (eff.grantControllerLifePower && targetPow > 0 && state.players[targetCtrl]) {
               state.players[targetCtrl].life += targetPow;
               enqueueTriggersForEvent(state, 'LIFE_GAINED', targetCtrl, undefined, targetPow);
@@ -1569,6 +1597,22 @@ function executeEffectListInternal(
           executeMoveCardWithReplacement(state, src, 'hand', events);
           appendLog(state, ctrlSeat, 'action', `Returned ${src.name} to its owner's hand.`);
         }
+        break;
+      }
+
+      case 'SACRIFICE_UNLESS_PAY': {
+        const srcCard = item.sourceCardId ? state.cards[item.sourceCardId] : undefined;
+        const p = state.players[ctrlSeat];
+        if (!srcCard || srcCard.zone !== 'battlefield' || !p || !eff.unlessPayCost) break;
+        state.prompts.push({
+          id: `payorsac_${state.seq}_${state.nextTimestamp++}`,
+          kind: 'PAY_OR_SACRIFICE',
+          seatIdx: ctrlSeat,
+          sourceCardId: srcCard.id,
+          sourceName: srcCard.name,
+          cost: eff.unlessPayCost
+        });
+        appendLog(state, ctrlSeat, 'trigger', `${p.name} must pay ${eff.unlessPayCost.label} or sacrifice ${srcCard.name}.`);
         break;
       }
 
@@ -2161,6 +2205,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         blocking.kind === 'COMMANDER_ZONE_CHOICE' ? `${blocking.cardName} (Command Zone choice)` :
         blocking.kind === 'SHOCKLAND_CHOICE' ? `${blocking.cardName} (Pay 2 life or enter tapped)` :
         blocking.kind === 'WARD_PAYMENT' ? `Ward ${blocking.wardCost.label} (${blocking.targetStackName})` :
+        blocking.kind === 'PAY_OR_SACRIFICE' ? `${blocking.sourceName} (pay ${blocking.cost.label} or sacrifice)` :
         blocking.kind === 'LEGEND_RULE' ? `Legend Rule (${blocking.legendName})` :
         blocking.kind === 'REPLACEMENT_CHOICE' ? `CR 616.1 Replacement Choice` : 'pending prompt';
       warnings.push(`Resolve ${label} before continuing!`);
@@ -3813,6 +3858,58 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
             executeMoveCardWithReplacement(state, state.cards[countered.cardId], 'graveyard', events);
           }
           appendLog(state, prompt.seatIdx, 'action', `${prompt.targetStackName} was countered by Ward (${prompt.wardCost.label})!`);
+        }
+      } else if (prompt.kind === 'PAY_OR_SACRIFICE') {
+        const payer = state.players[prompt.seatIdx];
+        const srcCard = state.cards[prompt.sourceCardId];
+        let paid = false;
+        if (action.choice === 'PAY' && payer && srcCard && srcCard.zone === 'battlefield') {
+          const needEnergy = prompt.cost.energyCost || 0;
+          const needLife = prompt.cost.lifeCost || 0;
+          const parsedMana = prompt.cost.manaCost ? parseManaCost(prompt.cost.manaCost) : null;
+          const canAffordEnergy = (payer.counters.energy || 0) >= needEnergy;
+          const canAffordLife = payer.life >= needLife;
+          const tapChoices = parsedMana ? computeAutoTapChoices(state, prompt.seatIdx, parsedMana) : [];
+          if (canAffordEnergy && canAffordLife && tapChoices !== null) {
+            if (needEnergy > 0) {
+              payer.counters.energy = (payer.counters.energy || 0) - needEnergy;
+            }
+            if (needLife > 0) {
+              payer.life -= needLife;
+              enqueueTriggersForEvent(state, 'LIFE_LOST', prompt.seatIdx, undefined, needLife);
+            }
+            if (parsedMana && tapChoices.length > 0) {
+              for (const ch of tapChoices) {
+                const sc = state.cards[ch.cardId];
+                if (sc) {
+                  sc.tapped = true;
+                  for (const m of ch.produced) payer.manaPool[m] += 1;
+                  if (ch.lifeCost && ch.lifeCost > 0) {
+                    payer.life -= ch.lifeCost;
+                    enqueueTriggersForEvent(state, 'LIFE_LOST', prompt.seatIdx, undefined, ch.lifeCost);
+                  }
+                  if (ch.selfDamage && ch.selfDamage > 0) {
+                    applyNonCombatDamageInternal(state, prompt.seatIdx, 'player', prompt.seatIdx, undefined, ch.selfDamage, events, sc);
+                  }
+                }
+              }
+            }
+            if (parsedMana) {
+              const nextPool = payManaCostFromPool(payer.manaPool, parsedMana);
+              if (nextPool) {
+                payer.manaPool = nextPool;
+                paid = true;
+              }
+            } else {
+              paid = true;
+            }
+          }
+        }
+        if (paid) {
+          appendLog(state, prompt.seatIdx, 'action', `${payer?.name || 'Player'} paid ${prompt.cost.label} to keep ${prompt.sourceName}.`);
+        } else if (srcCard && srcCard.zone === 'battlefield') {
+          executeMoveCardWithReplacement(state, srcCard, 'graveyard', events);
+          appendLog(state, prompt.seatIdx, 'action', `${payer?.name || 'Player'} did not pay ${prompt.cost.label} and sacrificed ${prompt.sourceName}.`);
         }
       } else if (prompt.kind === 'REPLACEMENT_CHOICE') {
         const ev = prompt.eventPayload;

@@ -61,7 +61,9 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
       switch (event.type) {
         case 'PHASE_UPKEEP':
         case 'PHASE_DRAW':
+        case 'PHASE_MAIN_1':
         case 'PHASE_BEGIN_COMBAT':
+        case 'PHASE_MAIN_2':
         case 'PHASE_END_STEP':
           if (trig.scope === 'any_turn') fires = true;
           else if (trig.scope === 'self_turn') fires = event.seatIdx === controllerSeat;

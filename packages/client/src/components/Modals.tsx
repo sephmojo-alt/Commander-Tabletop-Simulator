@@ -1513,7 +1513,7 @@ export const HandChoiceModal: React.FC<{
 
 export const ChoicePromptModal: React.FC<{
   state: GameState;
-  prompt: Extract<EnginePrompt, { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'WARD_PAYMENT' }>;
+  prompt: Extract<EnginePrompt, { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'WARD_PAYMENT' | 'PAY_OR_SACRIFICE' }>;
   onDispatch: (a: GameAction) => void;
   onClose: () => void;
 }> = ({ state, prompt, onDispatch, onClose }) => {
@@ -1582,6 +1582,62 @@ export const ChoicePromptModal: React.FC<{
               onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: 'COMMAND' })}
             >
               👑 Return to Command Zone
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (prompt.kind === 'PAY_OR_SACRIFICE') {
+    const needE = prompt.cost.energyCost || 0;
+    const haveE = player?.counters.energy || 0;
+    const needLife = prompt.cost.lifeCost || 0;
+    const haveLife = player?.life || 0;
+    const canAffordE = haveE >= needE;
+    const canAffordLife = haveLife >= needLife;
+    const canPay = canAffordE && canAffordLife;
+    return (
+      <div className="modal-backdrop">
+        <div className="modal-card" style={{ maxWidth: 480 }} onClick={e => e.stopPropagation()}>
+          <div className="modal-head">
+            <h3>⚠️ Ongoing Cost &mdash; {prompt.sourceName}</h3>
+            <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
+          </div>
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontSize: 13, color: '#fde68a', fontWeight: 700 }}>
+              Pay {prompt.cost.label} to keep {prompt.sourceName} on the battlefield?
+            </div>
+            <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.5 }}>
+              If {player?.name || `Seat ${prompt.seatIdx + 1}`} does not pay {prompt.cost.label}, {prompt.sourceName} will be sacrificed (and any permanent exiled until it leaves will return).
+            </div>
+            {needE > 0 && (
+              <div style={{ fontSize: 11.5, color: canAffordE ? '#38bdf8' : '#f87171', fontWeight: 700 }}>
+                ⚡ Energy Available: {haveE} / {needE} required
+              </div>
+            )}
+            {needLife > 0 && (
+              <div style={{ fontSize: 11.5, color: canAffordLife ? '#a7f3d0' : '#f87171', fontWeight: 700 }}>
+                ❤️ Life Available: {haveLife} / {needLife} required
+              </div>
+            )}
+          </div>
+          <div className="modal-foot">
+            <button
+              type="button"
+              className="danger"
+              onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: 'SACRIFICE' })}
+            >
+              ☠️ Sacrifice {prompt.sourceName}
+            </button>
+            <button
+              type="button"
+              className="success"
+              disabled={!canPay}
+              title={canPay ? `Pay ${prompt.cost.label}` : 'Insufficient resources to pay'}
+              onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: 'PAY' })}
+            >
+              💳 Pay {prompt.cost.label} (Keep)
             </button>
           </div>
         </div>

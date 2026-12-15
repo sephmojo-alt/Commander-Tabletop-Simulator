@@ -237,6 +237,10 @@ function classifyTriggerCondition(
     if (/each upkeep\b|each player's upkeep\b/.test(c)) return { event: 'PHASE_UPKEEP', scope: 'any_turn' };
     if (/each opponent's upkeep\b/.test(c)) return { event: 'PHASE_UPKEEP', scope: 'opponent_turn' };
     if (/your draw step\b/.test(c)) return { event: 'PHASE_DRAW', scope: 'self_turn' };
+    if (/your (?:precombat |first )?main phase\b/.test(c)) return { event: 'PHASE_MAIN_1', scope: 'self_turn' };
+    if (/each (?:player'?s )?(?:precombat |first )?main phase\b/.test(c)) return { event: 'PHASE_MAIN_1', scope: 'any_turn' };
+    if (/each opponent'?s (?:precombat |first )?main phase\b/.test(c)) return { event: 'PHASE_MAIN_1', scope: 'opponent_turn' };
+    if (/your (?:postcombat |second )?main phase\b/.test(c)) return { event: 'PHASE_MAIN_2', scope: 'self_turn' };
     if (/combat on your turn\b/.test(c)) return { event: 'PHASE_BEGIN_COMBAT', scope: 'self_turn' };
     if (/each combat\b/.test(c)) return { event: 'PHASE_BEGIN_COMBAT', scope: 'any_turn' };
     if (/your end step\b/.test(c)) return { event: 'PHASE_END_STEP', scope: 'self_turn' };
@@ -683,6 +687,31 @@ function parseSingleSentenceEffects(
     return effects;
   }
 
+  // 0a2. Ongoing cost: "sacrifice ~ unless you pay {E}{E}" / "sacrifice ~ unless you pay {U}" / "sacrifice ~ unless you pay 2 life"
+  const sacUnlessMatch = txt.match(/sacrifice\s+(?:~|this\s+\w+)\s+unless\s+you\s+pay\s+([^.,;]+)/i);
+  if (sacUnlessMatch) {
+    const rawCost = sacUnlessMatch[1].trim();
+    const energySyms = rawCost.match(/\{E\}/gi) || [];
+    const lifeMatch = rawCost.match(/(\d+)\s+life\b/i);
+    const manaSyms = (rawCost.match(/\{[^}]+\}/g) || []).filter(s => !/^\{E\}$/i.test(s));
+    const manaCost = manaSyms.length ? manaSyms.join('') : undefined;
+    const energyCost = energySyms.length > 0 ? energySyms.length : undefined;
+    const lifeCost = lifeMatch ? parseInt(lifeMatch[1], 10) : undefined;
+    if (manaCost || energyCost || lifeCost) {
+      effects.push({
+        kind: 'SACRIFICE_UNLESS_PAY',
+        target: 'self',
+        unlessPayCost: {
+          manaCost,
+          energyCost,
+          lifeCost,
+          label: rawCost
+        }
+      });
+      return effects;
+    }
+  }
+
   // 0b. Grant play/cast from exile permission ("Until end of turn, you may cast/play that card/it")
   if (/\buntil\s+end\s+of\s+turn,\s+you\s+may\s+(?:cast|play)\s+(?:that|those|it)\b/i.test(low)) {
     effects.push({ kind: 'GRANT_PLAY_EXILED', playPermissionUntilEot: true });
@@ -736,6 +765,7 @@ function parseSingleSentenceEffects(
   }
 
   // 2. Swords to Plowshares / Path to Exile / Targeted Exile / Graveyard Exile
+  const untilSourceLeaves = /until\s+(?:~|this\s+\w+)\s+leaves\s+the\s+battlefield/i.test(low);
   if (/\bexile\s+all\s+graveyards\b/i.test(low)) {
     effects.push({ kind: 'EXILE_GRAVEYARD', target: 'all_graveyards' });
   } else if (/\bexile\s+(?:all\s+cards\s+from\s+)?target\s+(?:player|opponent)'?s\s+graveyard\b/i.test(low)) {
@@ -749,11 +779,15 @@ function parseSingleSentenceEffects(
       kind: 'EXILE',
       target: 'creature',
       grantControllerLifePower: isSwords,
-      grantControllerBasicLand: isPath
+      grantControllerBasicLand: isPath,
+      untilSourceLeaves: untilSourceLeaves || undefined
     });
   } else if (/\bexile\s+(?:up to one\s+)?(?:other\s+)?target\s+nonland(?:,\s*nontoken)?\s+permanent\b/i.test(low)) {
     setTarget('nonland_permanent');
-    effects.push({ kind: 'EXILE', target: 'nonland_permanent' });
+    effects.push({ kind: 'EXILE', target: 'nonland_permanent', untilSourceLeaves: untilSourceLeaves || undefined });
+  } else if (/\bexile\s+(?:up to one\s+)?(?:other\s+)?target\s+permanent\b/i.test(low)) {
+    setTarget('permanent');
+    effects.push({ kind: 'EXILE', target: 'permanent', untilSourceLeaves: untilSourceLeaves || undefined });
   } else if (/\bexile all creatures\b/i.test(low)) {
     effects.push({ kind: 'EXILE', target: 'all_creatures' });
   } else if (/exile\s+all\s+cards\s+from\s+target\s+player'?s\s+library/i.test(low)) {

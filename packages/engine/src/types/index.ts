@@ -207,7 +207,9 @@ export interface ActiveReplacementEffect extends ReplacementEffectSpec {
 export type TriggerEventType =
   | 'PHASE_UPKEEP'
   | 'PHASE_DRAW'
+  | 'PHASE_MAIN_1'
   | 'PHASE_BEGIN_COMBAT'
+  | 'PHASE_MAIN_2'
   | 'PHASE_END_STEP'
   | 'ENTERS_BATTLEFIELD'
   | 'LANDFALL'
@@ -327,7 +329,8 @@ export interface SpellEffectSpec {
     | 'ADD_PLAYER_COUNTER'
     | 'PAY_ENERGY_DAMAGE'
     | 'PAY_ENERGY_BUFF'
-    | 'EXTRA_TURN';
+    | 'EXTRA_TURN'
+    | 'SACRIFICE_UNLESS_PAY';
   target?:
     | TargetRequirementKind
     | 'all_creatures'
@@ -371,6 +374,13 @@ export interface SpellEffectSpec {
   untap?: boolean;
   reanimateDest?: 'battlefield' | 'hand';
   playPermissionUntilEot?: boolean;
+  untilSourceLeaves?: boolean;
+  unlessPayCost?: {
+    manaCost?: string;
+    energyCost?: number;
+    lifeCost?: number;
+    label: string;
+  };
 }
 
 export interface ModalSpellOption {
@@ -463,6 +473,8 @@ export interface CardObject {
   ptMod: string;
   loyaltyUsedThisTurn?: boolean;
   playableFromExileBy?: Record<number, number>; // seatIdx -> expires on turnNumber
+  /** CR 610.3: card ID of the permanent (e.g. Static Prison, Banishing Light) whose departure returns this card to the battlefield */
+  exiledUntilSourceLeavesId?: string;
   dsl?: CardDSL;
   rulings?: string[];
   legalities?: Record<string, string>;
@@ -718,6 +730,19 @@ export type EnginePrompt =
       targetStackId: string;
       targetStackName: string;
       wardCost: WardCostSpec;
+    }
+  | {
+      id: string;
+      kind: 'PAY_OR_SACRIFICE';
+      seatIdx: number;
+      sourceCardId: string;
+      sourceName: string;
+      cost: {
+        manaCost?: string;
+        energyCost?: number;
+        lifeCost?: number;
+        label: string;
+      };
     };
 
 export interface ReplaceableEvent {

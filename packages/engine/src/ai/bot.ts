@@ -82,6 +82,7 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
     (p.kind === 'COMMANDER_ZONE_CHOICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'SHOCKLAND_CHOICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'WARD_PAYMENT' && p.seatIdx === seatIdx) ||
+    (p.kind === 'PAY_OR_SACRIFICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'LEGEND_RULE' && p.seatIdx === seatIdx) ||
     (p.kind === 'REPLACEMENT_CHOICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'ROLLBACK_VOTE' && p.requiredSeats.includes(seatIdx) && !p.approvals.includes(seatIdx))
@@ -99,6 +100,15 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
     }
     if (myPrompt.kind === 'WARD_PAYMENT') {
       return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice: 'PAY' };
+    }
+    if (myPrompt.kind === 'PAY_OR_SACRIFICE') {
+      const needE = myPrompt.cost.energyCost || 0;
+      const needL = myPrompt.cost.lifeCost || 0;
+      const canE = (player.counters.energy || 0) >= needE;
+      const canL = needL === 0 || player.life > needL + 3;
+      const canM = !myPrompt.cost.manaCost || canPayManaCost(getPotentialManaPool(state, seatIdx).pool, parseManaCost(myPrompt.cost.manaCost));
+      const choice = canE && canL && canM ? 'PAY' : 'SACRIFICE';
+      return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice };
     }
     if (myPrompt.kind === 'TUTOR_LIBRARY') {
       const choice = myPrompt.cardIds[0] || 'DECLINE';
