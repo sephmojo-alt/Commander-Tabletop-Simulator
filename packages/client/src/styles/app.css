@@ -1275,3 +1275,103 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   white-space: nowrap;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6);
 }
+
+/* Visual Card-Grid Zone Drawer Modal (v46-inspired) */
+.zone-drawer-modal {
+  max-width: min(94vw, 900px);
+  width: 92%;
+  max-height: 88vh;
+}
+.zone-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+  gap: 10px;
+  padding: 6px 2px;
+}
+.zone-card-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
+  border-radius: 10px;
+  background: #0b1220;
+  border: 1px solid #26344d;
+  transition: border-color 0.12s ease, transform 0.12s ease;
+}
+.zone-card-item:hover {
+  border-color: #38bdf8;
+  transform: translateY(-2px);
+}
+.zone-card-item.is-castable {
+  border-color: rgba(52, 211, 153, 0.85);
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.4), 0 0 14px rgba(16, 185, 129, 0.25);
+}
+.zone-card-art-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 68 / 95;
+  border-radius: 7px;
+  overflow: hidden;
+  background: #020617;
+}
+.zone-card-art-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.zone-card-fallback {
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10.5px;
+  background: linear-gradient(160deg, #1e293b, #0b1220);
+  color: #e2e8f0;
+}
+.zone-card-fallback span {
+  color: var(--muted);
+  font-size: 9.5px;
+}
+.zone-card-pos {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(2, 6, 23, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #e0f2fe;
+}
+.zone-card-cmd-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(120, 53, 15, 0.9);
+  border: 1px solid rgba(245, 158, 11, 0.85);
+  font-size: 10px;
+}
+.zone-card-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.zone-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.zone-card-actions button {
+  flex: 1 1 auto;
+  padding: 3px 6px;
+  font-size: 10px;
+}

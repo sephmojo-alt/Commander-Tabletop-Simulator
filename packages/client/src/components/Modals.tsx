@@ -167,64 +167,167 @@ export const ZoneDrawerModal: React.FC<{
   const isOwnSeat = seatIdx === viewerSeat;
   const allowedTabs: ZoneId[] =
     !isOwnSeat && isStrict
-      ? ['graveyard', 'exile', 'command']
-      : ['graveyard', 'exile', 'command', 'library', 'hand'];
+      ? ['command', 'graveyard', 'exile']
+      : ['command', 'graveyard', 'exile', 'library', 'hand'];
   const safeInitial: ZoneId = allowedTabs.includes(initialZone) ? initialZone : 'graveyard';
   const [tab, setTab] = useState<ZoneId>(safeInitial);
   const [query, setQuery] = useState('');
   const activeTab: ZoneId = allowedTabs.includes(tab) ? tab : 'graveyard';
   const player = state.players[seatIdx];
-  const ids = player ? player.zones[activeTab] : [];
-  const cards = ids
-    .map(id => state.cards[id])
-    .filter(Boolean)
-    .filter(c => !query.trim() || c.name.toLowerCase().includes(query.toLowerCase()) || c.typeLine.toLowerCase().includes(query.toLowerCase()));
-  const allowFreeEdits = !isStrict;
+  const rawIds = player ? player.zones[activeTab] : [];
+  // Library & Graveyard display top-to-bottom (most recent / top card first!)
+  const orderedIds = activeTab === 'library' || activeTab === 'graveyard' ? [...rawIds].reverse() : rawIds;
+  const cards = orderedIds
+    .map((id, idx) => ({ card: state.cards[id], pos: idx + 1 }))
+    .filter((entry): entry is { card: CardObject; pos: number } => Boolean(entry.card))
+    .filter(
+      ({ card }) =>
+        !query.trim() ||
+        card.name.toLowerCase().includes(query.toLowerCase()) ||
+        card.typeLine.toLowerCase().includes(query.toLowerCase())
+    );
+  const allowSandboxMoves = !isStrict;
+  const hasPriority = state.priority.holderSeat === viewerSeat;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={e => e.stopPropagation()}>
+      <div className="modal-card zone-drawer-modal" onClick={e => e.stopPropagation()}>
         <div className="modal-head">
           <h3>
-            {player?.name || 'Seat'} — {isOwnSeat ? 'Zone Drawer' : 'Public Zones (Read-Only)'}
+            {player?.name || 'Seat'} &mdash; {activeTab.toUpperCase()} ({rawIds.length})
+            {!isOwnSeat && isStrict ? ' · Read-Only' : ''}
           </h3>
           <button type="button" onClick={onClose}>&times;</button>
         </div>
-        <div className="lobby-row">
-          {allowedTabs.map(z => (
-            <button key={z} type="button" className={activeTab === z ? 'active-pill' : ''} onClick={() => setTab(z)}>
-              {z.toUpperCase()} ({player?.zones[z].length || 0})
-            </button>
-          ))}
+
+        <div className="lobby-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+          <div className="lobby-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            {allowedTabs.map(z => (
+              <button key={z} type="button" className={activeTab === z ? 'active-pill' : ''} onClick={() => setTab(z)}>
+                {z === 'command' ? '👑 CMD' : z.toUpperCase()} ({player?.zones[z].length || 0})
+              </button>
+            ))}
+          </div>
+
+          {/* Zone-Specific Header Actions (for your own seat) */}
+          {isOwnSeat && activeTab === 'library' && (
+            <div className="lobby-row" style={{ gap: 5 }}>
+              <button type="button" onClick={() => onDispatch({ type: 'DRAW_CARD', seatIdx, count: 1 })}>🃏 Draw 1</button>
+              <button type="button" onClick={() => onDispatch({ type: 'MANUAL_SCRY_SURVEIL', seatIdx, mode: 'scry', count: 1 })}>🔮 Scry 1</button>
+              <button type="button" onClick={() => onDispatch({ type: 'MANUAL_SCRY_SURVEIL', seatIdx, mode: 'surveil', count: 1 })}>👁️ Surveil 1</button>
+              <button type="button" onClick={() => onDispatch({ type: 'SHUFFLE_LIBRARY', seatIdx, targetSeat: seatIdx })}>🔀 Shuffle</button>
+            </div>
+          )}
+          {isOwnSeat && activeTab === 'command' && player && (
+            <span className="badge accent">Commander Tax: +{player.commanderTax}</span>
+          )}
         </div>
-        <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search cards by name or type..." />
+
+        <input value={query} onChange={e => setQuery(e.target.value)} placeholder={`Filter cards in ${activeTab} by name or type...`} />
+
         <div className="modal-body">
           {cards.length === 0 ? (
-            <p style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'center' }}>No matching cards in {activeTab}.</p>
+            <p style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'center', padding: 18 }}>
+              No matching cards in {activeTab}.
+            </p>
           ) : (
-            cards.map(c => (
-              <div
-                key={c.id}
-                className="lobby-row"
-                style={{ justifyContent: 'space-between', padding: '5px 8px', background: '#0b1220', borderRadius: 7 }}
-                onMouseEnter={() => onInspect(c)}
-              >
-                <div>
-                  <strong>{c.name}</strong> <span style={{ fontSize: 11, color: 'var(--muted)' }}>{c.manaCost} &bull; {c.typeLine}</span>
-                </div>
-                {allowFreeEdits && (
-                  <div className="lobby-row">
-                    <button type="button" className="primary" onClick={() => onDispatch({ type: 'CAST_SPELL', seatIdx, cardId: c.id, payMana: false })}>Cast</button>
-                    <button type="button" className="success" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'battlefield' })}>To BF</button>
-                    <button type="button" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'hand' })}>To Hand</button>
-                    <button type="button" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'exile' })}>Exile</button>
+            <div className="zone-card-grid">
+              {cards.map(({ card: c, pos }) => {
+                const canCastCmd = activeTab === 'command' && isOwnSeat && hasPriority;
+                const canCastFromExile =
+                  activeTab === 'exile' &&
+                  hasPriority &&
+                  c.playableFromExileBy !== undefined &&
+                  c.playableFromExileBy[viewerSeat] >= state.turnNumber;
+
+                return (
+                  <div
+                    key={c.id}
+                    className={`zone-card-item ${canCastCmd || canCastFromExile ? 'is-castable' : ''}`}
+                    onMouseEnter={() => onInspect(c)}
+                  >
+                    <div className="zone-card-art-wrap">
+                      {activeTab === 'library' && <span className="zone-card-pos">#{pos}</span>}
+                      {c.isCommander && <span className="zone-card-cmd-badge">👑</span>}
+                      {c.img ? (
+                        <img src={c.img} alt={c.name} draggable={false} />
+                      ) : (
+                        <div className="zone-card-fallback">
+                          <strong>{c.name}</strong>
+                          <span>{c.manaCost}</span>
+                          <span>{c.typeLine}</span>
+                        </div>
+                      )}
+                    </div>
+                    <div className="zone-card-name" title={c.name}>{c.name}</div>
+                    <div className="zone-card-actions">
+                      {canCastCmd && (
+                        <button
+                          type="button"
+                          className="primary"
+                          onClick={() => {
+                            onDispatch({ type: 'CAST_SPELL', seatIdx: viewerSeat, cardId: c.id, autoTap: true });
+                            onClose();
+                          }}
+                        >
+                          👑 Cast{player && player.commanderTax > 0 ? ` (+${player.commanderTax})` : ''}
+                        </button>
+                      )}
+                      {canCastFromExile && (
+                        <button
+                          type="button"
+                          className="success"
+                          onClick={() => {
+                            onDispatch({ type: 'CAST_SPELL', seatIdx: viewerSeat, cardId: c.id, autoTap: true });
+                            onClose();
+                          }}
+                        >
+                          ✨ Cast
+                        </button>
+                      )}
+                      {allowSandboxMoves && (
+                        <>
+                          {activeTab !== 'command' && (
+                            <button type="button" className="primary" onClick={() => onDispatch({ type: 'CAST_SPELL', seatIdx, cardId: c.id, payMana: false })}>
+                              Cast
+                            </button>
+                          )}
+                          <button type="button" className="success" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'battlefield' })}>
+                            BF
+                          </button>
+                          {activeTab !== 'hand' && (
+                            <button type="button" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'hand' })}>
+                              Hand
+                            </button>
+                          )}
+                          {activeTab !== 'graveyard' && (
+                            <button type="button" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'graveyard' })}>
+                              GY
+                            </button>
+                          )}
+                          {activeTab !== 'exile' && (
+                            <button type="button" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'exile' })}>
+                              Exile
+                            </button>
+                          )}
+                          {activeTab !== 'library' && (
+                            <button type="button" onClick={() => onDispatch({ type: 'MOVE_CARD', seatIdx, cardId: c.id, toZone: 'library', position: 'top' })}>
+                              Top
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </div>
-                )}
-              </div>
-            ))
+                );
+              })}
+            </div>
           )}
         </div>
         <div className="modal-foot">
+          <span style={{ fontSize: 11, color: 'var(--muted)', marginRight: 'auto' }}>
+            Hover any card to inspect full Oracle text &amp; layers.
+          </span>
           <button type="button" onClick={onClose}>Close</button>
         </div>
       </div>
