@@ -1511,36 +1511,46 @@ function executeEffectListInternal(
         const gAmt = eff.amountExpr
           ? evaluateAmountExpr(state, ctrlSeat, eff.amountExpr, eff.amount || 1)
           : (eff.amount || 1);
-        if (state.players[ctrlSeat] && gAmt > 0) {
-          state.players[ctrlSeat].life += gAmt;
+        const p = state.players[ctrlSeat];
+        if (p && gAmt > 0) {
+          p.life += gAmt;
+          appendLog(state, ctrlSeat, 'action', `${p.name} gained ${gAmt} life from ${item.name} (now ${p.life}).`);
           enqueueTriggersForEvent(state, 'LIFE_GAINED', ctrlSeat, undefined, gAmt);
         }
         break;
       }
 
-      case 'SELF_LOSE_LIFE':
-        if (state.players[ctrlSeat]) {
-          state.players[ctrlSeat].life -= eff.amount || 1;
-          enqueueTriggersForEvent(state, 'LIFE_LOST', ctrlSeat, undefined, eff.amount || 1);
+      case 'SELF_LOSE_LIFE': {
+        const p = state.players[ctrlSeat];
+        const amt = eff.amount || 1;
+        if (p && amt > 0) {
+          p.life -= amt;
+          appendLog(state, ctrlSeat, 'action', `${p.name} lost ${amt} life from ${item.name} (now ${p.life}).`);
+          enqueueTriggersForEvent(state, 'LIFE_LOST', ctrlSeat, undefined, amt);
         }
         break;
+      }
 
-      case 'OPPONENTS_LOSE_LIFE':
+      case 'OPPONENTS_LOSE_LIFE': {
+        const amt = eff.amount || 1;
         if (eff.target === 'damaged_player' && item.affectedSeat !== undefined && state.players[item.affectedSeat]) {
           const p = state.players[item.affectedSeat];
-          if (!p.lost) {
-            p.life -= eff.amount || 1;
-            enqueueTriggersForEvent(state, 'LIFE_LOST', p.seatIdx, undefined, eff.amount || 1);
+          if (!p.lost && amt > 0) {
+            p.life -= amt;
+            appendLog(state, p.seatIdx, 'action', `${p.name} lost ${amt} life from ${item.name} (now ${p.life}).`);
+            enqueueTriggersForEvent(state, 'LIFE_LOST', p.seatIdx, undefined, amt);
           }
         } else {
           for (const p of state.players) {
-            if (p.seatIdx !== ctrlSeat && !p.lost) {
-              p.life -= eff.amount || 1;
-              enqueueTriggersForEvent(state, 'LIFE_LOST', p.seatIdx, undefined, eff.amount || 1);
+            if (p.seatIdx !== ctrlSeat && !p.lost && amt > 0) {
+              p.life -= amt;
+              appendLog(state, p.seatIdx, 'action', `${p.name} lost ${amt} life from ${item.name} (now ${p.life}).`);
+              enqueueTriggersForEvent(state, 'LIFE_LOST', p.seatIdx, undefined, amt);
             }
           }
         }
         break;
+      }
 
       case 'EXILE_TOP_LIBRARY': {
         const cnt = eff.count || 1;

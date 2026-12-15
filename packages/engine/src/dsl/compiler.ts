@@ -1008,8 +1008,8 @@ function parseSingleSentenceEffects(
     }
   }
 
-  // 8c3. Energy counters ("you get {E}{E}"), Poison / Experience / Rad counters, Proliferate, Extra Turn!
-  const energyMatch = txt.match(/\byou\s+get\s+((?:\{E\})+)/i);
+  // 8c3. Energy counters ("you get {E}{E}", "and get {E}"), Poison / Experience / Rad counters, Proliferate, Extra Turn!
+  const energyMatch = txt.match(/\b(?:you|and)\s+get\s+((?:\{E\})+)/i);
   if (energyMatch) {
     const cnt = (energyMatch[1].match(/\{E\}/gi) || []).length;
     if (cnt > 0) effects.push({ kind: 'ADD_ENERGY', target: 'self', count: cnt });
@@ -1017,7 +1017,7 @@ function parseSingleSentenceEffects(
   if (/\bproliferate\b/i.test(low)) {
     effects.push({ kind: 'PROLIFERATE', target: 'self' });
   }
-  const expMatch = txt.match(/\byou\s+get\s+(a|an|one|two|three|\d+)\s+experience\s+counters?\b/i);
+  const expMatch = txt.match(/\b(?:you|and)\s+get\s+(a|an|one|two|three|\d+)\s+experience\s+counters?\b/i);
   if (expMatch) {
     effects.push({ kind: 'ADD_PLAYER_COUNTER', target: 'self', counterType: 'experience', count: parseWordOrInt(expMatch[1], 1) });
   }
@@ -1231,9 +1231,9 @@ function parseClauseSpellEffects(clause: string): {
     return { spellEffects: effects, targetRequirement, unparsedClauses };
   }
 
-  // Special multi-sentence Guide of Souls attack trigger ("you may pay {E}{E}{E}. If you do, put two +1/+1 counters ... on target attacking creature")
+  // Special multi-sentence Guide of Souls attack trigger ("you may pay {E}{E}{E}. When/If you do, put two +1/+1 counters ... on target attacking creature")
   const payEBuffMatch = raw.match(
-    /you\s+may\s+pay\s+((?:\{E\})+)\.\s*if\s+you\s+do,\s*put\s+(a|an|one|two|three|four|\d+)\s+\+1\/\+1\s+counters?(?:\s+and\s+a\s+flying\s+counter)?\s+on\s+target\s+(?:attacking\s+)?creature/i
+    /you\s+may\s+pay\s+((?:\{E\})+)\.\s*(?:if|when)\s+you\s+do,\s*put\s+(a|an|one|two|three|four|\d+)\s+\+1\/\+1\s+counters?(?:\s+and\s+a\s+flying\s+counter)?\s+on\s+target\s+(?:attacking\s+)?creature/i
   );
   if (payEBuffMatch) {
     const costE = (payEBuffMatch[1].match(/\{E\}/gi) || []).length;

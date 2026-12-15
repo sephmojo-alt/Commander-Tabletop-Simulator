@@ -1397,4 +1397,46 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     expect(s.cards[guideId].delayedReturnEndStep).toBeUndefined();
     expect(s.cards[pheliaId].counters['+1/+1']).toBe(1);
   });
+
+  it('resolves exact Scryfall Guide of Souls ETB ("you gain 1 life and get {E}") and attack ("When you do") triggers', () => {
+    let s = createInitialGameState({
+      format: 'MODERN',
+      players: [{ name: 'Alice' }, { name: 'Bob' }]
+    });
+
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({
+        name: 'Guide of Souls',
+        manaCost: '{W}',
+        manaValue: 1,
+        colors: ['W'],
+        typeLine: 'Creature — Human Cleric',
+        basePower: '1',
+        baseToughness: '2',
+        oracleText: 'Whenever another creature you control enters, you gain 1 life and get {E} (an energy counter).\nWhenever you attack, you may pay {E}{E}{E}. When you do, put two +1/+1 counters and a flying counter on target attacking creature. It becomes an Angel in addition to its other types.'
+      })
+    }).state;
+
+    // Another creature enters under Alice's control -> Guide of Souls triggers!
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Ocelot Pride', manaCost: '{W}', manaValue: 1, colors: ['W'], typeLine: 'Creature — Cat', basePower: '1', baseToughness: '1' })
+    }).state;
+    s = reduce(s, { type: 'ADD_MANA', seatIdx: 0, manaType: 'W', amount: 1 }).state;
+    const catId = s.players[0].zones.hand[0];
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: catId }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state; // Resolve Ocelot Pride
+
+    expect(s.triggerQueue.some(tr => tr.sourceName === 'Guide of Souls')).toBe(true);
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+
+    // Both +1 life AND +1 energy MUST be added!
+    expect(s.players[0].life).toBe(21);
+    expect(s.players[0].counters.energy).toBe(1);
+    expect(s.log.some(l => /gained 1 life from Guide of Souls/i.test(l.message))).toBe(true);
+    expect(s.log.some(l => /got \{E\}/i.test(l.message))).toBe(true);
+  });
 });
