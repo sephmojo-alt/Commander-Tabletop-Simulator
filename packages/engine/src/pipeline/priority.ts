@@ -3,6 +3,7 @@
 // ============================================================================
 
 import { compileCardDSL } from '../dsl/compiler.js';
+import { evaluateInterveningIf } from '../rules/nuances.js';
 import type {
   CardObject,
   GameState,
@@ -139,7 +140,7 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
           break;
       }
 
-      if (fires) {
+      if (fires && evaluateInterveningIf(state, controllerSeat, trig.interveningIf)) {
         matched.push({
           id: `tr_${state.seq}_${card.id}_${trig.trigIdx}_${matched.length}`,
           sourceCardId: card.id,
@@ -155,7 +156,8 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
           spellEffects: trig.spellEffects,
           targetRequirement: trig.targetRequirement,
           affectedSeat: event.affectedSeat,
-          triggeringCardId: event.card?.id
+          triggeringCardId: event.card?.id,
+          interveningIf: trig.interveningIf
         });
       }
     }

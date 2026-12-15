@@ -14,7 +14,7 @@ import {
   combatHasFirstOrDoubleStrike
 } from './combat.js';
 import { compileCardDSL, parseBasePTNumber, parsePtModString } from './dsl/compiler.js';
-import { hasProtectionFrom } from './rules/nuances.js';
+import { evaluateAmountExpr, evaluateInterveningIf, hasProtectionFrom } from './rules/nuances.js';
 import {
   computeAutoTapPlan,
   getLegalTargetsForCard,
@@ -81,6 +81,22 @@ function enqueueTriggersForEvent(
   previouslyAttachedIds?: string[],
   affectedSeat?: number
 ): QueuedTrigger[] {
+  // Maintain per-turn history trackers for CR 603.4 intervening-if triggers!
+  if (!state.turnHistory) {
+    state.turnHistory = { lifeGainedThisTurn: {}, lifeLostThisTurn: {}, spellsCastThisTurn: {}, creaturesDiedThisTurn: 0, attackedThisTurn: {} };
+  }
+  if (type === 'LIFE_GAINED') {
+    state.turnHistory.lifeGainedThisTurn[seatIdx] = (state.turnHistory.lifeGainedThisTurn[seatIdx] || 0) + (amount || 1);
+  } else if (type === 'LIFE_LOST') {
+    state.turnHistory.lifeLostThisTurn[seatIdx] = (state.turnHistory.lifeLostThisTurn[seatIdx] || 0) + (amount || 1);
+  } else if (type === 'SPELL_CAST') {
+    state.turnHistory.spellsCastThisTurn[seatIdx] = (state.turnHistory.spellsCastThisTurn[seatIdx] || 0) + 1;
+  } else if (type === 'DIES' && card && /\bcreature\b/i.test(card.typeLine)) {
+    state.turnHistory.creaturesDiedThisTurn += 1;
+  } else if (type === 'ATTACKS') {
+    state.turnHistory.attackedThisTurn[seatIdx] = true;
+  }
+
   const detected = detectApnapTriggers(state, { type, seatIdx, card, amount, previouslyAttachedIds, affectedSeat });
   for (const tr of detected) {
     state.triggerQueue.push(tr);
@@ -715,6 +731,13 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
 
   switch (nextStep) {
     case 'UNTAP': {
+      state.turnHistory = {
+        lifeGainedThisTurn: {},
+        lifeLostThisTurn: {},
+        spellsCastThisTurn: {},
+        creaturesDiedThisTurn: 0,
+        attackedThisTurn: {}
+      };
       if (activePlayer) {
         activePlayer.landsPlayedThisTurn = 0;
         for (const cid of activePlayer.zones.battlefield) {
@@ -1306,13 +1329,47 @@ function executeEffectListInternal(
         break;
       }
 
-      case 'DRAW':
+      case 'DRAW': {
+        const drawN = eff.amountExpr
+          ? evaluateAmountExpr(state, ctrlSeat, eff.amountExpr, eff.count || 1)
+          : (eff.count || 1);
         if (deferDrawsToScryPrompt && lastScryPrompt) {
-          lastScryPrompt.thenDraw = (lastScryPrompt.thenDraw || 0) + (eff.count || 1);
-        } else {
-          executeDrawCard(state, ctrlSeat, eff.count || 1, events);
+          lastScryPrompt.thenDraw = (lastScryPrompt.thenDraw || 0) + drawN;
+        } else if (drawN > 0) {
+          executeDrawCard(state, ctrlSeat, drawN, events);
         }
         break;
+      }
+
+      case 'LOOK_TOP_PICK': {
+        const p = state.players[ctrlSeat];
+        if (!p || !p.zones.library.length) break;
+        const n = Math.min(eff.lookTopCount || 4, p.zones.library.length);
+        const topIds = p.zones.library.slice(p.zones.library.length - n).reverse();
+        const filt = eff.lookTopFilter || 'any';
+        const matchingIds = topIds.filter(cid => {
+          const c = state.cards[cid];
+          if (!c) return false;
+          if (filt === 'any') return true;
+          if (filt === 'colorless') return (c.colors || []).length === 0;
+          if (filt === 'creature') return /\bcreature\b/i.test(c.typeLine);
+          if (filt === 'land') return /\bland\b/i.test(c.typeLine);
+          if (filt === 'instant_or_sorcery') return /\b(instant|sorcery)\b/i.test(c.typeLine);
+          if (filt === 'permanent') return !/\b(instant|sorcery)\b/i.test(c.typeLine);
+          return true;
+        });
+        state.prompts.push({
+          id: `look_${state.seq}_${state.nextTimestamp++}`,
+          kind: 'TUTOR_LIBRARY',
+          seatIdx: ctrlSeat,
+          sourceName: `${item.name} (Top ${n})`,
+          destination: 'hand',
+          cardIds: matchingIds,
+          sourceTopCardIds: topIds
+        });
+        appendLog(state, ctrlSeat, 'action', `${p.name} looked at the top ${n} card(s) for ${item.name} (${matchingIds.length} match(es)).`);
+        break;
+      }
 
       case 'PUT_FROM_HAND_TO_LIBRARY': {
         const p = state.players[ctrlSeat];
@@ -1350,12 +1407,16 @@ function executeEffectListInternal(
         break;
       }
 
-      case 'GAIN_LIFE':
-        if (state.players[ctrlSeat]) {
-          state.players[ctrlSeat].life += eff.amount || 1;
-          enqueueTriggersForEvent(state, 'LIFE_GAINED', ctrlSeat, undefined, eff.amount || 1);
+      case 'GAIN_LIFE': {
+        const gAmt = eff.amountExpr
+          ? evaluateAmountExpr(state, ctrlSeat, eff.amountExpr, eff.amount || 1)
+          : (eff.amount || 1);
+        if (state.players[ctrlSeat] && gAmt > 0) {
+          state.players[ctrlSeat].life += gAmt;
+          enqueueTriggersForEvent(state, 'LIFE_GAINED', ctrlSeat, undefined, gAmt);
         }
         break;
+      }
 
       case 'SELF_LOSE_LIFE':
         if (state.players[ctrlSeat]) {
@@ -1413,23 +1474,29 @@ function executeEffectListInternal(
         break;
       }
 
-      case 'CREATE_TOKEN':
-        executeCreateToken(
-          state,
-          ctrlSeat,
-          {
-            name: eff.tokenName || 'Token',
-            typeLine: eff.tokenTypeLine || 'Token Creature',
-            power: eff.tokenPower,
-            toughness: eff.tokenToughness,
-            keywords: eff.keywords,
-            oracleText: eff.tokenOracleText,
-            tapped: eff.tapped,
-            count: eff.count || 1
-          },
-          events
-        );
+      case 'CREATE_TOKEN': {
+        const tokCount = eff.amountExpr
+          ? evaluateAmountExpr(state, ctrlSeat, eff.amountExpr, eff.count || 1) * (eff.count || 1)
+          : (eff.count || 1);
+        if (tokCount > 0) {
+          executeCreateToken(
+            state,
+            ctrlSeat,
+            {
+              name: eff.tokenName || 'Token',
+              typeLine: eff.tokenTypeLine || 'Token Creature',
+              power: eff.tokenPower,
+              toughness: eff.tokenToughness,
+              keywords: eff.keywords,
+              oracleText: eff.tokenOracleText,
+              tapped: eff.tapped,
+              count: tokCount
+            },
+            events
+          );
+        }
         break;
+      }
 
       case 'GRANT_PLAY_EXILED': {
         for (const cid of ctx.lastExiledCardIds) {
@@ -1809,6 +1876,12 @@ function resolveTopOfStackInternal(state: GameState, events: ReduceResult['event
         });
         appendLog(state, item.wardPayerSeat, 'trigger', `${state.players[item.wardPayerSeat]?.name || 'Opponent'} must pay Ward (${item.wardCost.label}) or ${targetStillOnStack.name} is countered.`);
       }
+      resetPriorityToActivePlayer(state);
+      return;
+    }
+    // CR 603.4: Re-check intervening-if condition on resolution!
+    if (item.interveningIf && !evaluateInterveningIf(state, item.controllerSeat, item.interveningIf)) {
+      appendLog(state, item.controllerSeat, 'trigger', `${item.name} did nothing on resolution (intervening-if condition no longer true — CR 603.4).`);
       resetPriorityToActivePlayer(state);
       return;
     }
@@ -2790,6 +2863,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         targetRequirement: tr.targetRequirement,
         affectedSeat: tr.affectedSeat,
         triggeringCardId: tr.triggeringCardId,
+        interveningIf: tr.interveningIf,
         abilityEffects: tr.spellEffects,
         quickEffects: tr.quickEffects
       });
@@ -2828,6 +2902,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           targetRequirement: tr.targetRequirement,
           affectedSeat: tr.affectedSeat,
           triggeringCardId: tr.triggeringCardId,
+          interveningIf: tr.interveningIf,
           abilityEffects: tr.spellEffects,
           quickEffects: tr.quickEffects
         });
@@ -3331,10 +3406,23 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           } else {
             appendLog(state, prompt.seatIdx, 'action', `${player.name} failed to find / declined tutor (${prompt.sourceName}).`);
           }
-          // Deterministic shuffle after searching library!
-          const shuffled = deterministicShuffle(player.zones.library, state.rngSeed);
-          player.zones.library = shuffled.items;
-          state.rngSeed = shuffled.seed;
+          if (prompt.sourceTopCardIds && prompt.sourceTopCardIds.length > 0) {
+            // LOOK_TOP_PICK: put the remaining unpicked looked-at cards on the bottom of library (no shuffle!)
+            const pickedId = action.choice !== 'DECLINE' && prompt.cardIds.includes(action.choice) ? action.choice : null;
+            for (const cid of prompt.sourceTopCardIds) {
+              if (cid === pickedId) continue;
+              const idx = player.zones.library.indexOf(cid);
+              if (idx !== -1) {
+                player.zones.library.splice(idx, 1);
+                player.zones.library.unshift(cid);
+              }
+            }
+          } else {
+            // Deterministic shuffle after searching library!
+            const shuffled = deterministicShuffle(player.zones.library, state.rngSeed);
+            player.zones.library = shuffled.items;
+            state.rngSeed = shuffled.seed;
+          }
         }
       } else if (prompt.kind === 'MAY_TRIGGER') {
         const actor = state.players[prompt.seatIdx];

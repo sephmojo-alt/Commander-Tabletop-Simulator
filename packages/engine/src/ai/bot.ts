@@ -188,28 +188,47 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
       .filter(x => x.card && !x.card.tapped && x.derived?.isCreature && x.derived.hasPT);
 
     if (availableBlockers.length > 0) {
-      // Sort incoming attackers by threat (highest power first)
+      // First: complete any half-blocked Menace attacker (CR 702.110 requires 2+ blockers!)
+      for (const atk of incomingAttackers) {
+        const atkD = state.derived.byCardId[atk.attackerId];
+        if (!atkD || !atkD.keywords.includes('Menace')) continue;
+        const currentBlks = Object.values(state.combat.blockers).filter(b => b.attackerId === atk.attackerId);
+        if (currentBlks.length === 1) {
+          const second = availableBlockers.find(b => checkBlockLegality(atkD, b.derived, false).legal);
+          if (second) {
+            return { type: 'DECLARE_BLOCKER', seatIdx, blockerId: second.card.id, attackerId: atk.attackerId };
+          }
+        }
+      }
+
+      // Compute total unblocked incoming power to know if we're facing lethal!
       const unblockedThreats = incomingAttackers
         .filter(a => !Object.values(state.combat.blockers).some(b => b.attackerId === a.attackerId))
         .sort((a, b) => (state.derived.byCardId[b.attackerId]?.power || 0) - (state.derived.byCardId[a.attackerId]?.power || 0));
+      const totalUnblockedDmg = unblockedThreats.reduce(
+        (sum, a) => sum + Math.max(0, state.derived.byCardId[a.attackerId]?.power || 0),
+        0
+      );
+      const facingLethal = totalUnblockedDmg >= player.life;
 
       for (const atk of unblockedThreats) {
         const atkD = state.derived.byCardId[atk.attackerId];
-        if (!atkD) continue;
+        if (!atkD || (atkD.power || 0) <= 0) continue;
         const legalBlks = availableBlockers.filter(b => checkBlockLegality(atkD, b.derived, false).legal);
-        // CR 702.110: Menace requires 2+ blockers — don't assign 1 illegal blocker if we only have 1!
+        // CR 702.110: Menace requires 2+ blockers — only start blocking if we have at least 2 legal blockers!
         if (atkD.keywords.includes('Menace') && legalBlks.length < 2) continue;
-        const profitable = legalBlks.find(b => {
+
+        const chosen = legalBlks.find(b => {
           const killsAtk = (b.derived.power || 0) >= (atkD.toughness || 0) || b.derived.keywords.includes('Deathtouch');
           const survives = (atkD.power || 0) < (b.derived.toughness || 0) && !atkD.keywords.includes('Deathtouch');
-          const isLethalIncoming = (atkD.power || 0) >= player.life;
-          return (killsAtk && survives) || isLethalIncoming || (killsAtk && (atkD.power || 0) >= (b.derived.power || 0));
+          const goodTrade = killsAtk && (atkD.power || 0) >= (b.derived.power || 0);
+          return survives || goodTrade || facingLethal || player.life <= 6;
         });
-        if (profitable) {
+        if (chosen) {
           return {
             type: 'DECLARE_BLOCKER',
             seatIdx,
-            blockerId: profitable.card.id,
+            blockerId: chosen.card.id,
             attackerId: atk.attackerId
           };
         }
@@ -220,7 +239,7 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
   // Must hold priority for everything else
   if (state.priority.holderSeat !== seatIdx) return null;
 
-  // 3b. Instant-speed interaction (Counterspells on opponent's stack spell, or targeted burn/removal!)
+  // 3b. Instant-speed interaction (Counterspells on stack, instant removal during combat, EOT draw/Flash!)
   const playableNow = getPlayableHandCardIds(state, seatIdx);
   if (state.stack.length > 0) {
     const topSpell = state.stack[state.stack.length - 1];
@@ -234,6 +253,30 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
           if (hit) {
             return { type: 'CAST_SPELL', seatIdx, cardId: cid, targets: [hit], autoTap: true };
           }
+        }
+      }
+    }
+  } else if (!isMyTurn && (state.step === 'DECLARE_ATTACKERS' || state.step === 'DECLARE_BLOCKERS' || state.step === 'END_STEP')) {
+    // Instant-speed removal during opponent's combat, or Flash creatures / instant draw at opponent's End Step!
+    for (const cid of playableNow) {
+      const c = state.cards[cid];
+      if (!c || /\bland\b/i.test(c.typeLine)) continue;
+      const dsl = compileCardDSL(c);
+      const isInstant = /\binstant\b/i.test(c.typeLine);
+      const isFlash = dsl.keywords.includes('Flash');
+      if (!isInstant && !isFlash) continue;
+
+      if (isInstant && dsl.spellEffects?.some(e => e.kind === 'DEAL_DAMAGE' || e.kind === 'DESTROY' || e.kind === 'EXILE' || e.kind === 'BOUNCE') && dsl.targetRequirement) {
+        const { targets } = getLegalTargetsForCard(state, seatIdx, cid);
+        const atkTarget = targets.find(t => t.kind === 'card' && t.id && Boolean(state.combat.attackers[t.id]));
+        const oppCreature = targets.find(t => t.kind === 'card' && t.seatIdx !== seatIdx);
+        const chosenTgt = atkTarget || (state.step === 'END_STEP' ? oppCreature : undefined);
+        if (chosenTgt) {
+          return { type: 'CAST_SPELL', seatIdx, cardId: cid, targets: [chosenTgt], autoTap: true };
+        }
+      } else if (state.step === 'END_STEP' && !dsl.targetRequirement) {
+        if (isFlash || dsl.spellEffects?.some(e => e.kind === 'DRAW' || e.kind === 'SCRY_SURVEIL' || e.kind === 'CREATE_TOKEN')) {
+          return { type: 'CAST_SPELL', seatIdx, cardId: cid, autoTap: true };
         }
       }
     }

@@ -241,12 +241,33 @@ export interface QuickEffectSpec {
   label: string;
 }
 
+export type InterveningIfKind =
+  | 'gained_life_this_turn'
+  | 'creature_died_this_turn'
+  | 'attacked_this_turn'
+  | 'cast_two_spells_this_turn';
+
+export type AmountExprKind =
+  | 'creatures_you_control'
+  | 'opponents'
+  | 'cards_in_hand'
+  | 'artifacts_you_control';
+
+export interface TurnHistoryState {
+  lifeGainedThisTurn: Record<number, number>;
+  lifeLostThisTurn: Record<number, number>;
+  spellsCastThisTurn: Record<number, number>;
+  creaturesDiedThisTurn: number;
+  attackedThisTurn: Record<number, boolean>;
+}
+
 export interface TriggeredAbilitySpec {
   trigIdx: number;
   triggerKey: string; // Stable key for "Always yield to this trigger"
   event: TriggerEventType;
   scope: string;
   optional: boolean;
+  interveningIf?: InterveningIfKind;
   fullText: string;
   effectText: string;
   quickEffects: QuickEffectSpec[];
@@ -298,7 +319,8 @@ export interface SpellEffectSpec {
     | 'EXILE_GRAVEYARD'
     | 'SACRIFICE_PLAYER'
     | 'REANIMATE'
-    | 'GRANT_PLAY_EXILED';
+    | 'GRANT_PLAY_EXILED'
+    | 'LOOK_TOP_PICK';
   target?:
     | TargetRequirementKind
     | 'all_creatures'
@@ -312,6 +334,9 @@ export interface SpellEffectSpec {
     | 'triggering_card';
   amount?: number;
   count?: number;
+  amountExpr?: AmountExprKind;
+  lookTopCount?: number;
+  lookTopFilter?: 'any' | 'colorless' | 'creature' | 'land' | 'instant_or_sorcery' | 'permanent';
   ptMod?: string;
   keywords?: string[];
   counterType?: string;
@@ -491,6 +516,7 @@ export interface StackItem {
   targetRequirement?: TargetRequirementKind;
   affectedSeat?: number;
   triggeringCardId?: string;
+  interveningIf?: InterveningIfKind;
   wardCost?: WardCostSpec;
   wardTargetStackId?: string;
   wardPayerSeat?: number;
@@ -517,6 +543,7 @@ export interface QueuedTrigger {
   targetRequirement?: TargetRequirementKind;
   affectedSeat?: number;
   triggeringCardId?: string;
+  interveningIf?: InterveningIfKind;
 }
 
 export interface AttackerDeclaration {
@@ -631,6 +658,7 @@ export type EnginePrompt =
       tapped?: boolean;
       filterSubtypes?: string[];
       cardIds: string[];
+      sourceTopCardIds?: string[]; // For LOOK_TOP_PICK (Ancient Stirrings, Impulse): unpicked cards go to bottom!
     }
   | {
       id: string;
@@ -742,6 +770,7 @@ export interface GameState {
   turnNumber: number;
   activeSeat: number;
   step: StepId;
+  turnHistory?: TurnHistoryState;
   players: PlayerState[];
   cards: Record<string, CardObject>;
   stack: StackItem[];

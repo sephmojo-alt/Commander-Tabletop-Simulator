@@ -966,6 +966,20 @@ function parseSingleSentenceEffects(
     effects.push({ kind: 'GAIN_LIFE', target: 'self', amount: parseInt(selfGain[1], 10) });
   }
 
+  // Detect dynamic "for each" / "equal to" multiplier on this sentence!
+  let sentenceAmountExpr: SpellEffectSpec['amountExpr'];
+  if (/\bfor\s+each\s+opponent\b/i.test(low)) sentenceAmountExpr = 'opponents';
+  else if (/\b(?:for\s+each\s+creature\s+you\s+control|equal\s+to\s+the\s+number\s+of\s+creatures\s+you\s+control)\b/i.test(low)) sentenceAmountExpr = 'creatures_you_control';
+  else if (/\b(?:for\s+each\s+artifact\s+you\s+control|equal\s+to\s+the\s+number\s+of\s+artifacts\s+you\s+control)\b/i.test(low)) sentenceAmountExpr = 'artifacts_you_control';
+  else if (/\b(?:for\s+each\s+card\s+in\s+your\s+hand|equal\s+to\s+the\s+number\s+of\s+cards\s+in\s+your\s+hand)\b/i.test(low)) sentenceAmountExpr = 'cards_in_hand';
+
+  if (sentenceAmountExpr && /\byou\s+gain\s+life\s+equal\s+to\b/i.test(low)) {
+    effects.push({ kind: 'GAIN_LIFE', target: 'self', amount: 1, amountExpr: sentenceAmountExpr });
+  }
+  if (sentenceAmountExpr && /\bdraw\s+a\s+card\s+for\s+each\b/i.test(low)) {
+    effects.push({ kind: 'DRAW', target: 'self', count: 1, amountExpr: sentenceAmountExpr });
+  }
+
   // 8d. Universal Token Creation (Creature tokens of ANY subtype, Predefined Artifact tokens, Investigate, Named Land tokens!)
   const PREDEFINED_TOKEN_ORACLE: Record<string, string> = {
     Treasure: '{T}, Sacrifice this artifact: Add one mana of any color.',
@@ -1002,6 +1016,7 @@ function parseSingleSentenceEffects(
     effects.push({
       kind: 'CREATE_TOKEN',
       count: parseWordOrInt(tokCre[1], 1),
+      amountExpr: sentenceAmountExpr,
       tokenName: tokName,
       tokenTypeLine: `${typePrefix} — ${subtypes}`,
       tokenPower: pw,
@@ -1079,6 +1094,20 @@ function parseClauseSpellEffects(clause: string): {
 
   const raw = String(clause || '').trim();
   if (!raw) return { spellEffects: effects, targetRequirement, unparsedClauses };
+
+  // Special multi-sentence Impulse / Ancient Stirrings / Atraxa look-at-top-N-and-pick!
+  const lookPickMatch = raw.match(
+    /(?:look\s+at|reveal)\s+the\s+top\s+(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+cards?\s+of\s+your\s+library[^.]*\.\s*(?:you\s+may\s+)?(?:reveal\s+|put\s+)(?:a|an|one)\s+(?:(colorless|creature|land|instant\s+or\s+sorcery|permanent)\s+)?cards?\s+(?:from\s+among\s+them\s+)?(?:and\s+put\s+it\s+)?into\s+your\s+hand/i
+  );
+  if (lookPickMatch) {
+    const n = parseWordOrInt(lookPickMatch[1], 4);
+    const rawFilter = (lookPickMatch[2] || 'any').toLowerCase().replace(/\s+/g, '_');
+    const filter = (['colorless', 'creature', 'land', 'instant_or_sorcery', 'permanent'].includes(rawFilter)
+      ? rawFilter
+      : 'any') as SpellEffectSpec['lookTopFilter'];
+    effects.push({ kind: 'LOOK_TOP_PICK', target: 'self', lookTopCount: n, lookTopFilter: filter });
+    return { spellEffects: effects, targetRequirement, unparsedClauses };
+  }
 
   const isLinkedWhole =
     (/exile target creature/i.test(raw) && /(controller gains life equal to its power|search their library for a basic land)/i.test(raw)) ||
@@ -1456,13 +1485,32 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
     if (!m) return;
     const classified = classifyTriggerCondition(m[1], m[2]);
     if (!classified) return;
-    const effectText = m[3].trim();
+    let effectText = m[3].trim();
+    let interveningIf: TriggeredAbilitySpec['interveningIf'];
+    const ifMatch = effectText.match(/^if\s+([^,]+),\s*(.+)$/i);
+    if (ifMatch) {
+      const condLow = ifMatch[1].toLowerCase().trim();
+      if (/you\s+gained\s+life\s+this\s+turn/.test(condLow)) {
+        interveningIf = 'gained_life_this_turn';
+        effectText = ifMatch[2].trim();
+      } else if (/a\s+creature\s+died\s+this\s+turn/.test(condLow)) {
+        interveningIf = 'creature_died_this_turn';
+        effectText = ifMatch[2].trim();
+      } else if (/you\s+attacked\s+this\s+turn/.test(condLow)) {
+        interveningIf = 'attacked_this_turn';
+        effectText = ifMatch[2].trim();
+      } else if (/you\s+cast\s+two\s+or\s+more\s+spells\s+this\s+turn/.test(condLow)) {
+        interveningIf = 'cast_two_spells_this_turn';
+        effectText = ifMatch[2].trim();
+      }
+    }
     const parsedTrig = parseClauseSpellEffects(effectText);
     triggers.push({
       trigIdx: idx,
       triggerKey: `${activeName.toLowerCase()}::${classified.event}::${idx}`,
       event: classified.event,
       scope: classified.scope,
+      interveningIf,
       optional: /^(?:if\s+[^,]+,\s*)?you may\b/i.test(effectText),
       fullText: stripped,
       effectText,

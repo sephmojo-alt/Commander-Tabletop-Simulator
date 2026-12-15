@@ -341,6 +341,13 @@ export function createInitialGameState(opts: CreateGameOptions = {}): GameState 
     turnNumber: 1,
     activeSeat: startingSeat,
     step: 'MAIN_1',
+    turnHistory: {
+      lifeGainedThisTurn: {},
+      lifeLostThisTurn: {},
+      spellsCastThisTurn: {},
+      creaturesDiedThisTurn: 0,
+      attackedThisTurn: {}
+    },
     players,
     cards: {},
     stack: [],

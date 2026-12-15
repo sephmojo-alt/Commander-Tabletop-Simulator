@@ -947,4 +947,82 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     s = reduce(s, { type: 'ADD_COUNTERS', seatIdx: 1, cardId: myrId, counterType: '-1/-1', amount: 2 }).state;
     expect(s.cards[myrId].zone).toBe('graveyard');
   });
+
+  it('Parser Pass 2: enforces CR 603.4 intervening-if (Ocelot Pride), dynamic for-each (Adeline), and LOOK_TOP_PICK (Ancient Stirrings)', () => {
+    // 1. Ocelot Pride (intervening-if: gained life this turn)
+    let s = createInitialGameState({ format: 'MODERN', players: [{ name: 'Alice' }, { name: 'Bob' }] });
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({
+        name: 'Ocelot Pride', colors: ['W'], typeLine: 'Creature — Cat', basePower: '1', baseToughness: '1',
+        oracleText: 'At the beginning of your end step, if you gained life this turn, create a 1/1 white Cat creature token.'
+      })
+    }).state;
+    // Advance to END_STEP without gaining life -> must NOT trigger!
+    for (let i = 0; i < 8 && s.step !== 'END_STEP'; i++) s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state;
+    expect(s.step).toBe('END_STEP');
+    expect(s.triggerQueue.length).toBe(0);
+
+    // Next turn for Alice: gain 1 life, then enter END_STEP -> MUST trigger and create a 1/1 Cat token!
+    s = reduce(s, { type: 'PASS_TURN', seatIdx: 0 }).state; // Bob's turn
+    s = reduce(s, { type: 'PASS_TURN', seatIdx: 1 }).state; // Alice's turn 2
+    s = reduce(s, { type: 'ADJUST_LIFE', seatIdx: 0, targetSeat: 0, delta: 1 }).state;
+    for (let i = 0; i < 8 && s.step !== 'END_STEP'; i++) s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state;
+    expect(s.triggerQueue.length).toBe(1);
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    const cat = s.players[0].zones.battlefield.map(id => s.cards[id]).find(c => c.isToken && c.name === 'Cat');
+    expect(cat).toBeDefined();
+
+    // 2. Adeline (for each opponent -> 2 opponents in 3-player pod creates 2 Human tokens!)
+    let sPod = createInitialGameState({ format: 'COMMANDER_4', players: [{ name: 'A' }, { name: 'B' }, { name: 'C' }] });
+    sPod = reduce(sPod, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({
+        name: 'Adeline, Resplendent Cathar', colors: ['W'], typeLine: 'Legendary Creature — Human Knight',
+        basePower: '3', baseToughness: '4', keywords: ['Vigilance'],
+        oracleText: 'Whenever you attack, for each opponent, create a 1/1 white Human creature token.'
+      })
+    }).state;
+    const adelineId = sPod.players[0].zones.battlefield[0];
+    sPod = reduce(sPod, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // BEGIN_COMBAT
+    sPod = reduce(sPod, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_ATTACKERS
+    sPod = reduce(sPod, { type: 'DECLARE_ATTACKER', seatIdx: 0, cardId: adelineId, targetKind: 'player', targetSeat: 1 }).state;
+    expect(sPod.triggerQueue.length).toBe(1);
+    sPod = reduce(sPod, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    sPod = reduce(sPod, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    sPod = reduce(sPod, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    sPod = reduce(sPod, { type: 'PASS_PRIORITY', seatIdx: 2 }).state;
+    const humans = sPod.players[0].zones.battlefield.map(id => sPod.cards[id]).filter(c => c.isToken && c.name === 'Human');
+    expect(humans.length).toBe(2);
+
+    // 3. Ancient Stirrings (LOOK_TOP_PICK: picks colorless card from top 5, puts rest on bottom!)
+    let sStir = createInitialGameState({ format: 'MODERN', players: [{ name: 'Alice' }] });
+    sStir = reduce(sStir, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'library', card: makeCard({ name: 'Forest', typeLine: 'Basic Land — Forest' }) }).state;
+    sStir = reduce(sStir, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'library', card: makeCard({ name: 'Lightning Bolt', colors: ['R'], typeLine: 'Instant' }) }).state;
+    sStir = reduce(sStir, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'library', card: makeCard({ name: "Urza's Tower", colors: [], typeLine: 'Land — Urza’s Tower' }) }).state;
+    sStir = reduce(sStir, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({
+        name: 'Ancient Stirrings', colors: ['G'], manaCost: '{G}', manaValue: 1, typeLine: 'Sorcery',
+        oracleText: 'Look at the top five cards of your library. You may reveal a colorless card from among them and put it into your hand. Then put the rest on the bottom of your library in any order.'
+      })
+    }).state;
+    const stirId = sStir.players[0].zones.hand[0];
+    sStir = reduce(sStir, { type: 'ADD_MANA', seatIdx: 0, manaType: 'G', amount: 1 }).state;
+    sStir = reduce(sStir, { type: 'CAST_SPELL', seatIdx: 0, cardId: stirId }).state;
+    sStir = reduce(sStir, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    const lookPrompt = sStir.prompts.find(p => p.kind === 'TUTOR_LIBRARY');
+    expect(lookPrompt).toBeDefined();
+    if (lookPrompt && lookPrompt.kind === 'TUTOR_LIBRARY') {
+      // Bolt is red so excluded; Urza's Tower & Forest are colorless so included!
+      const towerId = lookPrompt.cardIds.find(id => sStir.cards[id]?.name === "Urza's Tower");
+      expect(towerId).toBeDefined();
+      expect(lookPrompt.cardIds.some(id => sStir.cards[id]?.name === 'Lightning Bolt')).toBe(false);
+      sStir = reduce(sStir, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: lookPrompt.id, choice: towerId! }).state;
+      expect(sStir.cards[towerId!].zone).toBe('hand');
+      expect(sStir.players[0].zones.library.length).toBe(2);
+    }
+  });
 });

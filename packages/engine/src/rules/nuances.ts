@@ -2,7 +2,7 @@
 // @mind-sculptor/engine — MTG Rules Nuances: Protection (DEBT — CR 702.16) & Ward (CR 702.21)
 // ============================================================================
 
-import type { CardObject, Color, DerivedCardState, WardCostSpec } from '../types/index.js';
+import type { AmountExprKind, CardObject, Color, DerivedCardState, GameState, InterveningIfKind, WardCostSpec } from '../types/index.js';
 
 const COLOR_WORD_TO_CODE: Record<string, Color> = {
   white: 'W',
@@ -103,4 +103,55 @@ export function hasProtectionFrom(
     if (q === 'planeswalkers' && /\bplaneswalker\b/.test(tl)) return true;
   }
   return false;
+}
+
+/**
+ * CR 603.4: Evaluates an intervening-if trigger condition (checked both when triggering and when resolving).
+ */
+export function evaluateInterveningIf(
+  state: GameState,
+  controllerSeat: number,
+  cond: InterveningIfKind | undefined
+): boolean {
+  if (!cond) return true;
+  const h = state.turnHistory;
+  if (!h) return false;
+  switch (cond) {
+    case 'gained_life_this_turn':
+      return (h.lifeGainedThisTurn[controllerSeat] || 0) > 0;
+    case 'creature_died_this_turn':
+      return h.creaturesDiedThisTurn > 0;
+    case 'attacked_this_turn':
+      return Boolean(h.attackedThisTurn[controllerSeat]);
+    case 'cast_two_spells_this_turn':
+      return (h.spellsCastThisTurn[controllerSeat] || 0) >= 2;
+    default:
+      return true;
+  }
+}
+
+/**
+ * Evaluates a dynamic "for each" / "equal to" quantity expression at resolution time.
+ */
+export function evaluateAmountExpr(
+  state: GameState,
+  controllerSeat: number,
+  expr: AmountExprKind | undefined,
+  fallback = 1
+): number {
+  if (!expr) return fallback;
+  const player = state.players[controllerSeat];
+  if (!player) return fallback;
+  switch (expr) {
+    case 'creatures_you_control':
+      return player.zones.battlefield.filter(cid => state.derived.byCardId[cid]?.isCreature).length;
+    case 'artifacts_you_control':
+      return player.zones.battlefield.filter(cid => state.derived.byCardId[cid]?.isArtifact).length;
+    case 'opponents':
+      return state.players.filter(p => p.seatIdx !== controllerSeat && !p.lost).length;
+    case 'cards_in_hand':
+      return player.zones.hand.length;
+    default:
+      return fallback;
+  }
 }
