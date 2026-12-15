@@ -1439,4 +1439,147 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     expect(s.log.some(l => /gained 1 life from Guide of Souls/i.test(l.message))).toBe(true);
     expect(s.log.some(l => /got \{E\}/i.test(l.message))).toBe(true);
   });
+
+  it('executes full Boros Energy CR sequence: Voice of Victory (Mobilize 2) + Guide of Souls stack ordering + Ascend City\'s Blessing + Ocelot Pride copying Warriors before delayed end-step sac', () => {
+    let s = createInitialGameState({
+      format: 'MODERN',
+      players: [{ name: 'Alice' }, { name: 'Bob' }]
+    });
+
+    // Alice starts with 8 permanents (Voice of Victory, Guide of Souls, Ocelot Pride, 5 Plains) and 1 {E}
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({
+        name: 'Voice of Victory',
+        manaCost: '{1}{W}',
+        manaValue: 2,
+        colors: ['W'],
+        typeLine: 'Creature — Human Bard',
+        basePower: '1',
+        baseToughness: '3',
+        keywords: ['Mobilize'],
+        oracleText: 'Mobilize 2 (Whenever this creature attacks, create two tapped and attacking 1/1 red Warrior creature tokens. Sacrifice them at the beginning of the next end step.)\nYour opponents can\'t cast spells during your turn.'
+      })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({
+        name: 'Guide of Souls',
+        manaCost: '{W}',
+        manaValue: 1,
+        colors: ['W'],
+        typeLine: 'Creature — Human Cleric',
+        basePower: '1',
+        baseToughness: '2',
+        oracleText: 'Whenever another creature you control enters, you gain 1 life and get {E} (an energy counter).\nWhenever you attack, you may pay {E}{E}{E}. When you do, put two +1/+1 counters and a flying counter on target attacking creature. It becomes an Angel in addition to its other types.'
+      })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({
+        name: 'Ocelot Pride',
+        manaCost: '{W}',
+        manaValue: 1,
+        colors: ['W'],
+        typeLine: 'Creature — Cat',
+        basePower: '1',
+        baseToughness: '1',
+        keywords: ['First strike', 'Lifelink', 'Ascend'],
+        oracleText: 'First strike, lifelink\nAscend (If you control ten or more permanents, you get the city\'s blessing for the rest of the game.)\nAt the beginning of your end step, if you gained life this turn, create a 1/1 white Cat creature token. Then if you have the city\'s blessing, for each token you control that entered this turn, create a token that\'s a copy of it.'
+      })
+    }).state;
+    for (let i = 0; i < 5; i++) {
+      s = reduce(s, {
+        type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+        card: makeCard({ name: 'Plains', typeLine: 'Basic Land — Plains', oracleText: '{T}: Add {W}.' })
+      }).state;
+    }
+    s = reduce(s, { type: 'ADD_PLAYER_COUNTERS', seatIdx: 0, targetSeat: 0, counterType: 'energy', amount: 1 }).state;
+
+    const voiceId = s.players[0].zones.battlefield[0];
+    s.cards[voiceId].summoningSick = false;
+    expect(s.players[0].hasCitysBlessing).toBeFalsy();
+
+    // 1. Move to DECLARE_ATTACKERS and attack with Voice of Victory
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // BEGIN_COMBAT
+    s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state; // DECLARE_ATTACKERS
+    s = reduce(s, { type: 'DECLARE_ATTACKER', seatIdx: 0, cardId: voiceId, targetKind: 'player', targetSeat: 1 }).state;
+
+    // Both Voice of Victory (Mobilize 2) AND Guide of Souls (Attack) are in triggerQueue!
+    const voiceTrig = s.triggerQueue.find(tr => tr.sourceName === 'Voice of Victory');
+    const guideAtkTrig = s.triggerQueue.find(tr => tr.sourceName === 'Guide of Souls' && tr.eventType === 'ATTACKS');
+    expect(voiceTrig).toBeDefined();
+    expect(guideAtkTrig).toBeDefined();
+
+    // 2. CR 603.3b Ordering: Stack Guide of Souls attack trigger FIRST (bottom), then Voice of Victory Mobilize 2 SECOND (top)!
+    s = reduce(s, { type: 'STACK_TRIGGER', seatIdx: 0, triggerId: guideAtkTrig!.id }).state;
+    s = reduce(s, { type: 'STACK_TRIGGER', seatIdx: 0, triggerId: voiceTrig!.id }).state;
+    expect(s.stack.length).toBe(2);
+
+    // Resolve top of stack (Voice of Victory Mobilize 2) -> creates 2 tapped & attacking 1/1 Warriors!
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+
+    const warriors = s.players[0].zones.battlefield.map(id => s.cards[id]).filter(c => c?.name === 'Warrior');
+    expect(warriors.length).toBe(2);
+    expect(warriors.every(w => w.tapped && Boolean(s.combat.attackers[w.id]))).toBe(true);
+    // 8 + 2 Warriors = 10 permanents -> Ascend SBA immediately grants City's Blessing!
+    expect(s.players[0].hasCitysBlessing).toBe(true);
+
+    // CR 603.6a: Guide of Souls ETB triggered TWICE (once per Warrior token)!
+    const etbTrigs = s.triggerQueue.filter(tr => tr.sourceName === 'Guide of Souls' && tr.eventType === 'ENTERS_BATTLEFIELD');
+    expect(etbTrigs.length).toBe(2);
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+
+    // Resolve both Guide of Souls ETB triggers -> +2 life (22) and +2 energy (3 total!)
+    for (let i = 0; i < 2; i++) {
+      s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+      s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    }
+    expect(s.players[0].life).toBe(22);
+    expect(s.players[0].counters.energy).toBe(3);
+
+    // Resolve Guide of Souls attack trigger (optional MAY_TRIGGER -> YES -> pays {E}{E}{E} -> buffs attacker!)
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    const mayPrompt = s.prompts.find(p => p.kind === 'MAY_TRIGGER');
+    expect(mayPrompt).toBeDefined();
+    s = reduce(s, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: mayPrompt!.id, choice: 'YES' }).state;
+    expect(s.players[0].counters.energy).toBe(0);
+
+    // 3. Advance to END_STEP -> BOTH Ocelot Pride AND Delayed Mobilize Sacrifice trigger enter triggerQueue!
+    let safety = 0;
+    while (s.step !== 'END_STEP' && safety++ < 15) {
+      s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: s.priority.holderSeat }).state;
+    }
+    expect(s.step).toBe('END_STEP');
+    const ocelotTrig = s.triggerQueue.find(tr => tr.sourceName === 'Ocelot Pride');
+    const sacWarriorsTrig = s.triggerQueue.find(tr => tr.sourceName.includes('Delayed End Step'));
+    expect(ocelotTrig).toBeDefined();
+    expect(sacWarriorsTrig).toBeDefined();
+
+    // 4. CR 603.3b Ordering: Stack Delayed Sacrifice FIRST (bottom), then Ocelot Pride SECOND (top)!
+    s = reduce(s, { type: 'STACK_TRIGGER', seatIdx: 0, triggerId: sacWarriorsTrig!.id }).state;
+    s = reduce(s, { type: 'STACK_TRIGGER', seatIdx: 0, triggerId: ocelotTrig!.id }).state;
+
+    // Resolve Ocelot Pride FIRST -> creates 1 Cat + copies of (2 Warriors + 1 Cat) = 4 Warriors, 2 Cats!
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    // Drain Guide of Souls ETB triggers from the new tokens
+    if (s.triggerQueue.length > 0) {
+      s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+      while (s.stack.length > 1) {
+        s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: s.priority.holderSeat }).state;
+      }
+    }
+
+    // Resolve Delayed Sacrifice LAST -> sacrifices ONLY the original 2 Mobilize Warriors; the 2 copied Warriors + 2 Cats STAY!
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+
+    const remainingWarriors = s.players[0].zones.battlefield.map(id => s.cards[id]).filter(c => c?.name === 'Warrior');
+    const remainingCats = s.players[0].zones.battlefield.map(id => s.cards[id]).filter(c => c?.name === 'Cat');
+    expect(remainingWarriors.length).toBe(2);
+    expect(remainingCats.length).toBe(2);
+  });
 });

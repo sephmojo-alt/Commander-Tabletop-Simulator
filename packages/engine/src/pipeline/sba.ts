@@ -8,7 +8,7 @@ import { hasProtectionFrom } from '../rules/nuances.js';
 import type { CardObject, GameState } from '../types/index.js';
 
 export interface SbaEventRecord {
-  kind: 'PLAYER_LOST' | 'GAME_DRAW' | 'CREATURE_DIED' | 'PLANESWALKER_DIED' | 'AURA_UNATTACHED' | 'COUNTERS_ANNIHILATED' | 'TOKEN_CEASED' | 'LEGEND_RULE_PROMPT';
+  kind: 'PLAYER_LOST' | 'GAME_DRAW' | 'CREATURE_DIED' | 'PLANESWALKER_DIED' | 'AURA_UNATTACHED' | 'COUNTERS_ANNIHILATED' | 'TOKEN_CEASED' | 'LEGEND_RULE_PROMPT' | 'CITYS_BLESSING';
   seatIdx: number;
   cardId?: string;
   cardSnapshot?: CardObject;
@@ -57,6 +57,30 @@ export function runSbaLoop(state: GameState): SbaLoopResult {
           }
         }
         player.zones[z] = kept;
+      }
+    }
+
+    // 1b. CR 702.131b: Ascend / City's Blessing (continuous check whenever a player controls 10+ permanents and a permanent with Ascend)
+    for (const player of state.players) {
+      if (player.lost || player.hasCitysBlessing) continue;
+      if (player.zones.battlefield.length >= 10) {
+        const hasAscendPerm = player.zones.battlefield.some(cid => {
+          const c = state.cards[cid];
+          const d = state.derived.byCardId[cid];
+          return Boolean(
+            d?.keywords.includes('Ascend') ||
+            c?.keywords.some(k => /^ascend$/i.test(k)) ||
+            /\bascend\b/i.test(c?.oracleText || '')
+          );
+        });
+        if (hasAscendPerm) {
+          player.hasCitysBlessing = true;
+          sbaEvents.push({
+            kind: 'CITYS_BLESSING',
+            seatIdx: player.seatIdx,
+            message: `🏛️ ${player.name} gained the City's Blessing (Ascend — ${player.zones.battlefield.length} permanents)!`
+          });
+        }
       }
     }
 

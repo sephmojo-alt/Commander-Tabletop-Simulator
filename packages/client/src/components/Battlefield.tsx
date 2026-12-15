@@ -483,6 +483,12 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                       <strong className="pc-val">{v}</strong>
                     </span>
                   ))}
+                {player.hasCitysBlessing && (
+                  <span className="player-counter-pill is-exp is-nonzero" title="City's Blessing (Ascend — CR 702.131, permanent for rest of game)">
+                    <span className="pc-icon">🏛️</span>
+                    <span className="pc-label">Blessing</span>
+                  </span>
+                )}
                 {cmdDmgTotal > 0 && (
                   <span className="player-counter-pill is-poison is-nonzero" title={`Total Commander Combat Damage Taken: ${cmdDmgTotal}`}>
                     <span className="pc-icon">⚔️</span>

@@ -431,6 +431,11 @@ export const RightRail: React.FC<RightRailProps> = ({
               Stack All (APNAP)
             </button>
           </div>
+          {state.triggerQueue.length > 1 && (
+            <div style={{ padding: '4px 8px', fontSize: 10, color: '#fde68a', background: 'rgba(120, 53, 15, 0.35)', borderBottom: '1px solid rgba(245, 158, 11, 0.25)' }}>
+              CR 603.3b: Click each trigger in order &mdash; first stacked goes on bottom (resolves LAST).
+            </div>
+          )}
           <div className="rail-list">
             {state.triggerQueue.map(tr => {
               const isYielded = yieldedKeys.includes(tr.triggerKey);
@@ -463,9 +468,11 @@ export const RightRail: React.FC<RightRailProps> = ({
                     >
                       {isYielded ? '✓ Always Yielding' : 'Always Yield'}
                     </button>
-                    <button type="button" onClick={() => onDispatch({ type: 'DECLINE_TRIGGER', seatIdx: tr.controllerSeat, triggerId: tr.id })}>
-                      {tr.optional ? 'Decline' : 'Dismiss'}
-                    </button>
+                    {(tr.optional || state.rulesMode !== 'STRICT') && (
+                      <button type="button" onClick={() => onDispatch({ type: 'DECLINE_TRIGGER', seatIdx: tr.controllerSeat, triggerId: tr.id })}>
+                        {tr.optional ? 'Decline' : 'Dismiss'}
+                      </button>
+                    )}
                   </div>
                 </div>
               );

@@ -24,7 +24,7 @@ export const CANONICAL_KEYWORDS = [
   'Flying', 'Reach', 'Vigilance', 'Haste', 'Menace', 'Defender',
   'Indestructible', 'Hexproof', 'Shroud', 'Ward', 'Infect', 'Wither',
   'Toxic', 'Shadow', 'Horsemanship', 'Fear', 'Intimidate', 'Flash',
-  'Prowess', 'Exalted', 'Skulk', 'Battle cry'
+  'Prowess', 'Exalted', 'Skulk', 'Battle cry', 'Ascend', 'Mobilize'
 ] as const;
 
 const CREATURE_SUBTYPES = new Set([
@@ -1104,6 +1104,12 @@ function parseSingleSentenceEffects(
     effects.push({ kind: 'DRAW', target: 'self', count: 1, amountExpr: sentenceAmountExpr });
   }
 
+  // 8d0. Ocelot Pride City's Blessing token copy ("for each token you control that entered this turn, create a token that's a copy of it")
+  if (/for\s+each\s+token\s+you\s+control\s+that\s+entered\s+this\s+turn,\s*create\s+a\s+token\s+that'?s\s+a\s+copy\s+of\s+it/i.test(low)) {
+    effects.push({ kind: 'COPY_TOKENS_ENTERED_THIS_TURN', target: 'self' });
+    return effects;
+  }
+
   // 8d. Universal Token Creation (Creature tokens of ANY subtype, Predefined Artifact tokens, Investigate, Named Land tokens!)
   const PREDEFINED_TOKEN_ORACLE: Record<string, string> = {
     Treasure: '{T}, Sacrifice this artifact: Add one mana of any color.',
@@ -1736,6 +1742,36 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
       fullText: 'Prowess — Whenever you cast a noncreature spell, ~ gets +1/+1 until end of turn.',
       effectText: '~ gets +1/+1 until end of turn.',
       quickEffects: [{ type: 'tempBuff', ptMod: '+1/+1', label: '+1/+1 EOT' }]
+    });
+  }
+
+  // CR 702.181: Mobilize N (e.g., Voice of Victory — "Whenever this creature attacks, create N tapped and attacking 1/1 red Warrior creature tokens. Sacrifice them at the beginning of the next end step.")
+  const mobMatch = cleanText.match(/\bmobilize\s+(\d+)\b/i);
+  if (mobMatch) {
+    const mobN = Math.max(1, parseInt(mobMatch[1], 10) || 1);
+    kwSet.add('Mobilize');
+    triggers.push({
+      trigIdx: 98,
+      triggerKey: `${activeName.toLowerCase()}::ATTACKS::mobilize`,
+      event: 'ATTACKS',
+      scope: 'self',
+      optional: false,
+      fullText: `Mobilize ${mobN} — Whenever ${activeName} attacks, create ${mobN} tapped and attacking 1/1 red Warrior creature token${mobN === 1 ? '' : 's'}. Sacrifice them at the beginning of the next end step.`,
+      effectText: `create ${mobN} tapped and attacking 1/1 red Warrior creature token${mobN === 1 ? '' : 's'}. Sacrifice them at the beginning of the next end step.`,
+      quickEffects: [],
+      spellEffects: [
+        {
+          kind: 'CREATE_TOKEN',
+          tokenName: 'Warrior',
+          tokenTypeLine: 'Token Creature — Warrior',
+          tokenPower: '1',
+          tokenToughness: '1',
+          count: mobN,
+          tapped: true,
+          attacking: true,
+          sacrificeAtNextEndStep: true
+        }
+      ]
     });
   }
 

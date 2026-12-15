@@ -263,6 +263,7 @@ export interface TurnHistoryState {
   spellsCastThisTurn: Record<number, number>;
   creaturesDiedThisTurn: number;
   attackedThisTurn: Record<number, boolean>;
+  tokensEnteredThisTurn?: Record<number, string[]>;
 }
 
 export interface TriggeredAbilitySpec {
@@ -330,7 +331,9 @@ export interface SpellEffectSpec {
     | 'PAY_ENERGY_DAMAGE'
     | 'PAY_ENERGY_BUFF'
     | 'EXTRA_TURN'
-    | 'SACRIFICE_UNLESS_PAY';
+    | 'SACRIFICE_UNLESS_PAY'
+    | 'SACRIFICE_SPECIFIC'
+    | 'COPY_TOKENS_ENTERED_THIS_TURN';
   target?:
     | TargetRequirementKind
     | 'all_creatures'
@@ -378,6 +381,8 @@ export interface SpellEffectSpec {
   returnAtNextEndStep?: boolean;
   returnImmediately?: boolean;
   putCounterOnSourceIfOwnReturn?: boolean;
+  sacrificeAtNextEndStep?: boolean;
+  specificCardIds?: string[];
   unlessPayCost?: {
     manaCost?: string;
     energyCost?: number;
@@ -632,6 +637,7 @@ export interface PlayerState {
   commanderDamageTaken: Record<number, number>; // sourceSeat -> damage
   monarch: boolean;
   initiative: boolean;
+  hasCitysBlessing?: boolean;
   landsPlayedThisTurn: number;
   maxLandsPerTurn: number;
   handRevealedToAll: boolean;
@@ -810,6 +816,15 @@ export interface MatchState {
   deckLists: Record<number, CardTemplate[]>;
 }
 
+export interface DelayedEndStepTrigger {
+  id: string;
+  kind: 'SACRIFICE_TOKENS';
+  controllerSeat: number;
+  sourceName: string;
+  sourceCardId?: string;
+  targetCardIds: string[];
+}
+
 export interface GameState {
   version: 2;
   id: string;
@@ -823,6 +838,7 @@ export interface GameState {
   step: StepId;
   turnHistory?: TurnHistoryState;
   extraTurnsQueue?: number[];
+  delayedEndStepTriggers?: DelayedEndStepTrigger[];
   players: PlayerState[];
   cards: Record<string, CardObject>;
   stack: StackItem[];

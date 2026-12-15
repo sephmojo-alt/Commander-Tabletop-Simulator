@@ -639,13 +639,17 @@ function executeCreateToken(
     oracleText?: string;
     img?: string;
     tapped?: boolean;
+    attacking?: boolean;
+    sacrificeAtNextEndStep?: boolean;
+    sourceName?: string;
+    sourceCardId?: string;
     count: number;
   },
   events: ReduceResult['events'],
   chosenReplacementId?: string
-): void {
+): CardObject[] {
   const player = state.players[seatIdx];
-  if (!player) return;
+  if (!player) return [];
 
   const repRes = runReplacementPipeline(
     state,
@@ -661,12 +665,26 @@ function executeCreateToken(
   repRes.logs.forEach(m => appendLog(state, seatIdx, 'replacement', m));
   if (repRes.prompt) {
     state.prompts.push(repRes.prompt);
-    return;
+    return [];
   }
-  if (repRes.event.prevented) return;
+  if (repRes.event.prevented) return [];
+
+  if (!state.turnHistory) {
+    state.turnHistory = { lifeGainedThisTurn: {}, lifeLostThisTurn: {}, spellsCastThisTurn: {}, creaturesDiedThisTurn: 0, attackedThisTurn: {}, tokensEnteredThisTurn: {} };
+  }
+  if (!state.turnHistory.tokensEnteredThisTurn) {
+    state.turnHistory.tokensEnteredThisTurn = {};
+  }
+  if (!state.turnHistory.tokensEnteredThisTurn[seatIdx]) {
+    state.turnHistory.tokensEnteredThisTurn[seatIdx] = [];
+  }
 
   const qty = Math.max(0, repRes.event.amount ?? params.count);
-  let firstTok: CardObject | undefined;
+  const createdTokens: CardObject[] = [];
+  const defSeat = params.attacking
+    ? (state.players.find(p => p.seatIdx !== seatIdx && !p.lost)?.seatIdx ?? null)
+    : null;
+
   for (let i = 0; i < qty; i++) {
     const id = `tok_${state.seq}_${state.nextTimestamp}`;
     const tok = makeCardObject(id, seatIdx, 'battlefield', state.nextTimestamp++, {
@@ -679,20 +697,49 @@ function executeCreateToken(
       oracleText: params.oracleText || '',
       img: params.img || '',
       isToken: true,
-      tapped: Boolean(params.tapped),
+      tapped: Boolean(params.tapped || params.attacking),
       summoningSick: true
     });
     state.cards[id] = tok;
     player.zones.battlefield.push(id);
-    if (!firstTok) firstTok = tok;
+    state.turnHistory.tokensEnteredThisTurn[seatIdx].push(id);
+    if (params.attacking && defSeat !== null) {
+      state.combat.attackers[id] = {
+        attackerId: id,
+        attackerSeat: seatIdx,
+        targetKind: 'player',
+        targetSeat: defSeat
+      };
+    }
+    createdTokens.push(tok);
   }
   state.derived = evaluateLayers(state);
-  if (firstTok && qty > 0) {
-    enqueueTriggersForEvent(state, 'TOKEN_CREATED', seatIdx, firstTok, qty);
-    enqueueTriggersForEvent(state, 'ENTERS_BATTLEFIELD', seatIdx, firstTok);
+  if (createdTokens.length > 0) {
+    enqueueTriggersForEvent(state, 'TOKEN_CREATED', seatIdx, createdTokens[0], qty);
+    // CR 603.6a: Each token entering simultaneously triggers ETB abilities individually!
+    for (const tok of createdTokens) {
+      enqueueTriggersForEvent(state, 'ENTERS_BATTLEFIELD', seatIdx, tok);
+    }
+    if (params.sacrificeAtNextEndStep) {
+      if (!state.delayedEndStepTriggers) state.delayedEndStepTriggers = [];
+      state.delayedEndStepTriggers.push({
+        id: `dly_${state.seq}_${state.nextTimestamp++}`,
+        kind: 'SACRIFICE_TOKENS',
+        controllerSeat: seatIdx,
+        sourceName: params.sourceName || params.name,
+        sourceCardId: params.sourceCardId,
+        targetCardIds: createdTokens.map(t => t.id)
+      });
+    }
     events.push({ type: 'TOKEN_CREATED', detail: { seatIdx, name: params.name, count: qty } });
   }
-  appendLog(state, seatIdx, 'action', `${player.name} created ${qty}× ${params.name} token(s).`);
+  appendLog(
+    state,
+    seatIdx,
+    'action',
+    `${player.name} created ${qty}× ${params.name} token(s)${params.attacking ? ' tapped and attacking' : ''}.`
+  );
+  return createdTokens;
 }
 
 function executeAddCounters(
@@ -755,7 +802,8 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
         lifeLostThisTurn: {},
         spellsCastThisTurn: {},
         creaturesDiedThisTurn: 0,
-        attackedThisTurn: {}
+        attackedThisTurn: {},
+        tokensEnteredThisTurn: {}
       };
       if (activePlayer) {
         activePlayer.landsPlayedThisTurn = 0;
@@ -848,6 +896,30 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
               }
             }
           }
+        }
+      }
+      // CR 603.7: Queue delayed end-step triggers (e.g. Mobilize token sacrifice) onto triggerQueue alongside PHASE_END_STEP triggers so controller orders them (CR 603.3b)!
+      if (state.delayedEndStepTriggers && state.delayedEndStepTriggers.length > 0) {
+        const pending = state.delayedEndStepTriggers.splice(0, state.delayedEndStepTriggers.length);
+        for (const dly of pending) {
+          const aliveTargets = dly.targetCardIds.filter(cid => state.cards[cid]?.zone === 'battlefield');
+          if (aliveTargets.length === 0) continue;
+          const tokNames = aliveTargets.map(cid => state.cards[cid]?.name || 'token').join(', ');
+          state.triggerQueue.push({
+            id: `tr_${state.seq}_${dly.id}`,
+            sourceCardId: dly.sourceCardId || aliveTargets[0],
+            sourceName: `${dly.sourceName} (Delayed End Step)`,
+            sourceImg: dly.sourceCardId ? (state.cards[dly.sourceCardId]?.img || '') : '',
+            controllerSeat: dly.controllerSeat,
+            triggerKey: `${dly.sourceName.toLowerCase()}::DELAYED_SAC_END_STEP`,
+            eventType: 'PHASE_END_STEP',
+            optional: false,
+            fullText: `At the beginning of the end step, sacrifice ${aliveTargets.length} token(s): ${tokNames}.`,
+            effectText: `Sacrifice ${tokNames}.`,
+            quickEffects: [],
+            spellEffects: [{ kind: 'SACRIFICE_SPECIFIC', specificCardIds: aliveTargets }]
+          });
+          appendLog(state, dly.controllerSeat, 'trigger', `Delayed end-step trigger queued: sacrifice ${aliveTargets.length}× ${state.cards[aliveTargets[0]]?.name || 'token'} (${dly.sourceName}).`);
         }
       }
       enqueueTriggersForEvent(state, 'PHASE_END_STEP', state.activeSeat);
@@ -1605,13 +1677,81 @@ function executeEffectListInternal(
               typeLine: eff.tokenTypeLine || 'Token Creature',
               power: eff.tokenPower,
               toughness: eff.tokenToughness,
+              colors: eff.tokenName === 'Warrior' ? ['R'] : eff.tokenName === 'Cat' ? ['W'] : [],
               keywords: eff.keywords,
               oracleText: eff.tokenOracleText,
               tapped: eff.tapped,
+              attacking: eff.attacking,
+              sacrificeAtNextEndStep: eff.sacrificeAtNextEndStep,
+              sourceName: item.name,
+              sourceCardId: item.sourceCardId,
               count: tokCount
             },
             events
           );
+        }
+        break;
+      }
+
+      case 'SACRIFICE_SPECIFIC': {
+        const ids = eff.specificCardIds || [];
+        const sacrificed: string[] = [];
+        for (const cid of ids) {
+          const c = state.cards[cid];
+          if (c && c.zone === 'battlefield') {
+            executeMoveCardWithReplacement(state, c, 'graveyard', events);
+            sacrificed.push(c.name);
+          }
+        }
+        if (sacrificed.length > 0) {
+          appendLog(state, ctrlSeat, 'action', `${state.players[ctrlSeat]?.name || 'Player'} sacrificed ${sacrificed.length}× ${sacrificed[0]} (${item.name}).`);
+        }
+        break;
+      }
+
+      case 'COPY_TOKENS_ENTERED_THIS_TURN': {
+        const p = state.players[ctrlSeat];
+        if (!p) break;
+        // CR 702.131b: Re-check Ascend right before the "Then if you have the city's blessing" clause!
+        if (!p.hasCitysBlessing && p.zones.battlefield.length >= 10) {
+          const hasAscend = p.zones.battlefield.some(cid => {
+            const c = state.cards[cid];
+            const d = state.derived.byCardId[cid];
+            return Boolean(d?.keywords.includes('Ascend') || c?.keywords.some(k => /^ascend$/i.test(k)) || /\bascend\b/i.test(c?.oracleText || ''));
+          });
+          if (hasAscend) {
+            p.hasCitysBlessing = true;
+            appendLog(state, ctrlSeat, 'sba', `🏛️ ${p.name} gained the City's Blessing (Ascend — ${p.zones.battlefield.length} permanents)!`);
+          }
+        }
+        if (!p.hasCitysBlessing) break;
+        const enteredIds = [...(state.turnHistory?.tokensEnteredThisTurn?.[ctrlSeat] || [])];
+        const liveTokens = enteredIds
+          .map(id => state.cards[id])
+          .filter((c): c is CardObject => Boolean(c && c.isToken && c.zone === 'battlefield' && c.controllerSeat === ctrlSeat));
+        if (liveTokens.length > 0) {
+          for (const orig of liveTokens) {
+            executeCreateToken(
+              state,
+              ctrlSeat,
+              {
+                name: orig.name,
+                typeLine: orig.typeLine,
+                power: orig.basePower,
+                toughness: orig.baseToughness,
+                colors: [...orig.colors],
+                keywords: [...orig.keywords],
+                oracleText: orig.oracleText,
+                img: orig.img,
+                tapped: false,
+                attacking: false,
+                sacrificeAtNextEndStep: false,
+                count: 1
+              },
+              events
+            );
+          }
+          appendLog(state, ctrlSeat, 'action', `${item.name} (City's Blessing) created copies of ${liveTokens.length} token(s) that entered this turn.`);
         }
         break;
       }
@@ -3028,6 +3168,17 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         if (hasSplitSecondOnStack(state)) {
           warnings.push(`Cannot cast ${card.name} while a spell with Split Second is on The Stack (CR 702.61a).`);
           return { state: prevState, events, warnings };
+        }
+        // Voice of Victory / Grand Abolisher: "Your opponents can't cast spells during your turn."
+        if (action.seatIdx !== state.activeSeat) {
+          const activeP = state.players[state.activeSeat];
+          const lockCard = activeP?.zones.battlefield
+            .map(cid => state.cards[cid])
+            .find(c => c && /your opponents can'?t cast spells during your turn/i.test(c.oracleText || ''));
+          if (lockCard) {
+            warnings.push(`Cannot cast ${card.name} during ${activeP.name}'s turn (${lockCard.name}).`);
+            return { state: prevState, events, warnings };
+          }
         }
         if (/\bland\b/i.test(card.typeLine)) {
           warnings.push(`${card.name} is a land and cannot be cast as a spell.`);
