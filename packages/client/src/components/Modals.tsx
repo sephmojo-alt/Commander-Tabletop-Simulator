@@ -19,6 +19,7 @@ import {
 import {
   fetchScryfallCardByName,
   fetchScryfallDeck,
+  getDisplayCardImg,
   parseDecklistText,
   SAMPLE_DECKS,
   searchScryfallTokens,
@@ -740,15 +741,32 @@ export const TutorLibraryModal: React.FC<{
   onClose: () => void;
 }> = ({ state, prompt, onDispatch, onInspect, onClose }) => {
   const [query, setQuery] = useState('');
-  const candidates = prompt.cardIds
+  const [matchesOnly, setMatchesOnly] = useState(false);
+
+  const player = state.players[prompt.seatIdx];
+  const isTopN = Boolean(prompt.sourceTopCardIds && prompt.sourceTopCardIds.length > 0);
+  const eligibleSet = new Set(prompt.cardIds);
+
+  // Full library search (e.g., fetchlands, tutors) displays the ENTIRE library with legal matches pinned first.
+  // Top-N looks (e.g., Winota, Ancient Stirrings) display all looked-at top-N cards with legal matches pinned first.
+  const allScopeIds = isTopN
+    ? prompt.sourceTopCardIds!
+    : [...(player?.zones.library || [])].reverse();
+
+  const matchesSearch = (c: CardObject) =>
+    !query.trim() ||
+    c.name.toLowerCase().includes(query.toLowerCase()) ||
+    c.typeLine.toLowerCase().includes(query.toLowerCase()) ||
+    c.oracleText.toLowerCase().includes(query.toLowerCase());
+
+  const eligibleCards = prompt.cardIds
     .map(id => state.cards[id])
-    .filter(Boolean)
-    .filter(
-      c =>
-        !query.trim() ||
-        c.name.toLowerCase().includes(query.toLowerCase()) ||
-        c.typeLine.toLowerCase().includes(query.toLowerCase())
-    );
+    .filter((c): c is CardObject => Boolean(c) && matchesSearch(c));
+
+  const otherCards = allScopeIds
+    .filter(id => !eligibleSet.has(id))
+    .map(id => state.cards[id])
+    .filter((c): c is CardObject => Boolean(c) && matchesSearch(c));
 
   const pick = (choiceId: string) => {
     onDispatch({
@@ -759,56 +777,138 @@ export const TutorLibraryModal: React.FC<{
     });
   };
 
+  const destLabel =
+    prompt.destination === 'battlefield'
+      ? prompt.attacking
+        ? 'Battlefield (Tapped & Attacking)'
+        : prompt.tapped
+        ? 'Battlefield (Tapped)'
+        : 'Battlefield'
+      : 'Hand';
+
   return (
     <div className="modal-backdrop">
-      <div className="modal-card" style={{ maxWidth: 640 }} onClick={e => e.stopPropagation()}>
+      <div className="modal-card" style={{ maxWidth: 860 }} onClick={e => e.stopPropagation()}>
         <div className="modal-head">
-          <h3>🗺️ Search Library &mdash; {prompt.sourceName}</h3>
+          <h3>
+            🗺️ {isTopN ? `Look at Top ${allScopeIds.length}` : `Search Library (${allScopeIds.length} cards)`} &mdash; {prompt.sourceName}
+          </h3>
           <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
         </div>
-        <div className="lobby-row" style={{ justifyContent: 'space-between' }}>
+        <div className="lobby-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
           <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-            Destination: <strong style={{ color: '#f8fafc' }}>{prompt.destination.toUpperCase()}</strong>
-            {prompt.tapped ? ' (tapped)' : ''}
-            {prompt.filterSubtypes?.length ? ` • Filter: ${prompt.filterSubtypes.join(' / ')}` : ''}
+            Destination: <strong style={{ color: '#f8fafc' }}>{destLabel}</strong>
+            {prompt.filterSubtypes?.length ? ` • Legal Targets: ${prompt.filterSubtypes.join(' / ')}` : ''}
           </span>
-          <span className="badge accent">{candidates.length} match(es)</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="badge live">{eligibleCards.length} legal match{eligibleCards.length === 1 ? '' : 'es'}</span>
+            {!isTopN && (
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--muted)', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={matchesOnly}
+                  onChange={e => setMatchesOnly(e.target.checked)}
+                />
+                Matches Only
+              </label>
+            )}
+          </div>
         </div>
         <input
           value={query}
           onChange={e => setQuery(e.target.value)}
-          placeholder="Filter matching library cards by name or type..."
+          placeholder="Filter library cards by name, type, or text..."
           autoFocus
         />
-        <div className="modal-body">
-          {candidates.length === 0 ? (
-            <p style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'center' }}>
-              No matching cards found in library.
+        <div className="modal-body" style={{ maxHeight: '58vh', overflowY: 'auto' }}>
+          <div className="tutor-section-label is-eligible">
+            ✅ Legal Matches ({eligibleCards.length}) — Click to put into {destLabel}
+          </div>
+          {eligibleCards.length === 0 ? (
+            <p style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'center', margin: '8px 0 12px' }}>
+              No legal matching cards{query.trim() ? ' match your filter' : isTopN ? ' in the looked-at cards' : ' remaining in library'}.
             </p>
           ) : (
-            candidates.map(c => (
-              <div
-                key={c.id}
-                className="lobby-row"
-                style={{ justifyContent: 'space-between', padding: '6px 10px', background: '#0b1220', borderRadius: 8 }}
-                onMouseEnter={() => onInspect(c)}
-              >
-                <div>
-                  <strong>{c.name}</strong>{' '}
-                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>
-                    {c.manaCost} &bull; {c.typeLine}
-                  </span>
-                </div>
-                <button type="button" className="success" onClick={() => pick(c.id)}>
-                  Put to {prompt.destination === 'battlefield' ? 'Battlefield' : 'Hand'}
-                </button>
+            <div className="zone-card-grid">
+              {eligibleCards.map(c => {
+                const img = getDisplayCardImg(c);
+                return (
+                  <div
+                    key={c.id}
+                    className="zone-card-item is-castable"
+                    style={{ cursor: 'pointer' }}
+                    onMouseEnter={() => onInspect(c)}
+                    onClick={() => pick(c.id)}
+                  >
+                    <div className="zone-card-art-wrap">
+                      {img ? (
+                        <img src={img} alt={c.name} loading="lazy" />
+                      ) : (
+                        <div className="zone-card-fallback">
+                          <strong>{c.name}</strong>
+                          <span>{c.manaCost}</span>
+                          <span>{c.typeLine}</span>
+                        </div>
+                      )}
+                      <span className="zone-card-pos" style={{ borderColor: 'rgba(52, 211, 153, 0.8)', color: '#a7f3d0' }}>
+                        ✓ Legal
+                      </span>
+                    </div>
+                    <div className="zone-card-name" title={`${c.name} — ${c.typeLine}`}>{c.name}</div>
+                    <div className="zone-card-actions">
+                      <button
+                        type="button"
+                        className="success"
+                        onClick={e => {
+                          e.stopPropagation();
+                          pick(c.id);
+                        }}
+                      >
+                        Put to {prompt.destination === 'battlefield' ? 'Battlefield' : 'Hand'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {!matchesOnly && otherCards.length > 0 && (
+            <>
+              <div className="tutor-section-label">
+                📚 {isTopN ? `Other Looked-At Cards (${otherCards.length} — Rest go to Bottom)` : `Other Cards in Library (${otherCards.length} — View Only)`}
               </div>
-            ))
+              <div className="zone-card-grid">
+                {otherCards.map(c => {
+                  const img = getDisplayCardImg(c);
+                  return (
+                    <div
+                      key={c.id}
+                      className="zone-card-item is-view-only"
+                      onMouseEnter={() => onInspect(c)}
+                    >
+                      <div className="zone-card-art-wrap">
+                        {img ? (
+                          <img src={img} alt={c.name} loading="lazy" />
+                        ) : (
+                          <div className="zone-card-fallback">
+                            <strong>{c.name}</strong>
+                            <span>{c.manaCost}</span>
+                            <span>{c.typeLine}</span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="zone-card-name" title={`${c.name} — ${c.typeLine}`}>{c.name}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
           )}
         </div>
         <div className="modal-foot">
           <button type="button" onClick={() => pick('NONE')}>
-            Fail to Find (Shuffle)
+            {isTopN ? 'Decline (Put All on Bottom)' : 'Fail to Find (Shuffle)'}
           </button>
         </div>
       </div>

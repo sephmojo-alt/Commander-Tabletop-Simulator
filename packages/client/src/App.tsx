@@ -28,7 +28,6 @@ import {
   ChoicePromptModal,
   DeckbuilderModal,
   HandChoiceModal,
-  LayersModal,
   MatchControlModal,
   ModalSpellPickerModal,
   OpeningHandModal,
@@ -154,7 +153,7 @@ export const App: React.FC = () => {
     const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 360));
     setCtxMenu({ ...payload, x, y });
   };
-  const [modal, setModal] = useState<null | { kind: 'layers' | 'deck' | 'sandbox' | 'bug' | 'token' | 'match'; card?: CardObject } | { kind: 'zones'; seatIdx: number; tab: ZoneId }>(null);
+  const [modal, setModal] = useState<null | { kind: 'deck' | 'sandbox' | 'bug' | 'token' | 'match'; card?: CardObject } | { kind: 'zones'; seatIdx: number; tab: ZoneId }>(null);
   const [dismissedMatchKey, setDismissedMatchKey] = useState<string | null>(null);
   const [startingMatch, setStartingMatch] = useState(false);
   const [pendingCast, setPendingCast] = useState<{ card: CardObject; targets: TargetRef[]; chosenModeIdx?: number } | null>(null);
@@ -335,27 +334,34 @@ export const App: React.FC = () => {
         else ctrl.dispatch({ type: 'REQUEST_ROLLBACK', seatIdx: ctrl.activeControlSeat, targetSeq: Math.max(0, state.seq - 1), reason: 'Undo last step' });
         return;
       }
+      const strictBlocked =
+        state.rulesMode === 'STRICT' &&
+        (state.match.status !== 'IN_GAME' ||
+          state.priority.holderSeat !== ctrl.activeControlSeat ||
+          state.prompts.some(p => 'seatIdx' in p && p.seatIdx === ctrl.activeControlSeat) ||
+          state.triggerQueue.some(tr => tr.controllerSeat === ctrl.activeControlSeat));
       if (e.key === 'F2') {
         e.preventDefault();
-        ctrl.dispatch({ type: 'PASS_PRIORITY', seatIdx: ctrl.activeControlSeat });
+        if (!strictBlocked) ctrl.dispatch({ type: 'PASS_PRIORITY', seatIdx: ctrl.activeControlSeat });
       } else if (e.key === 'F6') {
         e.preventDefault();
         ctrl.dispatch({ type: 'TOGGLE_YIELD_TURN', seatIdx: ctrl.activeControlSeat });
       } else if (e.key === ' ' && tag !== 'BUTTON') {
         e.preventDefault();
         if (state.stack.length > 0) {
-          if (state.rulesMode === 'STRICT') ctrl.dispatch({ type: 'PASS_PRIORITY', seatIdx: ctrl.activeControlSeat });
-          else ctrl.dispatch({ type: 'RESOLVE_TOP_STACK', seatIdx: ctrl.activeControlSeat });
-        } else {
+          if (state.rulesMode === 'STRICT') {
+            if (!strictBlocked) ctrl.dispatch({ type: 'PASS_PRIORITY', seatIdx: ctrl.activeControlSeat });
+          } else {
+            ctrl.dispatch({ type: 'RESOLVE_TOP_STACK', seatIdx: ctrl.activeControlSeat });
+          }
+        } else if (!strictBlocked) {
           ctrl.dispatch({ type: 'ADVANCE_STEP', seatIdx: ctrl.activeControlSeat });
         }
       } else if (e.key === ']') {
         e.preventDefault();
         setRailOpen(v => !v);
-      } else if (e.key.toLowerCase() === 'd') {
+      } else if (e.key.toLowerCase() === 'd' && state.rulesMode !== 'STRICT') {
         ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: ctrl.activeControlSeat, count: 1 });
-      } else if (e.key.toLowerCase() === 'l') {
-        setModal({ kind: 'layers' });
       } else if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         toggleFullscreen();
@@ -435,7 +441,14 @@ export const App: React.FC = () => {
   const activeSeatObj = state.players[ctrl.activeControlSeat] || state.players[0];
   const handCards = activeSeatObj.zones.hand.map(id => state.cards[id]).filter(Boolean);
   const rules = FORMAT_RULES[state.format];
-  const activeLayersCount = state.derived.activeEffects.filter(e => e.enabled).length;
+  const isStrict = state.rulesMode === 'STRICT';
+  const isInGame = state.match.status === 'IN_GAME';
+  const hasPriority = state.priority.holderSeat === ctrl.activeControlSeat;
+  const hasOwnPrompt = state.prompts.some(p => 'seatIdx' in p && p.seatIdx === ctrl.activeControlSeat);
+  const hasQueuedTriggers = state.triggerQueue.some(tr => tr.controllerSeat === ctrl.activeControlSeat);
+  const canNavigatePrio = !isStrict || (isInGame && hasPriority && !hasOwnPrompt && !hasQueuedTriggers);
+  const canAdvanceStep = !isStrict || (canNavigatePrio && state.stack.length === 0);
+  const canPassTurn = !isStrict || (canAdvanceStep && state.activeSeat === ctrl.activeControlSeat);
   const isYielded = state.priority.yieldedUntilEotSeats.includes(ctrl.activeControlSeat);
   const hasCombat = Object.keys(state.combat.attackers).length > 0;
 
@@ -778,6 +791,7 @@ export const App: React.FC = () => {
   const handleDropOnZone = (dragged: DraggedCardInfo, targetSeat: number, zone: ZoneId) => {
     setDraggingCard(null);
     setDropHoverKey(null);
+    if (state.rulesMode === 'STRICT') return;
     if (dragged.seatIdx !== targetSeat) return;
     if (dragged.fromZone === zone) return;
     ctrl.dispatch({
@@ -792,6 +806,7 @@ export const App: React.FC = () => {
   const handleDropOnHand = (dragged: DraggedCardInfo) => {
     setDraggingCard(null);
     setDropHoverKey(null);
+    if (state.rulesMode === 'STRICT') return;
     if (dragged.fromZone === 'hand') return;
     ctrl.dispatch({
       type: 'MOVE_CARD',
@@ -1036,11 +1051,10 @@ export const App: React.FC = () => {
           >
             ↩ {ctrl.mode === 'LOCAL' ? 'Undo' : 'Request Rollback'}
           </button>
-          <button type="button" className={activeLayersCount > 0 ? 'active-pill' : ''} onClick={() => setModal({ kind: 'layers' })}>
-            ✨ Layers ({activeLayersCount})
-          </button>
           <button type="button" onClick={() => setModal({ kind: 'deck' })}>📚 Deckbuilder</button>
-          <button type="button" onClick={() => setModal({ kind: 'sandbox' })}>🧪 Sandbox</button>
+          {!isStrict && (
+            <button type="button" onClick={() => setModal({ kind: 'sandbox' })}>🧪 Sandbox</button>
+          )}
           <button type="button" onClick={() => setModal({ kind: 'bug', card: inspectedCard || undefined })}>🐛 Report Bug</button>
           <button type="button" className={railOpen ? 'active-pill' : ''} onClick={() => setRailOpen(v => !v)}>
             ◫ Rail
@@ -1250,13 +1264,29 @@ export const App: React.FC = () => {
                     key={st}
                     type="button"
                     className={`phase-btn ${state.step === st ? 'is-current' : ''} ${isCombat ? 'is-combat' : ''}`}
-                    title={`${st} (Right-click to toggle priority stop)`}
+                    title={
+                      isStrict
+                        ? `${st} (Click to toggle stop on your turn · Right-click for stop options)`
+                        : `${st} (Click to advance step · Right-click to toggle priority stop)`
+                    }
                     onContextMenu={e => {
                       e.preventDefault();
                       e.stopPropagation();
                       openCtxAt(e, { kind: 'step', step: st });
                     }}
-                    onClick={() => ctrl.dispatch({ type: 'ADVANCE_STEP', seatIdx: ctrl.activeControlSeat })}
+                    onClick={() => {
+                      if (isStrict) {
+                        ctrl.dispatch({
+                          type: 'SET_STEP_STOP',
+                          seatIdx: ctrl.activeControlSeat,
+                          step: st,
+                          ownTurn: !Boolean(stop?.ownTurn),
+                          oppTurn: Boolean(stop?.oppTurn)
+                        });
+                      } else {
+                        ctrl.dispatch({ type: 'ADVANCE_STEP', seatIdx: ctrl.activeControlSeat });
+                      }
+                    }}
                   >
                     {STEP_SHORT[st]}
                     <span className={`stop-dot ${hasStop ? 'on' : ''}`} />
@@ -1285,7 +1315,13 @@ export const App: React.FC = () => {
                   💥 Damage
                 </button>
               )}
-              <button type="button" className="active-pill" onClick={() => ctrl.dispatch({ type: 'PASS_PRIORITY', seatIdx: ctrl.activeControlSeat })}>
+              <button
+                type="button"
+                className="active-pill"
+                disabled={!canNavigatePrio}
+                title={canNavigatePrio ? 'Pass priority (F2)' : 'Waiting for opponent priority or active prompt'}
+                onClick={() => ctrl.dispatch({ type: 'PASS_PRIORITY', seatIdx: ctrl.activeControlSeat })}
+              >
                 OK (F2)
               </button>
               <button
@@ -1303,10 +1339,22 @@ export const App: React.FC = () => {
               >
                 {isYielded ? 'F6 ✓' : 'F6'}
               </button>
-              <button type="button" className="primary" onClick={() => ctrl.dispatch({ type: 'ADVANCE_STEP', seatIdx: ctrl.activeControlSeat })}>
+              <button
+                type="button"
+                className="primary"
+                disabled={!canAdvanceStep}
+                title={canAdvanceStep ? 'Advance to next step' : 'Cannot advance step while stack is non-empty or without priority'}
+                onClick={() => ctrl.dispatch({ type: 'ADVANCE_STEP', seatIdx: ctrl.activeControlSeat })}
+              >
                 Step &rarr;
               </button>
-              <button type="button" className="success" onClick={() => ctrl.dispatch({ type: 'PASS_TURN', seatIdx: ctrl.activeControlSeat })}>
+              <button
+                type="button"
+                className="success"
+                disabled={!canPassTurn}
+                title={canPassTurn ? 'Pass turn to next player' : 'Can only pass turn on your turn with priority and an empty stack'}
+                onClick={() => ctrl.dispatch({ type: 'PASS_TURN', seatIdx: ctrl.activeControlSeat })}
+              >
                 Pass &rarr;
               </button>
             </div>
@@ -1327,26 +1375,20 @@ export const App: React.FC = () => {
                     S{p.seatIdx + 1}
                   </button>
                 ))}
-                <button type="button" className="primary" onClick={() => ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: ctrl.activeControlSeat, count: 1 })}>
-                  Draw (D)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => ctrl.dispatch({ type: 'START_OPENING_HAND', seatIdx: ctrl.activeControlSeat })}
-                  title="Shuffle hand into library, draw 7, and run format-aware London Mulligan"
-                >
-                  🎴 Opening Hand
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setModal({ kind: 'token' })}
-                  title="Search any official Scryfall token or create custom tokens (unlimited quantity)"
-                >
-                  + Token
-                </button>
-                <button type="button" onClick={() => setModal({ kind: 'zones', seatIdx: ctrl.activeControlSeat, tab: 'library' })}>
-                  Search Zones
-                </button>
+                {!isStrict && (
+                  <>
+                    <button type="button" className="primary" onClick={() => ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: ctrl.activeControlSeat, count: 1 })}>
+                      Draw (D)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModal({ kind: 'token' })}
+                      title="Search any official Scryfall token or create custom tokens (unlimited quantity)"
+                    >
+                      + Token
+                    </button>
+                  </>
+                )}
               </div>
               <div className="topbar-group">
                 <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>Click or drag cards to play, target, equip, attack, or move zones</span>
@@ -1752,30 +1794,38 @@ export const App: React.FC = () => {
                     <button type="button" onClick={() => { handleHandCardClick(liveCard); setCtxMenu(null); }}>
                       ✨ Cast / Play (Auto-Tap)
                     </button>
-                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'CAST_SPELL', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, payMana: false }); setCtxMenu(null); }}>
-                      📚 Cast Free to Stack
+                    {!isStrict && (
+                      <>
+                        <button type="button" onClick={() => { ctrl.dispatch({ type: 'CAST_SPELL', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, payMana: false }); setCtxMenu(null); }}>
+                          📚 Cast Free to Stack
+                        </button>
+                        <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, toZone: 'battlefield' }); setCtxMenu(null); }}>
+                          ⬇️ Put Direct to Battlefield
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+                {!isStrict && (
+                  <>
+                    <div className="ctx-sep" />
+                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, toZone: 'graveyard' }); setCtxMenu(null); }}>
+                      ☠️ Move to Graveyard
                     </button>
-                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, toZone: 'battlefield' }); setCtxMenu(null); }}>
-                      ⬇️ Put Direct to Battlefield
+                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, toZone: 'exile' }); setCtxMenu(null); }}>
+                      🚫 Move to Exile
+                    </button>
+                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, toZone: 'hand' }); setCtxMenu(null); }}>
+                      ✋ Return to Hand
+                    </button>
+                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, toZone: 'library', position: 'top' }); setCtxMenu(null); }}>
+                      ⬆️ Put on Top of Library
+                    </button>
+                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, toZone: 'library', position: 'bottom' }); setCtxMenu(null); }}>
+                      ⬇️ Put on Bottom of Library
                     </button>
                   </>
                 )}
-                <div className="ctx-sep" />
-                <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, toZone: 'graveyard' }); setCtxMenu(null); }}>
-                  ☠️ Move to Graveyard
-                </button>
-                <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, toZone: 'exile' }); setCtxMenu(null); }}>
-                  🚫 Move to Exile
-                </button>
-                <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, toZone: 'hand' }); setCtxMenu(null); }}>
-                  ✋ Return to Hand
-                </button>
-                <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, toZone: 'library', position: 'top' }); setCtxMenu(null); }}>
-                  ⬆️ Put on Top of Library
-                </button>
-                <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, toZone: 'library', position: 'bottom' }); setCtxMenu(null); }}>
-                  ⬇️ Put on Bottom of Library
-                </button>
                 <div className="ctx-sep" />
                 <button type="button" onClick={() => { setModal({ kind: 'bug', card: liveCard }); setCtxMenu(null); }}>
                   🐛 Flag Card Interaction
@@ -1811,52 +1861,54 @@ export const App: React.FC = () => {
               <>
                 <div className="ctx-menu-title">{p.name} &mdash; {zoneLabel} ({p.zones[ctxMenu.zone].length})</div>
                 {ctxMenu.zone === 'library' && (
-                  <>
-                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'START_OPENING_HAND', seatIdx: ctxMenu.seatIdx, targetSeat: ctxMenu.seatIdx }); setCtxMenu(null); }}>
-                      🎴 New Opening Hand (Mulligan)
+                  isStrict ? (
+                    <button type="button" disabled>
+                      🔒 Library is Hidden (Use a Search/Scry Effect)
                     </button>
-                    <div className="ctx-sep" />
-                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: ctxMenu.seatIdx, count: 1 }); setCtxMenu(null); }}>
-                      🃏 Draw 1 Card
-                    </button>
-                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: ctxMenu.seatIdx, count: 3 }); setCtxMenu(null); }}>
-                      🃏 Draw 3 Cards
-                    </button>
-                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: ctxMenu.seatIdx, count: 7 }); setCtxMenu(null); }}>
-                      🃏 Draw 7 Cards
-                    </button>
-                    <div className="ctx-sep" />
-                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'MANUAL_SCRY_SURVEIL', seatIdx: ctxMenu.seatIdx, mode: 'scry', count: 1 }); setCtxMenu(null); }}>
-                      🔮 Scry 1
-                    </button>
-                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'MANUAL_SCRY_SURVEIL', seatIdx: ctxMenu.seatIdx, mode: 'scry', count: 2 }); setCtxMenu(null); }}>
-                      🔮 Scry 2
-                    </button>
-                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'MANUAL_SCRY_SURVEIL', seatIdx: ctxMenu.seatIdx, mode: 'surveil', count: 1 }); setCtxMenu(null); }}>
-                      👁️ Surveil 1
-                    </button>
-                    <div className="ctx-sep" />
-                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'MILL_CARDS', seatIdx: ctxMenu.seatIdx, targetSeat: ctxMenu.seatIdx, count: 1 }); setCtxMenu(null); }}>
-                      ☠️ Mill 1
-                    </button>
-                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'MILL_CARDS', seatIdx: ctxMenu.seatIdx, targetSeat: ctxMenu.seatIdx, count: 3 }); setCtxMenu(null); }}>
-                      ☠️ Mill 3
-                    </button>
-                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'SHUFFLE_LIBRARY', seatIdx: ctxMenu.seatIdx, targetSeat: ctxMenu.seatIdx }); setCtxMenu(null); }}>
-                      🔀 Shuffle Library
-                    </button>
-                    <div className="ctx-sep" />
-                    <button type="button" onClick={() => { setModal({ kind: 'zones', seatIdx: ctxMenu.seatIdx, tab: 'library' }); setCtxMenu(null); }}>
-                      🔍 Search / View Library
-                    </button>
-                  </>
+                  ) : (
+                    <>
+                      <button type="button" onClick={() => { ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: ctxMenu.seatIdx, count: 1 }); setCtxMenu(null); }}>
+                        🃏 Draw 1 Card
+                      </button>
+                      <button type="button" onClick={() => { ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: ctxMenu.seatIdx, count: 3 }); setCtxMenu(null); }}>
+                        🃏 Draw 3 Cards
+                      </button>
+                      <button type="button" onClick={() => { ctrl.dispatch({ type: 'DRAW_CARD', seatIdx: ctxMenu.seatIdx, count: 7 }); setCtxMenu(null); }}>
+                        🃏 Draw 7 Cards
+                      </button>
+                      <div className="ctx-sep" />
+                      <button type="button" onClick={() => { ctrl.dispatch({ type: 'MANUAL_SCRY_SURVEIL', seatIdx: ctxMenu.seatIdx, mode: 'scry', count: 1 }); setCtxMenu(null); }}>
+                        🔮 Scry 1
+                      </button>
+                      <button type="button" onClick={() => { ctrl.dispatch({ type: 'MANUAL_SCRY_SURVEIL', seatIdx: ctxMenu.seatIdx, mode: 'scry', count: 2 }); setCtxMenu(null); }}>
+                        🔮 Scry 2
+                      </button>
+                      <button type="button" onClick={() => { ctrl.dispatch({ type: 'MANUAL_SCRY_SURVEIL', seatIdx: ctxMenu.seatIdx, mode: 'surveil', count: 1 }); setCtxMenu(null); }}>
+                        👁️ Surveil 1
+                      </button>
+                      <div className="ctx-sep" />
+                      <button type="button" onClick={() => { ctrl.dispatch({ type: 'MILL_CARDS', seatIdx: ctxMenu.seatIdx, targetSeat: ctxMenu.seatIdx, count: 1 }); setCtxMenu(null); }}>
+                        ☠️ Mill 1
+                      </button>
+                      <button type="button" onClick={() => { ctrl.dispatch({ type: 'MILL_CARDS', seatIdx: ctxMenu.seatIdx, targetSeat: ctxMenu.seatIdx, count: 3 }); setCtxMenu(null); }}>
+                        ☠️ Mill 3
+                      </button>
+                      <button type="button" onClick={() => { ctrl.dispatch({ type: 'SHUFFLE_LIBRARY', seatIdx: ctxMenu.seatIdx, targetSeat: ctxMenu.seatIdx }); setCtxMenu(null); }}>
+                        🔀 Shuffle Library
+                      </button>
+                      <div className="ctx-sep" />
+                      <button type="button" onClick={() => { setModal({ kind: 'zones', seatIdx: ctxMenu.seatIdx, tab: 'library' }); setCtxMenu(null); }}>
+                        🔍 Search / View Library
+                      </button>
+                    </>
+                  )
                 )}
                 {ctxMenu.zone === 'graveyard' && (
                   <>
                     <button type="button" onClick={() => { setModal({ kind: 'zones', seatIdx: ctxMenu.seatIdx, tab: 'graveyard' }); setCtxMenu(null); }}>
                       📂 Open Graveyard
                     </button>
-                    {topCard && (
+                    {!isStrict && topCard && (
                       <>
                         <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: topCard.id, toZone: 'hand' }); setCtxMenu(null); }}>
                           ✋ Return {topCard.name} to Hand
@@ -1866,7 +1918,7 @@ export const App: React.FC = () => {
                         </button>
                       </>
                     )}
-                    {p.zones.graveyard.length > 0 && (
+                    {!isStrict && p.zones.graveyard.length > 0 && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1884,7 +1936,7 @@ export const App: React.FC = () => {
                     <button type="button" onClick={() => { setModal({ kind: 'zones', seatIdx: ctxMenu.seatIdx, tab: 'exile' }); setCtxMenu(null); }}>
                       📂 Open Exile Zone
                     </button>
-                    {topCard && (
+                    {!isStrict && topCard && (
                       <button type="button" onClick={() => { ctrl.dispatch({ type: 'MOVE_CARD', seatIdx: ctxMenu.seatIdx, cardId: topCard.id, toZone: 'hand' }); setCtxMenu(null); }}>
                         ✋ Return {topCard.name} to Hand
                       </button>
@@ -2044,7 +2096,41 @@ export const App: React.FC = () => {
           })()}
 
           {ctxMenu.kind === 'table' && (() => {
-            const targetSeat = state.rulesMode === 'STRICT' ? ctrl.activeControlSeat : ctxMenu.seatIdx;
+            const targetSeat = isStrict ? ctrl.activeControlSeat : ctxMenu.seatIdx;
+            if (isStrict) {
+              return (
+                <>
+                  <div className="ctx-menu-title">Table Actions (S{targetSeat + 1})</div>
+                  <button
+                    type="button"
+                    disabled={!canNavigatePrio}
+                    onClick={() => { ctrl.dispatch({ type: 'PASS_PRIORITY', seatIdx: ctrl.activeControlSeat }); setCtxMenu(null); }}
+                  >
+                    ✅ Pass Priority (F2)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { ctrl.dispatch({ type: 'TOGGLE_HOLD_PRIORITY', seatIdx: ctrl.activeControlSeat }); setCtxMenu(null); }}
+                  >
+                    {state.priority.holdPrioritySeats.includes(ctrl.activeControlSeat) ? '✋ Release Hold Priority' : '✋ Hold Priority'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { ctrl.dispatch({ type: 'TOGGLE_YIELD_TURN', seatIdx: ctrl.activeControlSeat }); setCtxMenu(null); }}
+                  >
+                    {isYielded ? '⏭️ Cancel Yield Turn (F6)' : '⏭️ Yield Until End of Turn (F6)'}
+                  </button>
+                  <div className="ctx-sep" />
+                  <button
+                    type="button"
+                    disabled={!canPassTurn}
+                    onClick={() => { ctrl.dispatch({ type: 'PASS_TURN', seatIdx: ctrl.activeControlSeat }); setCtxMenu(null); }}
+                  >
+                    ➡️ Pass Turn
+                  </button>
+                </>
+              );
+            }
             return (
             <>
               <div className="ctx-menu-title">Table Actions (S{targetSeat + 1})</div>
@@ -2077,13 +2163,8 @@ export const App: React.FC = () => {
                 🍎 Create Food Token
               </button>
               <div className="ctx-sep" />
-              {state.rulesMode !== 'STRICT' && (
-                <button type="button" onClick={() => { setModal({ kind: 'sandbox' }); setCtxMenu(null); }}>
-                  🧪 Spawn Any Card (Sandbox)
-                </button>
-              )}
-              <button type="button" onClick={() => { setModal({ kind: 'layers' }); setCtxMenu(null); }}>
-                ✨ Layers &amp; Continuous Effects (L)
+              <button type="button" onClick={() => { setModal({ kind: 'sandbox' }); setCtxMenu(null); }}>
+                🧪 Spawn Any Card (Sandbox)
               </button>
               <button type="button" onClick={() => { ctrl.dispatch({ type: 'PASS_TURN', seatIdx: ctrl.activeControlSeat }); setCtxMenu(null); }}>
                 ➡️ Pass Turn
@@ -2095,9 +2176,6 @@ export const App: React.FC = () => {
       )}
 
       {/* Modals */}
-      {modal?.kind === 'layers' && (
-        <LayersModal state={state} seatIdx={ctrl.activeControlSeat} onDispatch={ctrl.dispatch} onClose={() => setModal(null)} />
-      )}
       {modal?.kind === 'zones' && (
         <ZoneDrawerModal state={state} seatIdx={modal.seatIdx} viewerSeat={ctrl.activeControlSeat} initialZone={modal.tab} onDispatch={ctrl.dispatch} onInspect={setInspectedCard} onClose={() => setModal(null)} />
       )}

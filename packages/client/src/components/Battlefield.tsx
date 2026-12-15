@@ -439,22 +439,61 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                 {isTurn && <span className="badge live">TURN</span>}
                 {hasPrio && <span className="badge accent">PRIO</span>}
                 {player.lost && <span className="badge warn">LOST</span>}
-                {(player.counters.poison || 0) > 0 && <span className="badge warn" title="Poison Counters (10+ loses the game)">☣️ {player.counters.poison}</span>}
-                {(player.counters.energy || 0) > 0 && <span className="badge accent" title="Energy Counters ({E})">⚡ {player.counters.energy}</span>}
-                {(player.counters.experience || 0) > 0 && <span className="badge accent" title="Experience Counters">⭐ Exp {player.counters.experience}</span>}
-                {(player.counters.rad || 0) > 0 && <span className="badge warn" title="Rad Counters">☢️ Rad {player.counters.rad}</span>}
+              </div>
+
+              <div className="player-counter-bar" aria-label={`${player.name} counters`}>
+                {([
+                  { key: 'energy', icon: '⚡', label: 'Energy', cls: 'is-energy', tip: 'Energy Counters ({E})' },
+                  { key: 'poison', icon: '☣️', label: 'Poison', cls: 'is-poison', tip: 'Poison Counters (10+ loses the game)' },
+                  { key: 'experience', icon: '⭐', label: 'Exp', cls: 'is-exp', tip: 'Experience Counters' },
+                  { key: 'rad', icon: '☢️', label: 'Rad', cls: 'is-rad', tip: 'Rad Counters' }
+                ] as const).map(c => {
+                  const val = player.counters[c.key] || 0;
+                  const canEdit = state.rulesMode !== 'STRICT';
+                  return (
+                    <span
+                      key={c.key}
+                      className={`player-counter-pill ${c.cls} ${val > 0 ? 'is-nonzero' : 'is-zero'} ${canEdit ? 'is-editable' : ''}`}
+                      title={canEdit ? `${c.tip}: ${val} (Click +1 · Right-click -1)` : `${c.tip}: ${val}`}
+                      onClick={e => {
+                        if (!canEdit) return;
+                        e.stopPropagation();
+                        onDispatch({ type: 'ADD_PLAYER_COUNTERS', seatIdx: primarySeat, targetSeat: player.seatIdx, counterType: c.key, amount: 1 });
+                      }}
+                      onContextMenu={e => {
+                        if (!canEdit) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (val > 0) {
+                          onDispatch({ type: 'ADD_PLAYER_COUNTERS', seatIdx: primarySeat, targetSeat: player.seatIdx, counterType: c.key, amount: -1 });
+                        }
+                      }}
+                    >
+                      <span className="pc-icon">{c.icon}</span>
+                      <span className="pc-label">{c.label}</span>
+                      <strong className="pc-val">{val}</strong>
+                    </span>
+                  );
+                })}
                 {Object.entries(player.counters)
                   .filter(([k, v]) => v > 0 && !['poison', 'energy', 'experience', 'rad'].includes(k))
                   .map(([k, v]) => (
-                    <span key={k} className="badge" title={`${k} counters`}>
-                      {k}: {v}
+                    <span key={k} className="player-counter-pill is-nonzero" title={`${k} counters: ${v}`}>
+                      <span className="pc-label">{k}</span>
+                      <strong className="pc-val">{v}</strong>
                     </span>
                   ))}
-                {cmdDmgTotal > 0 && <span className="badge warn">⚔️ Cmd: {cmdDmgTotal}</span>}
+                {cmdDmgTotal > 0 && (
+                  <span className="player-counter-pill is-poison is-nonzero" title={`Total Commander Combat Damage Taken: ${cmdDmgTotal}`}>
+                    <span className="pc-icon">⚔️</span>
+                    <span className="pc-label">Cmd</span>
+                    <strong className="pc-val">{cmdDmgTotal}</strong>
+                  </span>
+                )}
               </div>
 
               <div className="life-controls">
-                {(!state.rulesMode || state.rulesMode !== 'STRICT' || isPrimary) ? (
+                {state.rulesMode !== 'STRICT' ? (
                   <>
                     <button type="button" onClick={() => onDispatch({ type: 'ADJUST_LIFE', seatIdx: primarySeat, targetSeat: player.seatIdx, delta: -5 })}>-5</button>
                     <button type="button" onClick={() => onDispatch({ type: 'ADJUST_LIFE', seatIdx: primarySeat, targetSeat: player.seatIdx, delta: -1 })}>-</button>
@@ -463,7 +502,7 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                     <button type="button" onClick={() => onDispatch({ type: 'ADJUST_LIFE', seatIdx: primarySeat, targetSeat: player.seatIdx, delta: 5 })}>+5</button>
                   </>
                 ) : (
-                  <span className="life-val" title="Opponent life total (enforced by rules)">{player.life}</span>
+                  <span className="life-val" title="Life total (enforced by rules)">❤️ {player.life}</span>
                 )}
               </div>
 
@@ -491,7 +530,7 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
               <div className="seat-zones-col">
                 {([...(showCommandPile ? (['command'] as const) : []), 'library', 'graveyard', 'exile'] as const).map(zoneId => {
                   const zoneKey = `zone_${player.seatIdx}_${zoneId}`;
-                  const isOwnDrop = Boolean(draggingCard && draggingCard.seatIdx === player.seatIdx);
+                  const isOwnDrop = Boolean(draggingCard && draggingCard.seatIdx === player.seatIdx && state.rulesMode !== 'STRICT');
                   const bgCard =
                     zoneId === 'graveyard' ? topGyCard :
                     zoneId === 'exile' ? topExileCard :
@@ -504,9 +543,9 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                     zoneId === 'command'
                       ? (player.commanderTax > 0 ? `${player.zones.command.length} (+${player.commanderTax})` : String(player.zones.command.length))
                       : String(player.zones[zoneId].length);
-                  const isHiddenOppLib = !isPrimary && zoneId === 'library' && state.rulesMode === 'STRICT';
-                  const tooltip = isHiddenOppLib
-                    ? `Opponent's Library (${player.zones.library.length} cards — Hidden)`
+                  const isHiddenLib = zoneId === 'library' && state.rulesMode === 'STRICT';
+                  const tooltip = isHiddenLib
+                    ? `${isPrimary ? 'Your' : `${player.name}'s`} Library (${player.zones.library.length} cards — Hidden in Strict mode)`
                     : !isPrimary && state.rulesMode === 'STRICT'
                     ? `Click to inspect ${player.name}'s ${title} (Read-Only)`
                     : zoneId === 'command'
@@ -522,9 +561,9 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                       key={zoneId}
                       type="button"
                       className={`zone-pile is-${zoneId} ${isOwnDrop ? 'is-drop-ready' : ''} ${dropHoverKey === zoneKey ? 'is-drop-over' : ''}`}
-                      style={isHiddenOppLib ? { cursor: 'default', opacity: 0.9 } : undefined}
+                      style={isHiddenLib ? { cursor: 'default', opacity: 0.9 } : undefined}
                       onClick={() => {
-                        if (isHiddenOppLib) return;
+                        if (isHiddenLib) return;
                         if (zoneId === 'library' && isPrimary) {
                           onDispatch({ type: 'DRAW_CARD', seatIdx: player.seatIdx, count: 1 });
                           return;
