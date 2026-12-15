@@ -266,7 +266,7 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
       const isFlash = dsl.keywords.includes('Flash');
       if (!isInstant && !isFlash) continue;
 
-      if (isInstant && dsl.spellEffects?.some(e => e.kind === 'DEAL_DAMAGE' || e.kind === 'DESTROY' || e.kind === 'EXILE' || e.kind === 'BOUNCE') && dsl.targetRequirement) {
+      if (isInstant && dsl.spellEffects?.some(e => e.kind === 'DEAL_DAMAGE' || e.kind === 'PAY_ENERGY_DAMAGE' || e.kind === 'DESTROY' || e.kind === 'EXILE' || e.kind === 'BOUNCE') && dsl.targetRequirement) {
         const { targets } = getLegalTargetsForCard(state, seatIdx, cid);
         const atkTarget = targets.find(t => t.kind === 'card' && t.id && Boolean(state.combat.attackers[t.id]));
         const oppCreature = targets.find(t => t.kind === 'card' && t.seatIdx !== seatIdx);
@@ -357,7 +357,7 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
 
       if (!dsl.spellEffects?.length) continue;
 
-      const isRemovalOrBurn = dsl.spellEffects.some(e => e.kind === 'DEAL_DAMAGE' || e.kind === 'DESTROY' || e.kind === 'EXILE' || e.kind === 'BOUNCE');
+      const isRemovalOrBurn = dsl.spellEffects.some(e => e.kind === 'DEAL_DAMAGE' || e.kind === 'PAY_ENERGY_DAMAGE' || e.kind === 'DESTROY' || e.kind === 'EXILE' || e.kind === 'BOUNCE');
       if (isRemovalOrBurn && dsl.targetRequirement) {
         const { targets } = getLegalTargetsForCard(state, seatIdx, cid);
         // Prefer opponent's highest-power creature first, then lowest-life opponent

@@ -832,8 +832,15 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
 function advanceToNextStep(state: GameState, events: ReduceResult['events']): void {
   const curIdx = TURN_STEPS.indexOf(state.step);
   if (curIdx === -1 || curIdx >= TURN_STEPS.length - 1) {
-    // Advance to next player's turn!
-    const nextSeat = getNextAliveSeat(state, state.activeSeat);
+    // Advance to next player's turn (consuming queued Extra Turns first — CR 500.7!)
+    let nextSeat: number;
+    if (state.extraTurnsQueue && state.extraTurnsQueue.length > 0) {
+      const popped = state.extraTurnsQueue.pop()!;
+      nextSeat = !state.players[popped]?.lost ? popped : getNextAliveSeat(state, state.activeSeat);
+      appendLog(state, nextSeat, 'system', `${state.players[nextSeat]?.name || `Seat ${nextSeat + 1}`} begins an extra turn!`);
+    } else {
+      nextSeat = getNextAliveSeat(state, state.activeSeat);
+    }
     if (shouldIncrementTurnNumber(state, nextSeat)) state.turnNumber += 1;
     state.activeSeat = nextSeat;
     enterStep(state, 'UNTAP', events);
@@ -1117,9 +1124,22 @@ function executeEffectListInternal(
 
       case 'DEAL_DAMAGE': {
         const amt = eff.amount || 0;
-        if (amt <= 0) break;
+        if (amt <= 0 && !eff.amountExpr) break;
         const srcCard = item.cardId ? state.cards[item.cardId] : item.sourceCardId ? state.cards[item.sourceCardId] : undefined;
-        if (eff.target === 'all_creatures') {
+        if (eff.target === 'self') {
+          applyNonCombatDamageInternal(state, ctrlSeat, 'player', ctrlSeat, undefined, amt, events, srcCard);
+        } else if (eff.target === 'each_player' && eff.amountExpr === 'nonbasic_lands_controlled') {
+          for (const p of state.players) {
+            if (p.lost) continue;
+            const nonBasics = p.zones.battlefield.filter(cid => {
+              const d = state.derived.byCardId[cid];
+              return Boolean(d?.isLand && !d.isBasicLand);
+            }).length;
+            if (nonBasics > 0) {
+              applyNonCombatDamageInternal(state, ctrlSeat, 'player', p.seatIdx, undefined, nonBasics, events, srcCard);
+            }
+          }
+        } else if (eff.target === 'all_creatures') {
           for (const p of state.players) {
             for (const cid of [...p.zones.battlefield]) {
               const d = state.derived.byCardId[cid];
@@ -1595,6 +1615,126 @@ function executeEffectListInternal(
         break;
       }
 
+      case 'ADD_PLAYER_COUNTER': {
+        const cType = eff.counterType || 'poison';
+        const cnt = eff.count || 1;
+        const seats: number[] = [];
+        if (eff.target === 'self') seats.push(ctrlSeat);
+        else if (eff.target === 'each_opponent') {
+          for (const p of state.players) {
+            if (p.seatIdx !== ctrlSeat && !p.lost) seats.push(p.seatIdx);
+          }
+        } else if (eff.target === 'each_player') {
+          for (const p of state.players) {
+            if (!p.lost) seats.push(p.seatIdx);
+          }
+        } else if (primaryTarget?.kind === 'player' && primaryTarget.seatIdx !== undefined) {
+          seats.push(primaryTarget.seatIdx);
+        }
+        for (const sIdx of seats) {
+          const p = state.players[sIdx];
+          if (!p) continue;
+          p.counters[cType] = (p.counters[cType] || 0) + cnt;
+          appendLog(state, sIdx, 'action', `${p.name} got +${cnt} ${cType} counter(s) (total: ${p.counters[cType]}).`);
+        }
+        break;
+      }
+
+      case 'PROLIFERATE': {
+        // CR 701.27a: Choose any number of permanents/players with counters and give each +1 of each counter they already have.
+        // Smart default: increment beneficial counters on controller's permanents & controller (energy/experience) + harmful counters on opponents (poison/rad/-1/-1)!
+        let bumped = 0;
+        for (const p of state.players) {
+          if (p.lost) continue;
+          const isMe = p.seatIdx === ctrlSeat;
+          for (const [k, v] of Object.entries(p.counters)) {
+            if (v <= 0) continue;
+            const harmful = k === 'poison' || k === 'rad';
+            if ((isMe && !harmful) || (!isMe && harmful)) {
+              p.counters[k] = v + 1;
+              bumped++;
+            }
+          }
+          for (const cid of p.zones.battlefield) {
+            const c = state.cards[cid];
+            if (!c) continue;
+            for (const [k, v] of Object.entries(c.counters)) {
+              if (v <= 0) continue;
+              const harmful = k === '-1/-1' || k === 'stun';
+              if ((isMe && !harmful) || (!isMe && harmful)) {
+                c.counters[k] = v + 1;
+                bumped++;
+              }
+            }
+          }
+        }
+        appendLog(state, ctrlSeat, 'action', `${state.players[ctrlSeat]?.name || 'Player'} proliferated (${bumped} counter stack(s) incremented).`);
+        break;
+      }
+
+      case 'PAY_ENERGY_DAMAGE': {
+        const p = state.players[ctrlSeat];
+        const availE = p?.counters.energy || 0;
+        if (!p || availE <= 0 || !primaryTarget || primaryTarget.kind !== 'card' || !primaryTarget.id) break;
+        const tc = state.cards[primaryTarget.id];
+        const td = state.derived.byCardId[primaryTarget.id];
+        if (!tc || tc.zone !== 'battlefield') break;
+        // Pay just enough Energy to be lethal (or all available energy if target has higher toughness/loyalty)
+        const needed = td?.isPlaneswalker
+          ? (tc.counters.Loyalty ?? td.loyalty ?? 3)
+          : Math.max(1, (td?.toughness ?? 3) - (tc.damage || 0));
+        const payE = Math.min(availE, Math.max(1, needed));
+        p.counters.energy = availE - payE;
+        const srcCard = item.cardId ? state.cards[item.cardId] : item.sourceCardId ? state.cards[item.sourceCardId] : undefined;
+        appendLog(state, ctrlSeat, 'action', `${p.name} paid ${payE} {E} (${p.counters.energy} remaining) for ${item.name}.`);
+        applyNonCombatDamageInternal(state, ctrlSeat, 'card', tc.controllerSeat, tc.id, payE, events, srcCard);
+        break;
+      }
+
+      case 'PAY_ENERGY_BUFF': {
+        const p = state.players[ctrlSeat];
+        const costE = eff.energyCost || 3;
+        if (!p || (p.counters.energy || 0) < costE) break;
+        // Pick primary target, or controller's highest-power attacking creature (Guide of Souls!)
+        let tgtId = primaryTarget?.kind === 'card' ? primaryTarget.id : undefined;
+        if (!tgtId) {
+          const myAttackers = Object.values(state.combat.attackers)
+            .filter(a => a.attackerSeat === ctrlSeat && state.cards[a.attackerId]?.zone === 'battlefield')
+            .sort((a, b) => (state.derived.byCardId[b.attackerId]?.power || 0) - (state.derived.byCardId[a.attackerId]?.power || 0));
+          tgtId = myAttackers[0]?.attackerId;
+        }
+        if (tgtId && state.cards[tgtId]) {
+          p.counters.energy -= costE;
+          executeAddCounters(state, ctrlSeat, tgtId, '+1/+1', eff.amount || 2, events);
+          if (eff.keywords?.length) {
+            state.manualContinuousEffects.push({
+              id: `ebuff_${state.seq}_${state.nextTimestamp}`,
+              subId: 'energy_kw_buff',
+              auto: false,
+              enabled: true,
+              sourceName: item.name,
+              sourceSeat: ctrlSeat,
+              targetCardId: tgtId,
+              layer: 6,
+              scope: 'specific_card',
+              addKeywords: eff.keywords,
+              duration: 'static',
+              summary: `${item.name}: ${eff.keywords.join(', ')} counter`,
+              timestamp: state.nextTimestamp++
+            });
+          }
+          appendLog(state, ctrlSeat, 'action', `${p.name} paid ${costE} {E} -> buffed ${state.cards[tgtId].name} (+${eff.amount || 2}/+${eff.amount || 2}${eff.keywords?.length ? `, ${eff.keywords.join(', ')}` : ''}).`);
+        }
+        break;
+      }
+
+      case 'EXTRA_TURN': {
+        if (!state.extraTurnsQueue) state.extraTurnsQueue = [];
+        state.extraTurnsQueue.push(ctrlSeat);
+        appendLog(state, ctrlSeat, 'action', `${state.players[ctrlSeat]?.name || 'Player'} will take an extra turn after this one (${item.name})!`);
+        break;
+      }
+
       case 'ADD_COUNTERS': {
         const amt = eff.amount || 1;
         const cType = eff.counterType || '+1/+1';
@@ -1880,7 +2020,7 @@ function resolveTopOfStackInternal(state: GameState, events: ReduceResult['event
       return;
     }
     // CR 603.4: Re-check intervening-if condition on resolution!
-    if (item.interveningIf && !evaluateInterveningIf(state, item.controllerSeat, item.interveningIf)) {
+    if (item.interveningIf && !evaluateInterveningIf(state, item.controllerSeat, item.interveningIf, item.sourceCardId)) {
       appendLog(state, item.controllerSeat, 'trigger', `${item.name} did nothing on resolution (intervening-if condition no longer true — CR 603.4).`);
       resetPriorityToActivePlayer(state);
       return;

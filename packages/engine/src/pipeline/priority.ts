@@ -140,7 +140,7 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
           break;
       }
 
-      if (fires && evaluateInterveningIf(state, controllerSeat, trig.interveningIf)) {
+      if (fires && evaluateInterveningIf(state, controllerSeat, trig.interveningIf, card.id)) {
         matched.push({
           id: `tr_${state.seq}_${card.id}_${trig.trigIdx}_${matched.length}`,
           sourceCardId: card.id,

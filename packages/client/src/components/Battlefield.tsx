@@ -439,7 +439,17 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                 {isTurn && <span className="badge live">TURN</span>}
                 {hasPrio && <span className="badge accent">PRIO</span>}
                 {player.lost && <span className="badge warn">LOST</span>}
-                {(player.counters.poison || 0) > 0 && <span className="badge warn">☣️ {player.counters.poison}</span>}
+                {(player.counters.poison || 0) > 0 && <span className="badge warn" title="Poison Counters (10+ loses the game)">☣️ {player.counters.poison}</span>}
+                {(player.counters.energy || 0) > 0 && <span className="badge accent" title="Energy Counters ({E})">⚡ {player.counters.energy}</span>}
+                {(player.counters.experience || 0) > 0 && <span className="badge accent" title="Experience Counters">⭐ Exp {player.counters.experience}</span>}
+                {(player.counters.rad || 0) > 0 && <span className="badge warn" title="Rad Counters">☢️ Rad {player.counters.rad}</span>}
+                {Object.entries(player.counters)
+                  .filter(([k, v]) => v > 0 && !['poison', 'energy', 'experience', 'rad'].includes(k))
+                  .map(([k, v]) => (
+                    <span key={k} className="badge" title={`${k} counters`}>
+                      {k}: {v}
+                    </span>
+                  ))}
                 {cmdDmgTotal > 0 && <span className="badge warn">⚔️ Cmd: {cmdDmgTotal}</span>}
               </div>
 

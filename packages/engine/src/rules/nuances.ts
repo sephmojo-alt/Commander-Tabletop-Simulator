@@ -111,9 +111,13 @@ export function hasProtectionFrom(
 export function evaluateInterveningIf(
   state: GameState,
   controllerSeat: number,
-  cond: InterveningIfKind | undefined
+  cond: InterveningIfKind | undefined,
+  sourceCardId?: string
 ): boolean {
   if (!cond) return true;
+  if (cond === 'self_is_tapped') {
+    return Boolean(sourceCardId && state.cards[sourceCardId]?.tapped);
+  }
   const h = state.turnHistory;
   if (!h) return false;
   switch (cond) {

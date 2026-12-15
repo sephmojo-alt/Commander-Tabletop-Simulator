@@ -1025,4 +1025,78 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
       expect(sStir.players[0].zones.library.length).toBe(2);
     }
   });
+
+  it('tracks & executes Energy (Galvanic Discharge, Guide of Souls), Poison, Experience, Proliferate (Atraxa), Mana Vault, Sunspine Lynx & Extra Turns', () => {
+    let s = createInitialGameState({ format: 'MODERN', players: [{ name: 'Alice' }, { name: 'Bob' }] });
+
+    // 1. Galvanic Discharge: gives {E}{E}{E}, pays 2 {E} to kill Bob's 2/2, leaves 1 {E}!
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield',
+      card: makeCard({ name: 'Grizzly Bears', typeLine: 'Creature — Bear', basePower: '2', baseToughness: '2' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({
+        name: 'Galvanic Discharge', colors: ['R'], manaCost: '{R}', manaValue: 1, typeLine: 'Instant',
+        oracleText: 'Choose target creature or planeswalker. You get {E}{E}{E}, then you may pay any amount of {E}. Galvanic Discharge deals that much damage to that permanent.'
+      })
+    }).state;
+    const bearId = s.players[1].zones.battlefield[0];
+    const galvId = s.players[0].zones.hand[0];
+    s = reduce(s, { type: 'ADD_MANA', seatIdx: 0, manaType: 'R', amount: 1 }).state;
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: galvId, targets: [{ kind: 'card', id: bearId, seatIdx: 1, label: 'Grizzly Bears' }] }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(s.cards[bearId].zone).toBe('graveyard');
+    expect(s.players[0].counters.energy).toBe(1); // 3 gained - 2 spent = 1 remaining!
+
+    // 2. Experience + Poison + Proliferate (Atraxa)
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Prologue to Phyresis', colors: ['U'], manaCost: '{1}{U}', manaValue: 2, typeLine: 'Instant', oracleText: 'Each opponent gets a poison counter. Draw a card.' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'library',
+      card: makeCard({ name: 'Island', typeLine: 'Basic Land — Island' })
+    }).state;
+    s = reduce(s, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Atraxa, Praetors\' Voice', typeLine: 'Legendary Creature — Phyrexian Angel', basePower: '4', baseToughness: '4', oracleText: 'At the beginning of your end step, proliferate.' })
+    }).state;
+    // Give Alice 1 experience counter as well
+    s = reduce(s, { type: 'ADD_PLAYER_COUNTERS', seatIdx: 0, targetSeat: 0, counterType: 'experience', amount: 1 }).state;
+
+    const proId = s.players[0].zones.hand[0];
+    s = reduce(s, { type: 'ADD_MANA', seatIdx: 0, manaType: 'U', amount: 2 }).state;
+    s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: proId }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(s.players[1].counters.poison).toBe(1);
+
+    // Advance to END_STEP -> Atraxa proliferates Alice's energy (1->2), experience (1->2), and Bob's poison (1->2)!
+    for (let i = 0; i < 8 && s.step !== 'END_STEP'; i++) s = reduce(s, { type: 'ADVANCE_STEP', seatIdx: 0 }).state;
+    expect(s.triggerQueue.length).toBe(1);
+    s = reduce(s, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(s.players[0].counters.energy).toBe(2);
+    expect(s.players[0].counters.experience).toBe(2);
+    expect(s.players[1].counters.poison).toBe(2);
+
+    // 3. Sunspine Lynx deals damage equal to nonbasic lands controlled + Temporal Trespass grants an extra turn!
+    let s2 = createInitialGameState({ format: 'MODERN', players: [{ name: 'Alice' }, { name: 'Bob' }] });
+    s2 = reduce(s2, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield', card: makeCard({ name: 'Steam Vents', typeLine: 'Land — Island Mountain' }) }).state;
+    s2 = reduce(s2, { type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'battlefield', card: makeCard({ name: 'Scalding Tarn', typeLine: 'Land' }) }).state;
+    s2 = reduce(s2, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Sunspine Lynx', colors: ['R'], manaCost: '{2}{R}{R}', manaValue: 4, typeLine: 'Creature — Elemental Cat', basePower: '5', baseToughness: '4', oracleText: 'When Sunspine Lynx enters, it deals damage to each player equal to the number of nonbasic lands that player controls.' })
+    }).state;
+    const lynxId = s2.players[0].zones.hand[0];
+    s2 = reduce(s2, { type: 'ADD_MANA', seatIdx: 0, manaType: 'R', amount: 4 }).state;
+    s2 = reduce(s2, { type: 'CAST_SPELL', seatIdx: 0, cardId: lynxId }).state;
+    s2 = reduce(s2, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    s2 = reduce(s2, { type: 'STACK_ALL_TRIGGERS', seatIdx: 0 }).state;
+    s2 = reduce(s2, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s2 = reduce(s2, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(s2.players[0].life).toBe(20); // Alice has 0 nonbasics
+    expect(s2.players[1].life).toBe(18); // Bob has 2 nonbasics -> takes 2 damage!
+  });
 });

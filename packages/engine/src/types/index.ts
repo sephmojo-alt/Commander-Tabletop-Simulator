@@ -245,13 +245,15 @@ export type InterveningIfKind =
   | 'gained_life_this_turn'
   | 'creature_died_this_turn'
   | 'attacked_this_turn'
-  | 'cast_two_spells_this_turn';
+  | 'cast_two_spells_this_turn'
+  | 'self_is_tapped';
 
 export type AmountExprKind =
   | 'creatures_you_control'
   | 'opponents'
   | 'cards_in_hand'
-  | 'artifacts_you_control';
+  | 'artifacts_you_control'
+  | 'nonbasic_lands_controlled';
 
 export interface TurnHistoryState {
   lifeGainedThisTurn: Record<number, number>;
@@ -320,7 +322,12 @@ export interface SpellEffectSpec {
     | 'SACRIFICE_PLAYER'
     | 'REANIMATE'
     | 'GRANT_PLAY_EXILED'
-    | 'LOOK_TOP_PICK';
+    | 'LOOK_TOP_PICK'
+    | 'PROLIFERATE'
+    | 'ADD_PLAYER_COUNTER'
+    | 'PAY_ENERGY_DAMAGE'
+    | 'PAY_ENERGY_BUFF'
+    | 'EXTRA_TURN';
   target?:
     | TargetRequirementKind
     | 'all_creatures'
@@ -329,12 +336,14 @@ export interface SpellEffectSpec {
     | 'all_graveyards'
     | 'your_creatures'
     | 'each_opponent'
+    | 'each_player'
     | 'self'
     | 'damaged_player'
     | 'triggering_card';
   amount?: number;
   count?: number;
   amountExpr?: AmountExprKind;
+  energyCost?: number;
   lookTopCount?: number;
   lookTopFilter?: 'any' | 'colorless' | 'creature' | 'land' | 'instant_or_sorcery' | 'permanent';
   ptMod?: string;
@@ -771,6 +780,7 @@ export interface GameState {
   activeSeat: number;
   step: StepId;
   turnHistory?: TurnHistoryState;
+  extraTurnsQueue?: number[];
   players: PlayerState[];
   cards: Record<string, CardObject>;
   stack: StackItem[];

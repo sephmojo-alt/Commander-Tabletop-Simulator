@@ -822,7 +822,14 @@ function parseSingleSentenceEffects(
     effects.push({ kind: 'TAP_UNTAP', target: 'permanent', untap: true });
   }
 
-  // 5. Direct Damage
+  // 5. Direct Damage (including self-damage like Mana Vault, nonbasic land damage like Sunspine Lynx!)
+  if (/deals\s+damage\s+to\s+each\s+player\s+equal\s+to\s+the\s+number\s+of\s+nonbasic\s+lands/i.test(low)) {
+    effects.push({ kind: 'DEAL_DAMAGE', target: 'each_player', amount: 1, amountExpr: 'nonbasic_lands_controlled' });
+  }
+  const dmgSelf = txt.match(/(?:~|it)\s+deals\s+(\d+)\s+damage\s+to\s+you\b/i);
+  if (dmgSelf) {
+    effects.push({ kind: 'DEAL_DAMAGE', target: 'self', amount: parseInt(dmgSelf[1], 10) });
+  }
   const dmgAny = txt.match(/deals\s+(\d+)\s+damage\s+to\s+any\s+target/i);
   const dmgCpw = txt.match(/deals\s+(\d+)\s+damage\s+to\s+target\s+creature\s+or\s+planeswalker/i);
   const dmgCre = txt.match(/deals\s+(\d+)\s+damage\s+to\s+target\s+creature\b/i);
@@ -924,11 +931,41 @@ function parseSingleSentenceEffects(
     }
   }
 
-  // 8c3. Energy counters ("you get {E}{E}")
+  // 8c3. Energy counters ("you get {E}{E}"), Poison / Experience / Rad counters, Proliferate, Extra Turn!
   const energyMatch = txt.match(/\byou\s+get\s+((?:\{E\})+)/i);
   if (energyMatch) {
     const cnt = (energyMatch[1].match(/\{E\}/gi) || []).length;
     if (cnt > 0) effects.push({ kind: 'ADD_ENERGY', target: 'self', count: cnt });
+  }
+  if (/\bproliferate\b/i.test(low)) {
+    effects.push({ kind: 'PROLIFERATE', target: 'self' });
+  }
+  const expMatch = txt.match(/\byou\s+get\s+(a|an|one|two|three|\d+)\s+experience\s+counters?\b/i);
+  if (expMatch) {
+    effects.push({ kind: 'ADD_PLAYER_COUNTER', target: 'self', counterType: 'experience', count: parseWordOrInt(expMatch[1], 1) });
+  }
+  const oppPoisonMatch = txt.match(/\beach\s+opponent\s+gets\s+(a|an|one|two|three|\d+)\s+poison\s+counters?\b/i);
+  const tgtPoisonMatch = !oppPoisonMatch
+    ? txt.match(/\btarget\s+(?:player|opponent)\s+gets\s+(a|an|one|two|three|\d+)\s+poison\s+counters?\b/i)
+    : null;
+  if (oppPoisonMatch) {
+    effects.push({ kind: 'ADD_PLAYER_COUNTER', target: 'each_opponent', counterType: 'poison', count: parseWordOrInt(oppPoisonMatch[1], 1) });
+  } else if (tgtPoisonMatch) {
+    setTarget('player');
+    effects.push({ kind: 'ADD_PLAYER_COUNTER', target: 'player', counterType: 'poison', count: parseWordOrInt(tgtPoisonMatch[1], 1) });
+  }
+  const radEachMatch = txt.match(/\beach\s+(?:player|opponent)\s+gets\s+(a|an|one|two|three|\d+)\s+rad\s+counters?\b/i);
+  const radTgtMatch = !radEachMatch
+    ? txt.match(/\btarget\s+(?:player|opponent)\s+gets\s+(a|an|one|two|three|\d+)\s+rad\s+counters?\b/i)
+    : null;
+  if (radEachMatch) {
+    effects.push({ kind: 'ADD_PLAYER_COUNTER', target: /opponent/i.test(radEachMatch[0]) ? 'each_opponent' : 'each_player', counterType: 'rad', count: parseWordOrInt(radEachMatch[1], 1) });
+  } else if (radTgtMatch) {
+    setTarget('player');
+    effects.push({ kind: 'ADD_PLAYER_COUNTER', target: 'player', counterType: 'rad', count: parseWordOrInt(radTgtMatch[1], 1) });
+  }
+  if (/\btake\s+an\s+extra\s+turn\s+after\s+this\s+one\b/i.test(low)) {
+    effects.push({ kind: 'EXTRA_TURN', target: 'self' });
   }
 
   // 8c4. Put counters on ~ or target creature (Aether Vial, Floodpits Drowner, Guide of Souls)
@@ -1094,6 +1131,35 @@ function parseClauseSpellEffects(clause: string): {
 
   const raw = String(clause || '').trim();
   if (!raw) return { spellEffects: effects, targetRequirement, unparsedClauses };
+
+  // Special multi-sentence Galvanic Discharge ("Choose target creature or planeswalker. You get {E}{E}{E}, then you may pay any amount of {E}. ~ deals that much damage...")
+  const galvMatch = raw.match(
+    /choose\s+target\s+creature\s+or\s+planeswalker\.\s*you\s+get\s+((?:\{E\})+),\s*then\s+you\s+may\s+pay\s+any\s+amount\s+of\s+\{E\}\.\s*~\s+deals\s+that\s+much\s+damage/i
+  );
+  if (galvMatch) {
+    setTarget('creature_or_pw');
+    const gainE = (galvMatch[1].match(/\{E\}/gi) || []).length;
+    effects.push({ kind: 'ADD_ENERGY', target: 'self', count: gainE });
+    effects.push({ kind: 'PAY_ENERGY_DAMAGE', target: 'creature_or_pw' });
+    return { spellEffects: effects, targetRequirement, unparsedClauses };
+  }
+
+  // Special multi-sentence Guide of Souls attack trigger ("you may pay {E}{E}{E}. If you do, put two +1/+1 counters ... on target attacking creature")
+  const payEBuffMatch = raw.match(
+    /you\s+may\s+pay\s+((?:\{E\})+)\.\s*if\s+you\s+do,\s*put\s+(a|an|one|two|three|four|\d+)\s+\+1\/\+1\s+counters?(?:\s+and\s+a\s+flying\s+counter)?\s+on\s+target\s+(?:attacking\s+)?creature/i
+  );
+  if (payEBuffMatch) {
+    const costE = (payEBuffMatch[1].match(/\{E\}/gi) || []).length;
+    const cnt = parseWordOrInt(payEBuffMatch[2], 2);
+    effects.push({
+      kind: 'PAY_ENERGY_BUFF',
+      target: 'creature',
+      energyCost: costE,
+      amount: cnt,
+      keywords: /\bflying\b/i.test(raw) ? ['Flying'] : []
+    });
+    return { spellEffects: effects, targetRequirement, unparsedClauses };
+  }
 
   // Special multi-sentence Impulse / Ancient Stirrings / Atraxa look-at-top-N-and-pick!
   const lookPickMatch = raw.match(
@@ -1501,6 +1567,9 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
         effectText = ifMatch[2].trim();
       } else if (/you\s+cast\s+two\s+or\s+more\s+spells\s+this\s+turn/.test(condLow)) {
         interveningIf = 'cast_two_spells_this_turn';
+        effectText = ifMatch[2].trim();
+      } else if (/^~\s+is\s+tapped$/.test(condLow)) {
+        interveningIf = 'self_is_tapped';
         effectText = ifMatch[2].trim();
       }
     }
