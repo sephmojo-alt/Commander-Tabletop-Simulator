@@ -497,7 +497,7 @@
 
 ## Phase 5: Automated QA & Self-Healing Harness
 
-### Ticket `P5-01` — Headless Bot Policies (`HeuristicBot` + `RandomFuzzBot`)
+### Ticket `P5-01` — Headless Bot Policies (`HeuristicBot` + `RandomFuzzBot`) ✅ DONE
 - **File to Create:** `tests/sim/botPolicies.ts`
 - **Test File to Create:** `tests/sim/botPolicies.test.ts`
 - **Depends On:** `P4-04`
@@ -516,13 +516,13 @@
     5. Combat (`COMBAT`): attack with profitable/unblocked creatures; block lethal/favorable attackers.
     6. Otherwise `PassPriority` (`PRIORITY`).
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/sim/botPolicies.test.ts`):**
-  - [ ] Both `RandomFuzzBot` and `HeuristicBot` always return an action strictly contained in `getLegalActions(state, playerId)` (or `null` iff `getLegalActions` is empty).
-  - [ ] Given identical `GameState` and `RngState`, both bots return the exact same action across repeated runs.
-  - [ ] `HeuristicBot` chooses `PlayLand` over `PassPriority` in Main 1 when holding a land.
+  - [x] Both `RandomFuzzBot` and `HeuristicBot` always return an action strictly contained in `getLegalActions(state, playerId)` (or `null` iff `getLegalActions` is empty).
+  - [x] Given identical `GameState` and `RngState`, both bots return the exact same action across repeated runs.
+  - [x] `HeuristicBot` chooses `PlayLand` over `PassPriority` in Main 1 when holding a land.
 
 ---
 
-### Ticket `P5-02` — Simulation Invariants & Watchdogs
+### Ticket `P5-02` — Simulation Invariants & Watchdogs ✅ DONE
 - **File to Create:** `tests/sim/invariants.ts`
 - **Test File to Create:** `tests/sim/invariants.test.ts`
 - **Depends On:** `P4-04`
@@ -541,16 +541,16 @@
   - **Infinite-Loop Watchdog:** Flags violations if `stepActionCount > maxStepActions` or identical normalized state hash repeats `> maxRepeatedStates`.
   - **Missed Trigger Check:** Flags any `EventType.MissedTrigger` event in `recentEvents`.
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/sim/invariants.test.ts`):**
-  - [ ] Clean initial game state returns `[]` from `assertAllInvariants`.
-  - [ ] Deliberately duplicating an `ObjectId` across Hand and Battlefield triggers `ZONE_UNIQUENESS`.
-  - [ ] Deliberately leaving a 0-toughness creature on Battlefield while a player holds priority triggers `SBA_UNRESOLVED`.
-  - [ ] Deliberately injecting `NaN` into player life or mana pool triggers `NAN_VALUE`.
-  - [ ] Repeating the same state hash past threshold triggers `INFINITE_LOOP`.
-  - [ ] Passing a `GameEvent` with `type: EventType.MissedTrigger` triggers `MISSED_TRIGGER`.
+  - [x] Clean initial game state returns `[]` from `assertAllInvariants`.
+  - [x] Deliberately duplicating an `ObjectId` across Hand and Battlefield triggers `ZONE_UNIQUENESS`.
+  - [x] Deliberately leaving a 0-toughness creature on Battlefield while a player holds priority triggers `SBA_UNRESOLVED`.
+  - [x] Deliberately injecting `NaN` into player life or mana pool triggers `NAN_VALUE`.
+  - [x] Repeating the same state hash past threshold triggers `INFINITE_LOOP`.
+  - [x] Passing a `GameEvent` with `type: EventType.MissedTrigger` triggers `MISSED_TRIGGER`.
 
 ---
 
-### Ticket `P5-03` — Seeded Headless CLI Simulation Runner
+### Ticket `P5-03` — Seeded Headless CLI Simulation Runner ✅ DONE
 - **File to Create:** `tests/sim/runner.ts`
 - **Test File to Create:** `tests/sim/runner.test.ts`
 - **Depends On:** `P5-01`, `P5-02`
@@ -562,13 +562,13 @@
   - `runSeededSimulation(options: SimRunOptions): SimRunSummary`
   - CLI entrypoint (`if` invoked directly via `tsx tests/sim/runner.ts`): parses `--mode=2p|4p`, `--seeds=1..20` (or single `--seed=42`), `--bot=heuristic|fuzz|mixed`, `--max-turns=50`; dumps any failing seed to `tests/sim/failures/seed-<N>.json`; prints summary table; exits `1` if any seed failed, `0` otherwise.
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/sim/runner.test.ts`):**
-  - [ ] Running 5 deterministic seeds in `2p` mode and 5 seeds in `4p` mode with `heuristic` bot completes cleanly with `passed: true` and `violations: []`.
-  - [ ] Running 5 deterministic seeds with `fuzz` bot completes cleanly without throwing uncaught exceptions or violating invariants.
-  - [ ] When an invariant failure is injected in a unit test, `runSeededSimulation` writes a valid JSON file at `<dir>/seed-<N>.json` containing `seed`, `actionTrace`, `violations`, and `finalState`.
+  - [x] Running 5 deterministic seeds in `2p` mode and 5 seeds in `4p` mode with `heuristic` bot completes cleanly with `passed: true` and `violations: []`.
+  - [x] Running 5 deterministic seeds with `fuzz` bot completes cleanly without throwing uncaught exceptions or violating invariants.
+  - [x] When an invariant failure is injected in a unit test, `runSeededSimulation` writes a valid JSON file at `<dir>/seed-<N>.json` containing `seed`, `actionTrace`, `violations`, and `finalState`.
 
 ---
 
-### Ticket `P5-04` — Local Ollama Self-Healing Autofix Loop
+### Ticket `P5-04` — Local Ollama Self-Healing Autofix Loop ✅ DONE
 - **File to Create:** `tests/sim/autofix.ts`
 - **Test File to Create:** `tests/sim/autofix.test.ts`
 - **Depends On:** `P5-03`
@@ -589,9 +589,9 @@
        - If failed: feed failure output into next retry attempt (up to 3 total).
     4. If all 3 attempts fail: revert all working-tree changes (`git reset --hard HEAD` and return to original branch), returning `{ fixed: false, attempts: 3, reverted: true }`.
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/sim/autofix.test.ts`):**
-  - [ ] Mocked success on attempt 2: creates branch `autofix/seed-42`, calls Ollama (`qwen2.5-coder:7b`) twice, verifies seed + vitest pass, commits on branch, and returns `{ fixed: true, attempts: 2, reverted: false }`.
-  - [ ] Mocked failure across all retries: stops strictly at **3 attempts**, reverts working tree cleanly, never commits, and returns `{ fixed: false, attempts: 3, reverted: true }`.
-  - [ ] Patch path sanitizer rejects any Ollama output attempting to modify `index.html`, `app.js`, `tabletop.css`, `firebase-bridge.js`, or any file outside `src/engine/*.ts`.
+  - [x] Mocked success on attempt 2: creates branch `autofix/seed-42`, calls Ollama (`qwen2.5-coder:7b`) twice, verifies seed + vitest pass, commits on branch, and returns `{ fixed: true, attempts: 2, reverted: false }`.
+  - [x] Mocked failure across all retries: stops strictly at **3 attempts**, reverts working tree cleanly, never commits, and returns `{ fixed: false, attempts: 3, reverted: true }`.
+  - [x] Patch path sanitizer rejects any Ollama output attempting to modify `index.html`, `app.js`, `tabletop.css`, `firebase-bridge.js`, or any file outside `src/engine/*.ts`.
 
 ---
 
