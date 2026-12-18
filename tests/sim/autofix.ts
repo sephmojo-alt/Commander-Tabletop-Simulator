@@ -438,7 +438,7 @@ export function parseAutofixCliArgs(argv: readonly string[]): ParsedAutofixCli |
   let games = 10;
   let startSeed = 1;
   let bot: SimBotMode = 'fuzz';
-  let maxTurns = 30;
+  let maxTurns = 120;
 
   for (const arg of argv) {
     if (arg.startsWith('--players=')) {
@@ -469,7 +469,7 @@ export async function runAutofixLoop(
   const mode: SimMode = options.players === 2 ? '2p' : '4p';
   const startSeed = options.startSeed ?? 1;
   const bot: SimBotMode = options.bot ?? 'fuzz';
-  const maxTurns = options.maxTurns ?? 30;
+  const maxTurns = options.maxTurns ?? 120;
   const failureOutputDir = options.failureOutputDir ?? path.join('tests', 'sim', 'failures');
   const log = options.log ?? ((line: string) => console.log(line));
   const runGame =

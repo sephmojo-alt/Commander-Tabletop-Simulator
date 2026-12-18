@@ -189,7 +189,7 @@ describe('P5-04: Local Ollama Self-Healing Autofix Loop', () => {
       games: 5,
       startSeed: 1,
       bot: 'fuzz',
-      maxTurns: 30,
+      maxTurns: 120,
       pushOnPass: true,
     });
   });

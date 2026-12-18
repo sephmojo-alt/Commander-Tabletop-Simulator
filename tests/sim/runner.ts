@@ -486,7 +486,7 @@ export interface ParsedCliArgs {
 export function parseRunnerCliArgs(argv: readonly string[]): ParsedCliArgs {
   let mode: SimMode = '4p';
   let bot: SimBotMode = 'heuristic';
-  let maxTurns = 30;
+  let maxTurns = 120;
   let seeds: number[] = [1, 2, 3, 4, 5];
   let failureOutputDir = path.join('tests', 'sim', 'failures');
 
@@ -494,6 +494,15 @@ export function parseRunnerCliArgs(argv: readonly string[]): ParsedCliArgs {
     if (arg.startsWith('--mode=')) {
       const val = arg.slice('--mode='.length);
       if (val === '2p' || val === '4p') mode = val;
+    } else if (arg.startsWith('--players=')) {
+      const val = Number.parseInt(arg.slice('--players='.length), 10);
+      if (val === 2) mode = '2p';
+      else if (val === 4) mode = '4p';
+    } else if (arg.startsWith('--games=')) {
+      const n = Number.parseInt(arg.slice('--games='.length), 10);
+      if (Number.isInteger(n) && n > 0) {
+        seeds = Array.from({ length: n }, (_, idx) => idx + 1);
+      }
     } else if (arg.startsWith('--bot=')) {
       const val = arg.slice('--bot='.length);
       if (val === 'heuristic' || val === 'fuzz' || val === 'mixed') bot = val;
