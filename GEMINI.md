@@ -11,3 +11,8 @@
 
 ## 3. Source of Truth
 - Follow \SPEC_RULES_ENGINE.md\ in the root directory. Ignore files inside \/docs/archive\.
+
+## 4. Git Workflow (Standing Rule)
+- After every passing ticket or verified fix (`npx vitest run` exits 0), immediately run:
+  `git add . && git commit -m "feat: <short ticket/fix description>" && git push` (or the PowerShell equivalent: `git add .; git commit -m "feat: <short ticket/fix description>"; git push`).
+- For `autofix.ts` runs, push passing fixes to their `autofix/seed-<N>` branch (never commit failing/unverified code to `main`).
