@@ -135,7 +135,7 @@
 
 ---
 
-### Ticket `P1-06` — Mana Pool, Cost Calculation & Payment (Rule 601.2f & 605)
+### Ticket `P1-06` — Mana Pool, Cost Calculation & Payment (Rule 601.2f & 605) ✅ DONE
 - **File to Create:** `src/engine/mana.ts`
 - **Test File to Create:** `tests/engine/mana.test.ts`
 - **Depends On:** `P1-02`, `P1-05`, `src/engine/types.ts`
@@ -152,11 +152,11 @@
   - Rule 601.2f exact order: base (or alternative) cost + additional costs + Commander Tax (`+2` generic per prior cast from `Zone.Command`) - cost reductions (generic floor 0), then `MinimumTotal` (Trinisphere-style floor).
   - Mana abilities resolve immediately without using the stack (Rule 605.3), tap source if `TapSource` cost is present, and emit `MANA_ABILITY_ACTIVATED` + `MANA_ADDED`.
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/engine/mana.test.ts`):**
-  - [ ] `parseManaCost('{2}{W}{U}')` produces `{ generic: 2, W: 1, U: 1, B: 0, R: 0, G: 0, C: 0, xCount: 0 }`.
-  - [ ] Casting a commander from `Zone.Command` for the 1st, 2nd, and 3rd time adds `+0`, `+2`, and `+4` generic mana tax respectively.
-  - [ ] Cost reductions apply before `MinimumTotal` (e.g., 1-mana spell reduced by 1 then Trinisphere minimum 3 => total generic 3).
-  - [ ] `canPayManaCost` and `payManaCost` pay colored/colorless pips first and spend remaining mana for generic cost deterministically.
-  - [ ] `activateManaAbility` adds mana and taps a basic land without pushing anything onto `state.stack`.
+  - [x] `parseManaCost('{2}{W}{U}')` produces `{ generic: 2, W: 1, U: 1, B: 0, R: 0, G: 0, C: 0, xCount: 0 }`.
+  - [x] Casting a commander from `Zone.Command` for the 1st, 2nd, and 3rd time adds `+0`, `+2`, and `+4` generic mana tax respectively.
+  - [x] Cost reductions apply before `MinimumTotal` (e.g., 1-mana spell reduced by 1 then Trinisphere minimum 3 => total generic 3).
+  - [x] `canPayManaCost` and `payManaCost` pay colored/colorless pips first and spend remaining mana for generic cost deterministically.
+  - [x] `activateManaAbility` adds mana and taps a basic land without pushing anything onto `state.stack`.
 
 ---
 
