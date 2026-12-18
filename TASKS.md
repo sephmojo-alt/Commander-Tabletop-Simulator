@@ -86,7 +86,7 @@
 
 ---
 
-### Ticket `P1-04` — Zone Transitions, Visibility & Rule 400.7 Object Identity
+### Ticket `P1-04` — Zone Transitions, Visibility & Rule 400.7 Object Identity ✅ DONE
 - **File to Create:** `src/engine/zones.ts`
 - **Test File to Create:** `tests/engine/zones.test.ts`
 - **Depends On:** `P1-02`, `P1-03`, `src/engine/types.ts`
@@ -103,11 +103,11 @@
   - Emit `ZONE_CHANGED`, plus `ENTERS_BATTLEFIELD` (when `toZone === Zone.Battlefield`), `LEAVES_BATTLEFIELD` (when `fromZone === Zone.Battlefield`), and `DIED` (when `Battlefield -> Graveyard`).
   - Drawing from an empty library sets `player.hasDrawnFromEmptyLibrary = true` (evaluated later by SBA Rule 704.5b) instead of throwing.
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/engine/zones.test.ts`):**
-  - [ ] Moving a card between zones removes old `ObjectId` from source zone and `state.objects`, inserts new `ObjectId` into destination zone, preserves `cardInstanceKey`, and bumps `globalTimestamp`.
-  - [ ] Moving a creature from Battlefield to Graveyard emits `ZONE_CHANGED`, `LEAVES_BATTLEFIELD`, and `DIED`.
-  - [ ] `drawCards` from an empty library sets `hasDrawnFromEmptyLibrary = true` without crashing.
-  - [ ] `shuffleLibrary` uses Fisher-Yates and emits `SHUFFLED`.
-  - [ ] `canPlayerSeeObject` enforces Library = hidden, Hand = owner-only (unless revealed), Face-down Exile = restricted, Battlefield/Graveyard/Command/Stack = public.
+  - [x] Moving a card between zones removes old `ObjectId` from source zone and `state.objects`, inserts new `ObjectId` into destination zone, preserves `cardInstanceKey`, and bumps `globalTimestamp`.
+  - [x] Moving a creature from Battlefield to Graveyard emits `ZONE_CHANGED`, `LEAVES_BATTLEFIELD`, and `DIED`.
+  - [x] `drawCards` from an empty library sets `hasDrawnFromEmptyLibrary = true` without crashing.
+  - [x] `shuffleLibrary` uses Fisher-Yates and emits `SHUFFLED`.
+  - [x] `canPlayerSeeObject` enforces Library = hidden, Hand = owner-only (unless revealed), Face-down Exile = restricted, Battlefield/Graveyard/Command/Stack = public.
 
 ---
 
