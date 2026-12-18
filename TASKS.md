@@ -281,7 +281,7 @@
 
 ---
 
-### Ticket `P2-05` — Legal Action Enumerator (`getLegalActions`)
+### Ticket `P2-05` — Legal Action Enumerator (`getLegalActions`) ✅ DONE
 - **File to Create:** `src/engine/legalActions.ts`
 - **Test File to Create:** `tests/engine/legalActions.test.ts`
 - **Depends On:** `P1-05`, `P1-06`, `P1-07`, `P2-01`, `P2-02`, `src/engine/types.ts`
@@ -295,10 +295,10 @@
   - If in `DeclareBlockers` and `playerId` is next in `defendersPendingBlockDeclaration`: returns legal `DeclareBlockers` options (always including empty block `declarations: []`).
   - If `state.priorityPlayerId === playerId`: always includes `PassPriority`, plus all legal `PlayLand`, `ActivateManaAbility`, `CastSpell` (from Hand, Command Zone, and playable Exile), and `ActivateAbility` actions with legal targets.
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/engine/legalActions.test.ts`):**
-  - [ ] Returns `[]` when `state.gameOver === true` or when `playerId` has neither priority nor a pending choice.
-  - [ ] Every action returned by `getLegalActions(state, playerId)` succeeds with `errors.length === 0` when passed to `dispatchAction`.
-  - [ ] Includes `PlayLand` only during active player's Main phase with empty stack and land drops remaining.
-  - [ ] Includes `PassPriority` whenever `state.priorityPlayerId === playerId` and no `pendingChoice` is blocking.
+  - [x] Returns `[]` when `state.gameOver === true` or when `playerId` has neither priority nor a pending choice.
+  - [x] Every action returned by `getLegalActions(state, playerId)` succeeds with `errors.length === 0` when passed to `dispatchAction`.
+  - [x] Includes `PlayLand` only during active player's Main phase with empty stack and land drops remaining.
+  - [x] Includes `PassPriority` whenever `state.priorityPlayerId === playerId` and no `pendingChoice` is blocking.
 
 ---
 
