@@ -210,7 +210,7 @@
 
 ---
 
-### Ticket `P2-02` — Casting Spells & Activating Abilities (Rule 601 & 602)
+### Ticket `P2-02` — Casting Spells & Activating Abilities (Rule 601 & 602) ✅ DONE
 - **File to Create:** `src/engine/casting.ts`
 - **Test File to Create:** `tests/engine/casting.test.ts`
 - **Depends On:** `P1-04`, `P1-06`, `P2-01`, `src/engine/types.ts`
@@ -224,10 +224,10 @@
   - Enforces sorcery speed (active player, Main 1/2, empty stack) vs. instant speed (Instants or `Keyword.Flash`).
   - Increments `player.commanderCastsFromCommandZone[cardInstanceKey]` when casting a commander from `Zone.Command`.
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/engine/casting.test.ts`):**
-  - [ ] Sorcery cannot be cast during opponent's turn or while stack is non-empty; Instant and Flash creature can.
-  - [ ] Casting a spell moves it to `Zone.Stack`, deducts mana, pushes a `StackItem`, emits `SPELL_CAST`, and keeps `priorityPlayerId === casterId`.
-  - [ ] Casting a commander from `Zone.Command` increments `commanderCastsFromCommandZone` and applies `+2` Commander Tax on the second cast.
-  - [ ] Insufficient mana or illegal target returns an error and leaves input `GameState` unchanged.
+  - [x] Sorcery cannot be cast during opponent's turn or while stack is non-empty; Instant and Flash creature can.
+  - [x] Casting a spell moves it to `Zone.Stack`, deducts mana, pushes a `StackItem`, emits `SPELL_CAST`, and keeps `priorityPlayerId === casterId`.
+  - [x] Casting a commander from `Zone.Command` increments `commanderCastsFromCommandZone` and applies `+2` Commander Tax on the second cast.
+  - [x] Insufficient mana or illegal target returns an error and leaves input `GameState` unchanged.
 
 ---
 
