@@ -61,7 +61,7 @@
 
 ---
 
-### Ticket `P1-03` — Initial GameState Factory & APNAP Turn Order Helpers
+### Ticket `P1-03` — Initial GameState Factory & APNAP Turn Order Helpers ✅ DONE
 - **File to Create:** `src/engine/state.ts`
 - **Test File to Create:** `tests/engine/state.test.ts`
 - **Depends On:** `P1-02`, `src/engine/types.ts`
@@ -79,10 +79,10 @@
   - `STANDARD_2P`: 20 life, `skipFirstTurnDrawForStartingPlayer: true`.
   - Places commanders in `state.command`, shuffles each library via `shuffleArray`, deals `startingHandSize` (7) cards to each player's hand, emits `GAME_STARTED` and `TURN_STARTED`, initializes Turn 1 at `TurnPhase.Beginning` / `TurnStep.Untap`.
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/engine/state.test.ts`):**
-  - [ ] 4-player Commander setup initializes 4 players at 40 life, commanders in `state.command`, 7 cards in each hand, remaining cards in library, and `skipFirstTurnDrawForStartingPlayer === false`.
-  - [ ] 2-player setup sets `skipFirstTurnDrawForStartingPlayer === true`.
-  - [ ] `getAPNAPOrder` starts with `activePlayerId`, excludes players with `hasLost === true`, and preserves clockwise turn order.
-  - [ ] Identical seed produces deep-equal `GameState` (`JSON.stringify` byte-identical).
+  - [x] 4-player Commander setup initializes 4 players at 40 life, commanders in `state.command`, 7 cards in each hand, remaining cards in library, and `skipFirstTurnDrawForStartingPlayer === false`.
+  - [x] 2-player setup sets `skipFirstTurnDrawForStartingPlayer === true`.
+  - [x] `getAPNAPOrder` starts with `activePlayerId`, excludes players with `hasLost === true`, and preserves clockwise turn order.
+  - [x] Identical seed produces deep-equal `GameState` (`JSON.stringify` byte-identical).
 
 ---
 
