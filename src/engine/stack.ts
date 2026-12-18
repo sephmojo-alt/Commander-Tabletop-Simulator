@@ -1,0 +1,907 @@
+/**
+ * Commander Tabletop Simulator — Stack LIFO Operations & Effect Resolution (Rule 608)
+ *
+ * Pure deterministic functions. Zero DOM/UI/Node imports.
+ */
+
+import { addManaToPool } from './mana';
+import {
+  allocateChoiceId,
+  allocateEffectId,
+  allocateEventId,
+  allocateObjectId,
+  allocateStackItemId,
+  allocateTimestamp,
+} from './rng';
+import { matchesObjectFilter } from './search';
+import { createCardObject } from './state';
+import { hasAnyLegalTarget, hasKeyword } from './targeting';
+import {
+  CardType,
+  EffectPrimitiveKind,
+  EventType,
+  Keyword,
+  Layer,
+  PendingChoiceKind,
+  StackItemKind,
+  Zone,
+  type CardObject,
+  type ContinuousEffect,
+  type EffectPrimitive,
+  type EffectRecipient,
+  type GameEvent,
+  type GameState,
+  type ObjectId,
+  type PlayerId,
+  type StackItem,
+  type StackItemId,
+  type TargetDivision,
+  type TargetRef,
+} from './types';
+import { discardCard, drawCards, millCards, moveObjectToZone, shuffleLibrary } from './zones';
+
+const PERMANENT_CARD_TYPES: readonly CardType[] = [
+  CardType.Artifact,
+  CardType.Battle,
+  CardType.Creature,
+  CardType.Enchantment,
+  CardType.Land,
+  CardType.Planeswalker,
+];
+
+function appendEvent(
+  state: GameState,
+  partial: Omit<GameEvent, 'id' | 'timestamp' | 'turnNumber' | 'step'>,
+): { readonly nextState: GameState; readonly event: GameEvent } {
+  const evtAlloc = allocateEventId(state);
+  const tsAlloc = allocateTimestamp(evtAlloc.nextState);
+  const event: GameEvent = {
+    id: evtAlloc.id,
+    timestamp: tsAlloc.timestamp,
+    turnNumber: state.turnNumber,
+    step: state.step,
+    ...partial,
+  };
+  return {
+    nextState: {
+      ...tsAlloc.nextState,
+      eventLog: [...tsAlloc.nextState.eventLog, event],
+    },
+    event,
+  };
+}
+
+export function pushStackItem(
+  state: GameState,
+  item: StackItem,
+): {
+  readonly nextState: GameState;
+  readonly events: readonly GameEvent[];
+} {
+  const updated: GameState = {
+    ...state,
+    stack: [...state.stack, item],
+  };
+  const evt = appendEvent(updated, {
+    type: EventType.StackItemPushed,
+    playerId: item.controllerId,
+    sourceId: item.sourceId,
+    stackItemId: item.id,
+  });
+  return { nextState: evt.nextState, events: [evt.event] };
+}
+
+export function counterStackItem(
+  state: GameState,
+  stackItemId: StackItemId,
+): {
+  readonly nextState: GameState;
+  readonly events: readonly GameEvent[];
+} {
+  const idx = state.stack.findIndex((item) => item.id === stackItemId);
+  if (idx === -1) {
+    return { nextState: state, events: [] };
+  }
+  const item = state.stack[idx]!;
+  let current: GameState = {
+    ...state,
+    stack: state.stack.filter((_, i) => i !== idx),
+  };
+  const emitted: GameEvent[] = [];
+
+  if (item.kind === StackItemKind.Spell && !item.isCopy && current.objects[item.sourceId]) {
+    const moved = moveObjectToZone(current, item.sourceId, Zone.Graveyard, { position: 'TOP' });
+    current = moved.nextState;
+    emitted.push(...moved.events);
+  }
+
+  const evt = appendEvent(current, {
+    type: EventType.StackItemCountered,
+    playerId: item.controllerId,
+    sourceId: item.sourceId,
+    stackItemId: item.id,
+  });
+  current = evt.nextState;
+  emitted.push(evt.event);
+
+  return { nextState: current, events: emitted };
+}
+
+export function copyStackItem(
+  state: GameState,
+  stackItemId: StackItemId,
+  newControllerId: PlayerId,
+  newTargets?: readonly TargetRef[],
+): {
+  readonly nextState: GameState;
+  readonly events: readonly GameEvent[];
+} {
+  const original = state.stack.find((item) => item.id === stackItemId);
+  if (!original) {
+    return { nextState: state, events: [] };
+  }
+
+  const stkAlloc = allocateStackItemId(state);
+  const tsAlloc = allocateTimestamp(stkAlloc.nextState);
+
+  const copy: StackItem = {
+    ...original,
+    id: stkAlloc.id,
+    controllerId: newControllerId,
+    targets: newTargets ?? original.targets,
+    isCopy: true,
+    timestamp: tsAlloc.timestamp,
+  };
+
+  return pushStackItem(tsAlloc.nextState, copy);
+}
+
+interface EffectContext {
+  readonly sourceId: ObjectId;
+  readonly controllerId: PlayerId;
+  readonly ownerId: PlayerId;
+  readonly targets: readonly TargetRef[];
+  readonly xValue: number;
+  readonly divisions?: readonly TargetDivision[];
+}
+
+function resolvePlayerRecipients(
+  state: GameState,
+  recipient: EffectRecipient,
+  ctx: EffectContext,
+): readonly PlayerId[] {
+  switch (recipient.kind) {
+    case 'CONTROLLER':
+      return [ctx.controllerId];
+    case 'OWNER':
+      return [ctx.ownerId];
+    case 'ACTIVE_PLAYER':
+      return [state.activePlayerId];
+    case 'EACH_PLAYER':
+      return state.turnOrder.filter((pid) => state.players[pid]?.hasLost === false);
+    case 'EACH_OPPONENT':
+      return state.turnOrder.filter(
+        (pid) => pid !== ctx.controllerId && state.players[pid]?.hasLost === false,
+      );
+    case 'TARGET': {
+      const t = ctx.targets[recipient.targetIndex];
+      return t && t.kind === 'PLAYER' ? [t.id] : [];
+    }
+    case 'ALL_MATCHING':
+    case 'SOURCE':
+      return [];
+  }
+}
+
+function resolveObjectRecipients(
+  state: GameState,
+  recipient: EffectRecipient,
+  ctx: EffectContext,
+): readonly ObjectId[] {
+  switch (recipient.kind) {
+    case 'SOURCE':
+      return state.objects[ctx.sourceId] ? [ctx.sourceId] : [];
+    case 'TARGET': {
+      const t = ctx.targets[recipient.targetIndex];
+      return t && t.kind === 'OBJECT' && state.objects[t.id] ? [t.id] : [];
+    }
+    case 'ALL_MATCHING': {
+      const matching: ObjectId[] = [];
+      for (const id of state.battlefield) {
+        const obj = state.objects[id];
+        if (obj && matchesObjectFilter(state, obj, recipient.filter, ctx.controllerId, ctx.sourceId)) {
+          matching.push(id);
+        }
+      }
+      return matching;
+    }
+    default:
+      return [];
+  }
+}
+
+function resolveStackItemRecipients(
+  recipient: EffectRecipient,
+  ctx: EffectContext,
+): readonly StackItemId[] {
+  if (recipient.kind === 'TARGET') {
+    const t = ctx.targets[recipient.targetIndex];
+    if (t && t.kind === 'STACK_ITEM') {
+      return [t.id];
+    }
+  }
+  return [];
+}
+
+function resolveDamageTargets(
+  state: GameState,
+  recipient: EffectRecipient,
+  ctx: EffectContext,
+): readonly TargetRef[] {
+  if (recipient.kind === 'TARGET') {
+    const t = ctx.targets[recipient.targetIndex];
+    return t ? [t] : [];
+  }
+  const players: TargetRef[] = resolvePlayerRecipients(state, recipient, ctx).map((id) => ({
+    kind: 'PLAYER',
+    id,
+  }));
+  const objs: TargetRef[] = resolveObjectRecipients(state, recipient, ctx).map((id) => ({
+    kind: 'OBJECT',
+    id,
+  }));
+  return [...players, ...objs];
+}
+
+export function executeEffectPrimitive(
+  state: GameState,
+  effect: EffectPrimitive,
+  context: EffectContext,
+): {
+  readonly nextState: GameState;
+  readonly events: readonly GameEvent[];
+} {
+  let current = state;
+  const emitted: GameEvent[] = [];
+
+  switch (effect.kind) {
+    case EffectPrimitiveKind.Draw: {
+      for (const pid of resolvePlayerRecipients(current, effect.recipient, context)) {
+        const drawn = drawCards(current, pid, effect.count);
+        current = drawn.nextState;
+        emitted.push(...drawn.events);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.Discard: {
+      for (const pid of resolvePlayerRecipients(current, effect.recipient, context)) {
+        for (let i = 0; i < effect.count; i += 1) {
+          const hand = current.players[pid]?.hand;
+          const cardId = hand?.[0];
+          if (!cardId) break;
+          const disc = discardCard(current, pid, cardId);
+          current = disc.nextState;
+          emitted.push(...disc.events);
+        }
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.Mill: {
+      for (const pid of resolvePlayerRecipients(current, effect.recipient, context)) {
+        const milled = millCards(current, pid, effect.count);
+        current = milled.nextState;
+        emitted.push(...milled.events);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.Scry:
+    case EffectPrimitiveKind.Surveil: {
+      const pid = resolvePlayerRecipients(current, effect.recipient, context)[0];
+      const player = pid ? current.players[pid] : undefined;
+      if (pid && player && player.library.length > 0) {
+        const lookedAt = player.library.slice(0, effect.count);
+        const chc = allocateChoiceId(current);
+        current = {
+          ...chc.nextState,
+          pendingChoice: {
+            id: chc.id,
+            kind: PendingChoiceKind.ScryOrSurveil,
+            playerId: pid,
+            mode: effect.kind === EffectPrimitiveKind.Scry ? 'SCRY' : 'SURVEIL',
+            objectIds: lookedAt,
+          },
+        };
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.DealDamage: {
+      const sourceObj = current.objects[context.sourceId];
+      const hasDeathtouch = sourceObj ? hasKeyword(sourceObj, Keyword.Deathtouch) : false;
+      const hasLifelink = sourceObj ? hasKeyword(sourceObj, Keyword.Lifelink) : false;
+      const baseAmount = effect.useXValue ? Math.max(0, context.xValue) : effect.amount;
+      const targets = effect.divided
+        ? context.targets
+        : resolveDamageTargets(current, effect.recipient, context);
+
+      let totalDealt = 0;
+      for (const t of targets) {
+        const amt = effect.divided
+          ? (context.divisions?.[0]?.allocations[t.id] ?? 0)
+          : baseAmount;
+        if (amt <= 0) continue;
+
+        if (t.kind === 'PLAYER') {
+          const p = current.players[t.id];
+          if (!p) continue;
+          current = {
+            ...current,
+            players: {
+              ...current.players,
+              [t.id]: { ...p, life: p.life - amt },
+            },
+          };
+          totalDealt += amt;
+          const dmgEvt = appendEvent(current, {
+            type: EventType.DamageDealt,
+            playerId: t.id,
+            sourceId: context.sourceId,
+            amount: amt,
+          });
+          current = dmgEvt.nextState;
+          emitted.push(dmgEvt.event);
+        } else if (t.kind === 'OBJECT') {
+          const obj = current.objects[t.id];
+          if (!obj || obj.zone !== Zone.Battlefield) continue;
+          current = {
+            ...current,
+            objects: {
+              ...current.objects,
+              [t.id]: {
+                ...obj,
+                damageMarked: obj.damageMarked + amt,
+                deathtouchDamageMarked: obj.deathtouchDamageMarked || hasDeathtouch,
+              },
+            },
+          };
+          totalDealt += amt;
+          const dmgEvt = appendEvent(current, {
+            type: EventType.DamageDealt,
+            objectId: t.id,
+            sourceId: context.sourceId,
+            amount: amt,
+          });
+          current = dmgEvt.nextState;
+          emitted.push(dmgEvt.event);
+        }
+      }
+
+      if (hasLifelink && totalDealt > 0) {
+        const ctrl = current.players[context.controllerId];
+        if (ctrl) {
+          current = {
+            ...current,
+            players: {
+              ...current.players,
+              [context.controllerId]: { ...ctrl, life: ctrl.life + totalDealt },
+            },
+          };
+          const lifeEvt = appendEvent(current, {
+            type: EventType.LifeChanged,
+            playerId: context.controllerId,
+            sourceId: context.sourceId,
+            amount: totalDealt,
+          });
+          current = lifeEvt.nextState;
+          emitted.push(lifeEvt.event);
+        }
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.GainLife:
+    case EffectPrimitiveKind.LoseLife: {
+      const amount = effect.useXValue ? Math.max(0, context.xValue) : effect.amount;
+      const delta = effect.kind === EffectPrimitiveKind.GainLife ? amount : -amount;
+      for (const pid of resolvePlayerRecipients(current, effect.recipient, context)) {
+        const p = current.players[pid];
+        if (!p) continue;
+        current = {
+          ...current,
+          players: {
+            ...current.players,
+            [pid]: { ...p, life: p.life + delta },
+          },
+        };
+        const evt = appendEvent(current, {
+          type: EventType.LifeChanged,
+          playerId: pid,
+          sourceId: context.sourceId,
+          amount: delta,
+        });
+        current = evt.nextState;
+        emitted.push(evt.event);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.Destroy: {
+      for (const id of resolveObjectRecipients(current, effect.recipient, context)) {
+        const obj = current.objects[id];
+        if (!obj || obj.zone !== Zone.Battlefield) continue;
+        if (hasKeyword(obj, Keyword.Indestructible)) continue;
+        const moved = moveObjectToZone(current, id, Zone.Graveyard, { position: 'TOP' });
+        current = moved.nextState;
+        emitted.push(...moved.events);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.Exile: {
+      for (const id of resolveObjectRecipients(current, effect.recipient, context)) {
+        if (!current.objects[id]) continue;
+        const moved = moveObjectToZone(current, id, Zone.Exile, {
+          ...(effect.faceDown !== undefined ? { faceDown: effect.faceDown } : {}),
+        });
+        current = moved.nextState;
+        emitted.push(...moved.events);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.ReturnToHand: {
+      for (const id of resolveObjectRecipients(current, effect.recipient, context)) {
+        if (!current.objects[id]) continue;
+        const moved = moveObjectToZone(current, id, Zone.Hand);
+        current = moved.nextState;
+        emitted.push(...moved.events);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.PutOntoBattlefield: {
+      for (const id of resolveObjectRecipients(current, effect.recipient, context)) {
+        const obj = current.objects[id];
+        if (!obj) continue;
+        const moved = moveObjectToZone(current, id, Zone.Battlefield, {
+          controllerId: effect.underControllerOfSource ? context.controllerId : obj.ownerId,
+          ...(effect.tapped !== undefined ? { tapped: effect.tapped } : {}),
+        });
+        current = moved.nextState;
+        emitted.push(...moved.events);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.MoveZone: {
+      for (const id of resolveObjectRecipients(current, effect.recipient, context)) {
+        if (!current.objects[id]) continue;
+        const moved = moveObjectToZone(current, id, effect.destination, {
+          ...(effect.position !== undefined ? { position: effect.position } : {}),
+        });
+        current = moved.nextState;
+        emitted.push(...moved.events);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.Tap:
+    case EffectPrimitiveKind.Untap: {
+      const nextTapped = effect.kind === EffectPrimitiveKind.Tap;
+      for (const id of resolveObjectRecipients(current, effect.recipient, context)) {
+        const obj = current.objects[id];
+        if (!obj || obj.zone !== Zone.Battlefield || obj.tapped === nextTapped) continue;
+        current = {
+          ...current,
+          objects: {
+            ...current.objects,
+            [id]: { ...obj, tapped: nextTapped },
+          },
+        };
+        const evt = appendEvent(current, {
+          type: nextTapped ? EventType.PermanentTapped : EventType.PermanentUntapped,
+          playerId: obj.controllerId,
+          objectId: id,
+        });
+        current = evt.nextState;
+        emitted.push(evt.event);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.AddCounter:
+    case EffectPrimitiveKind.RemoveCounter: {
+      const isAdd = effect.kind === EffectPrimitiveKind.AddCounter;
+      for (const id of resolveObjectRecipients(current, effect.recipient, context)) {
+        const obj = current.objects[id];
+        if (!obj) continue;
+        const prev = obj.counters[effect.counterType] ?? 0;
+        const next = isAdd ? prev + effect.amount : Math.max(0, prev - effect.amount);
+        current = {
+          ...current,
+          objects: {
+            ...current.objects,
+            [id]: {
+              ...obj,
+              counters: {
+                ...obj.counters,
+                [effect.counterType]: next,
+              },
+            },
+          },
+        };
+        const evt = appendEvent(current, {
+          type: isAdd ? EventType.CounterAdded : EventType.CounterRemoved,
+          objectId: id,
+          amount: effect.amount,
+          details: { counterType: effect.counterType },
+        });
+        current = evt.nextState;
+        emitted.push(evt.event);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.CreateToken: {
+      const recipients = resolvePlayerRecipients(current, effect.recipient, context);
+      const targetPlayers = recipients.length > 0 ? recipients : [context.controllerId];
+      for (const pid of targetPlayers) {
+        for (let i = 0; i < effect.token.count; i += 1) {
+          const objAlloc = allocateObjectId(current);
+          current = objAlloc.nextState;
+          const tsAlloc = allocateTimestamp(current);
+          current = tsAlloc.nextState;
+
+          const baseToken = createCardObject({
+            id: objAlloc.id,
+            cardInstanceKey: `tok_${objAlloc.id}`,
+            cardDefId: `token_${effect.token.characteristics.name}`,
+            ownerId: pid,
+            zone: Zone.Battlefield,
+            base: effect.token.characteristics,
+            isToken: true,
+            timestamp: tsAlloc.timestamp,
+          });
+          const tokenObj: CardObject = {
+            ...baseToken,
+            tapped: effect.token.tapped ?? false,
+            summoningSick: !effect.token.characteristics.keywords.includes(Keyword.Haste),
+            enteredBattlefieldTurn: current.turnNumber,
+          };
+
+          current = {
+            ...current,
+            objects: { ...current.objects, [tokenObj.id]: tokenObj },
+            battlefield: [...current.battlefield, tokenObj.id],
+          };
+
+          const tokEvt = appendEvent(current, {
+            type: EventType.TokenCreated,
+            playerId: pid,
+            objectId: tokenObj.id,
+            toZone: Zone.Battlefield,
+          });
+          current = tokEvt.nextState;
+          emitted.push(tokEvt.event);
+
+          const etbEvt = appendEvent(current, {
+            type: EventType.EntersBattlefield,
+            playerId: pid,
+            objectId: tokenObj.id,
+            toZone: Zone.Battlefield,
+          });
+          current = etbEvt.nextState;
+          emitted.push(etbEvt.event);
+        }
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.AddMana: {
+      for (const pid of resolvePlayerRecipients(current, effect.recipient, context)) {
+        const p = current.players[pid];
+        if (!p) continue;
+        current = {
+          ...current,
+          players: {
+            ...current.players,
+            [pid]: {
+              ...p,
+              manaPool: addManaToPool(p.manaPool, effect.mana),
+            },
+          },
+        };
+        const evt = appendEvent(current, {
+          type: EventType.ManaAdded,
+          playerId: pid,
+          sourceId: context.sourceId,
+          details: { mana: effect.mana },
+        });
+        current = evt.nextState;
+        emitted.push(evt.event);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.SearchLibrary: {
+      const pid = resolvePlayerRecipients(current, effect.recipient, context)[0] ?? context.controllerId;
+      const chc = allocateChoiceId(current);
+      current = {
+        ...chc.nextState,
+        pendingChoice: {
+          id: chc.id,
+          kind: PendingChoiceKind.SearchLibrary,
+          playerId: context.controllerId,
+          targetLibraryOwnerId: pid,
+          ...(effect.filter !== undefined ? { filter: effect.filter } : {}),
+          maxSelect: effect.maxSelect,
+          destination: effect.destination,
+          ...(effect.destinationPosition !== undefined
+            ? { destinationPosition: effect.destinationPosition }
+            : {}),
+          ...(effect.tapped !== undefined ? { tapped: effect.tapped } : {}),
+          revealIfFiltered: effect.revealIfFiltered,
+        },
+      };
+      break;
+    }
+
+    case EffectPrimitiveKind.ShuffleLibrary: {
+      for (const pid of resolvePlayerRecipients(current, effect.recipient, context)) {
+        const shuf = shuffleLibrary(current, pid);
+        current = shuf.nextState;
+        emitted.push(...shuf.events);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.CounterSpell: {
+      for (const stkId of resolveStackItemRecipients(effect.recipient, context)) {
+        const countered = counterStackItem(current, stkId);
+        current = countered.nextState;
+        emitted.push(...countered.events);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.ApplyContinuousEffect: {
+      const effAlloc = allocateEffectId(current);
+      current = effAlloc.nextState;
+      const tsAlloc = allocateTimestamp(current);
+      current = tsAlloc.nextState;
+
+      const newEffect: ContinuousEffect = {
+        ...effect.effectTemplate,
+        id: effAlloc.id,
+        sourceId: context.sourceId,
+        controllerId: context.controllerId,
+        timestamp: tsAlloc.timestamp,
+      };
+      current = {
+        ...current,
+        continuousEffects: [...current.continuousEffects, newEffect],
+      };
+      const evt = appendEvent(current, {
+        type: EventType.ContinuousEffectAdded,
+        playerId: context.controllerId,
+        sourceId: context.sourceId,
+        details: { effectId: newEffect.id, layer: newEffect.layer },
+      });
+      current = evt.nextState;
+      emitted.push(evt.event);
+      break;
+    }
+
+    case EffectPrimitiveKind.ChangeControl: {
+      for (const id of resolveObjectRecipients(current, effect.recipient, context)) {
+        const effAlloc = allocateEffectId(current);
+        current = effAlloc.nextState;
+        const tsAlloc = allocateTimestamp(current);
+        current = tsAlloc.nextState;
+
+        const ctrlEffect: ContinuousEffect = {
+          id: effAlloc.id,
+          sourceId: context.sourceId,
+          controllerId: context.controllerId,
+          layer: Layer.L2_Control,
+          timestamp: tsAlloc.timestamp,
+          duration: effect.duration,
+          filter: { objectIds: [id] },
+          operation: { layer: Layer.L2_Control, newControllerId: context.controllerId },
+        };
+        current = {
+          ...current,
+          continuousEffects: [...current.continuousEffects, ctrlEffect],
+        };
+        const evt = appendEvent(current, {
+          type: EventType.ControlChanged,
+          playerId: context.controllerId,
+          objectId: id,
+        });
+        current = evt.nextState;
+        emitted.push(evt.event);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.Attach: {
+      const attId = resolveObjectRecipients(current, effect.attachmentRecipient, context)[0];
+      const tgtId = resolveObjectRecipients(current, effect.targetRecipient, context)[0];
+      if (attId && tgtId && attId !== tgtId) {
+        const attObj = current.objects[attId];
+        const tgtObj = current.objects[tgtId];
+        if (attObj && tgtObj) {
+          const tsAlloc = allocateTimestamp(current);
+          current = tsAlloc.nextState;
+          current = {
+            ...current,
+            objects: {
+              ...current.objects,
+              [attId]: { ...attObj, attachedTo: tgtId, timestamp: tsAlloc.timestamp },
+              [tgtId]: {
+                ...tgtObj,
+                attachments: tgtObj.attachments.includes(attId)
+                  ? tgtObj.attachments
+                  : [...tgtObj.attachments, attId],
+              },
+            },
+          };
+          const evt = appendEvent(current, {
+            type: EventType.Attached,
+            objectId: attId,
+            details: { attachedTo: tgtId },
+          });
+          current = evt.nextState;
+          emitted.push(evt.event);
+        }
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.PhaseOut: {
+      for (const id of resolveObjectRecipients(current, effect.recipient, context)) {
+        const obj = current.objects[id];
+        if (!obj || obj.zone !== Zone.Battlefield || obj.phasedOut) continue;
+        current = {
+          ...current,
+          objects: { ...current.objects, [id]: { ...obj, phasedOut: true } },
+        };
+        const evt = appendEvent(current, {
+          type: EventType.PermanentPhasedOut,
+          objectId: id,
+        });
+        current = evt.nextState;
+        emitted.push(evt.event);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.Transform: {
+      for (const id of resolveObjectRecipients(current, effect.recipient, context)) {
+        const obj = current.objects[id];
+        if (!obj || !obj.backFace) continue;
+        const tsAlloc = allocateTimestamp(current);
+        current = tsAlloc.nextState;
+        current = {
+          ...current,
+          objects: {
+            ...current.objects,
+            [id]: { ...obj, isTransformed: !obj.isTransformed, timestamp: tsAlloc.timestamp },
+          },
+        };
+        const evt = appendEvent(current, {
+          type: EventType.PermanentTransformed,
+          objectId: id,
+        });
+        current = evt.nextState;
+        emitted.push(evt.event);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.NoOp:
+      break;
+  }
+
+  return { nextState: current, events: emitted };
+}
+
+export function resolveTopOfStack(state: GameState): {
+  readonly nextState: GameState;
+  readonly events: readonly GameEvent[];
+} {
+  if (state.stack.length === 0) {
+    return { nextState: state, events: [] };
+  }
+
+  const item = state.stack[state.stack.length - 1]!;
+  let current: GameState = {
+    ...state,
+    stack: state.stack.slice(0, -1),
+    passedPriorityPlayerIds: [],
+  };
+  const emitted: GameEvent[] = [];
+
+  // Rule 608.2b: If all targets are now illegal, the spell/ability fizzles
+  if (item.targets.length > 0 && !hasAnyLegalTarget(current, item)) {
+    if (item.kind === StackItemKind.Spell && !item.isCopy && current.objects[item.sourceId]) {
+      const moved = moveObjectToZone(current, item.sourceId, Zone.Graveyard, { position: 'TOP' });
+      current = moved.nextState;
+      emitted.push(...moved.events);
+    }
+
+    const fizzleEvt = appendEvent(current, {
+      type: EventType.StackItemFizzled,
+      playerId: item.controllerId,
+      sourceId: item.sourceId,
+      stackItemId: item.id,
+    });
+    current = fizzleEvt.nextState;
+    emitted.push(fizzleEvt.event);
+    return { nextState: current, events: emitted };
+  }
+
+  // Execute written effects in order
+  for (const effect of item.effects) {
+    const res = executeEffectPrimitive(current, effect, {
+      sourceId: item.sourceId,
+      controllerId: item.controllerId,
+      ownerId: item.ownerId,
+      targets: item.targets,
+      xValue: item.xValue,
+      ...(item.divisions !== undefined ? { divisions: item.divisions } : {}),
+    });
+    current = res.nextState;
+    emitted.push(...res.events);
+  }
+
+  // Move resolved spell card to Battlefield (if permanent) or Graveyard (if instant/sorcery)
+  if (item.kind === StackItemKind.Spell && !item.isCopy) {
+    const sourceObj = current.objects[item.sourceId];
+    if (sourceObj && sourceObj.zone === Zone.Stack) {
+      const effective = sourceObj.computed?.effective ?? sourceObj.base;
+      const isPermanent = effective.cardTypes.some((t) => PERMANENT_CARD_TYPES.includes(t));
+
+      if (isPermanent) {
+        const moved = moveObjectToZone(current, sourceObj.id, Zone.Battlefield, {
+          controllerId: item.controllerId,
+        });
+        current = moved.nextState;
+        emitted.push(...moved.events);
+
+        // Clear summoning sickness if the entering permanent has Haste
+        const entered = current.objects[moved.newObjectId];
+        if (entered && hasKeyword(entered, Keyword.Haste)) {
+          current = {
+            ...current,
+            objects: {
+              ...current.objects,
+              [moved.newObjectId]: {
+                ...entered,
+                summoningSick: false,
+              },
+            },
+          };
+        }
+      } else {
+        const moved = moveObjectToZone(current, sourceObj.id, Zone.Graveyard, { position: 'TOP' });
+        current = moved.nextState;
+        emitted.push(...moved.events);
+      }
+    }
+  }
+
+  const resolvedEvt = appendEvent(current, {
+    type: EventType.StackItemResolved,
+    playerId: item.controllerId,
+    sourceId: item.sourceId,
+    stackItemId: item.id,
+  });
+  current = resolvedEvt.nextState;
+  emitted.push(resolvedEvt.event);
+
+  return { nextState: current, events: emitted };
+}

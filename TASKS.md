@@ -231,7 +231,7 @@
 
 ---
 
-### Ticket `P2-03` — Stack LIFO Operations & Primitive Effect Resolution (Rule 608)
+### Ticket `P2-03` — Stack LIFO Operations & Primitive Effect Resolution (Rule 608) ✅ DONE
 - **File to Create:** `src/engine/stack.ts`
 - **Test File to Create:** `tests/engine/stack.test.ts`
 - **Depends On:** `P1-04`, `P1-05`, `P1-06`, `P2-01`, `src/engine/types.ts`
@@ -246,11 +246,11 @@
   - Rule 608.2b: If the item had targets and **all** targets are now illegal, fizzle it (`STACK_ITEM_FIZZLED`, spell card goes to owner's graveyard, no effects execute). If *some* targets remain legal, resolve skipping illegal targets.
   - Permanent spells resolve onto `Zone.Battlefield`; non-permanent spells (Instants/Sorceries) move to owner's `Zone.Graveyard`; copies cease to exist upon resolution/countering.
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/engine/stack.test.ts`):**
-  - [ ] Two spells pushed in order A then B resolve B first, then A (LIFO).
-  - [ ] Spell whose sole target left the battlefield fizzles (`STACK_ITEM_FIZZLED`) without dealing damage or drawing cards.
-  - [ ] `counterStackItem` removes item from stack, moves spell card to graveyard, and emits `STACK_ITEM_COUNTERED`.
-  - [ ] Resolving a creature spell places it on `state.battlefield` with `summoningSick: true` (unless Haste) and `enteredBattlefieldTurn: state.turnNumber`.
-  - [ ] Resolving `DealDamage`, `GainLife`, `LoseLife`, `Draw`, `Destroy`, `Exile`, `CreateToken`, and `AddCounter` primitives updates state deterministically.
+  - [x] Two spells pushed in order A then B resolve B first, then A (LIFO).
+  - [x] Spell whose sole target left the battlefield fizzles (`STACK_ITEM_FIZZLED`) without dealing damage or drawing cards.
+  - [x] `counterStackItem` removes item from stack, moves spell card to graveyard, and emits `STACK_ITEM_COUNTERED`.
+  - [x] Resolving a creature spell places it on `state.battlefield` with `summoningSick: true` (unless Haste) and `enteredBattlefieldTurn: state.turnNumber`.
+  - [x] Resolving `DealDamage`, `GainLife`, `LoseLife`, `Draw`, `Destroy`, `Exile`, `CreateToken`, and `AddCounter` primitives updates state deterministically.
 
 ---
 
