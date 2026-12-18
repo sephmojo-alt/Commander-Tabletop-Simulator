@@ -160,7 +160,7 @@
 
 ---
 
-### Ticket `P1-07` — Turn, Phase & Step State Machine (Section 3)
+### Ticket `P1-07` — Turn, Phase & Step State Machine (Section 3) ✅ DONE
 - **File to Create:** `src/engine/turn.ts`
 - **Test File to Create:** `tests/engine/turn.test.ts`
 - **Depends On:** `P1-03`, `P1-04`, `P1-06`, `src/engine/types.ts`
@@ -180,11 +180,11 @@
   - **Cleanup:** If active player hand size > `maxHandSize`, sets `PendingChoiceKind.DiscardToHandSize`; simultaneously clears `damageMarked`/`deathtouchDamageMarked` on all permanents and removes `EffectDuration.UntilEndOfTurn` effects; if `cleanupRetryNeeded` is set by an SBA or trigger, grants priority and loops back into another Cleanup step (Rule 514.3a).
   - **Play Land:** Special action legal only during active player's Main 1 / Main 2 with empty stack and `landsPlayedThisTurn < maxLandsPerTurn`.
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/engine/turn.test.ts`):**
-  - [ ] Full step sequence cycles from `Untap` through `Cleanup` and advances `turnNumber` and `activePlayerId`.
-  - [ ] Turn 1 Draw is skipped in 2-player config and executed normally in 4-player Commander config.
-  - [ ] Untap step untaps active player's permanents, clears summoning sickness, and skips priority straight to Upkeep.
-  - [ ] Cleanup clears marked damage, expires `UntilEndOfTurn` continuous effects, and creates a `DiscardToHandSize` choice when hand > 7.
-  - [ ] `playLand` succeeds once in Main 1 with empty stack and returns `LandLimitReached` on a second land drop.
+  - [x] Full step sequence cycles from `Untap` through `Cleanup` and advances `turnNumber` and `activePlayerId`.
+  - [x] Turn 1 Draw is skipped in 2-player config and executed normally in 4-player Commander config.
+  - [x] Untap step untaps active player's permanents, clears summoning sickness, and skips priority straight to Upkeep.
+  - [x] Cleanup clears marked damage, expires `UntilEndOfTurn` continuous effects, and creates a `DiscardToHandSize` choice when hand > 7.
+  - [x] `playLand` succeeds once in Main 1 with empty stack and returns `LandLimitReached` on a second land drop.
 
 ---
 
