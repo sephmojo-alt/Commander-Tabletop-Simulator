@@ -190,7 +190,7 @@
 
 ## Phase 2: Stack, Priority (APNAP), & Resolution
 
-### Ticket `P2-01` — Target Validation & Hexproof / Shroud / Protection Checks
+### Ticket `P2-01` — Target Validation & Hexproof / Shroud / Protection Checks ✅ DONE
 - **File to Create:** `src/engine/targeting.ts`
 - **Test File to Create:** `tests/engine/targeting.test.ts`
 - **Depends On:** `P1-05`, `src/engine/types.ts`
@@ -203,10 +203,10 @@
   - `validateTargetDivisions(targets: readonly TargetRef[], divisions?: readonly TargetDivision[]): EngineError | null`
   - `hasAnyLegalTarget(state: GameState, item: StackItem): boolean`
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/engine/targeting.test.ts`):**
-  - [ ] Hexproof blocks opponent targeting but allows controller targeting.
-  - [ ] Shroud blocks both controller and opponent targeting.
-  - [ ] Protection from Red blocks targeting by a Red source.
-  - [ ] Division validation rejects any target allocated `< 1` or sum != `totalAmount` (Rule 601.2d).
+  - [x] Hexproof blocks opponent targeting but allows controller targeting.
+  - [x] Shroud blocks both controller and opponent targeting.
+  - [x] Protection from Red blocks targeting by a Red source.
+  - [x] Division validation rejects any target allocated `< 1` or sum != `totalAmount` (Rule 601.2d).
 
 ---
 
