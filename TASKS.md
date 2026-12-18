@@ -22,7 +22,7 @@
 
 ## Phase 1: Core State, Zones, & Mana/Turn Structure
 
-### Ticket `P1-01` — TypeScript & Vitest Toolchain Bootstrap
+### Ticket `P1-01` — TypeScript & Vitest Toolchain Bootstrap ✅ DONE
 - **Files to Create:** `package.json`, `tsconfig.json`, `vitest.config.ts`
 - **Test File to Create:** `tests/engine/types.test.ts`
 - **Depends On:** `src/engine/types.ts`
@@ -31,13 +31,13 @@
   - Add devDependencies: `typescript`, `vitest`, `tsx`, `@types/node`.
   - Add npm scripts: `"typecheck": "tsc --noEmit"`, `"test": "vitest run"`, `"sim": "tsx tests/sim/runner.ts"`, `"autofix": "tsx tests/sim/autofix.ts"`.
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/engine/types.test.ts`):**
-  - [ ] `npx tsc --noEmit` exits with code `0` against `src/engine/types.ts`.
-  - [ ] Enum values (`Zone`, `TurnPhase`, `TurnStep`, `Layer`, `SbaType`, `ActionType`, `EventType`) are defined and JSON-roundtrip cleanly.
-  - [ ] Existing legacy UI files remain unmodified (`git status` shows no edits to `index.html`, `app.js`, `tabletop.css`, `firebase-bridge.js`).
+  - [x] `npx tsc --noEmit` exits with code `0` against `src/engine/types.ts`.
+  - [x] Enum values (`Zone`, `TurnPhase`, `TurnStep`, `Layer`, `SbaType`, `ActionType`, `EventType`) are defined and JSON-roundtrip cleanly.
+  - [x] Existing legacy UI files remain unmodified (`git status` shows no edits to `index.html`, `app.js`, `tabletop.css`, `firebase-bridge.js`).
 
 ---
 
-### Ticket `P1-02` — Deterministic Seeded PRNG & Sequence/Timestamp Allocators
+### Ticket `P1-02` — Deterministic Seeded PRNG & Sequence/Timestamp Allocators ✅ DONE
 - **File to Create:** `src/engine/rng.ts`
 - **Test File to Create:** `tests/engine/rng.test.ts`
 - **Depends On:** `P1-01`, `src/engine/types.ts`
@@ -54,10 +54,10 @@
   - `allocateTriggerId(state: GameState): { readonly id: TriggerId; readonly nextState: GameState }`
   - `allocateChoiceId(state: GameState): { readonly id: ChoiceId; readonly nextState: GameState }`
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/engine/rng.test.ts`):**
-  - [ ] Two runs with identical seed produce the exact same 100-number sequence and identical shuffled deck order.
-  - [ ] Two different seeds produce different permutations on a 60-card array.
-  - [ ] `shuffleArray` preserves all elements (no duplicates, no drops) and does not mutate the input array.
-  - [ ] `allocateTimestamp` and ID allocators increment monotonically and never mutate input `GameState`.
+  - [x] Two runs with identical seed produce the exact same 100-number sequence and identical shuffled deck order.
+  - [x] Two different seeds produce different permutations on a 60-card array.
+  - [x] `shuffleArray` preserves all elements (no duplicates, no drops) and does not mutate the input array.
+  - [x] `allocateTimestamp` and ID allocators increment monotonically and never mutate input `GameState`.
 
 ---
 
