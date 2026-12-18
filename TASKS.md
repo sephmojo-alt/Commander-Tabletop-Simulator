@@ -111,7 +111,7 @@
 
 ---
 
-### Ticket `P1-05` — Library Search (`EXECUTE_SEARCH`), Scry & Surveil
+### Ticket `P1-05` — Library Search (`EXECUTE_SEARCH`), Scry & Surveil ✅ DONE
 - **File to Create:** `src/engine/search.ts`
 - **Test File to Create:** `tests/engine/search.test.ts`
 - **Depends On:** `P1-04`, `src/engine/types.ts`
@@ -128,10 +128,10 @@
     4. Emit `CARD_REVEALED` when `revealIfFiltered && filter !== undefined`.
     5. Move selected card(s) to destination zone, clear `pendingChoice`, automatically Fisher-Yates shuffle library, and emit `SEARCH_EXECUTED` + `SHUFFLED`.
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/engine/search.test.ts`):**
-  - [ ] Searching for a basic land succeeds when a basic land is selected, reveals it, moves it to destination, and emits `SHUFFLED`.
-  - [ ] Selecting `[]` (Fail to Find) on a filtered search succeeds and still shuffles the library (`SHUFFLED` emitted).
-  - [ ] Selecting a non-matching card returns an `EngineError` without mutating state.
-  - [ ] `resolveScryOrSurveil` places Scry rejects on library bottom and Surveil rejects in graveyard.
+  - [x] Searching for a basic land succeeds when a basic land is selected, reveals it, moves it to destination, and emits `SHUFFLED`.
+  - [x] Selecting `[]` (Fail to Find) on a filtered search succeeds and still shuffles the library (`SHUFFLED` emitted).
+  - [x] Selecting a non-matching card returns an `EngineError` without mutating state.
+  - [x] `resolveScryOrSurveil` places Scry rejects on library bottom and Surveil rejects in graveyard.
 
 ---
 
