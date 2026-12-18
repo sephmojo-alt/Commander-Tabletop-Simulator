@@ -254,7 +254,7 @@
 
 ---
 
-### Ticket `P2-04` — Core Priority Loop, APNAP Passing & Master Action Dispatcher (Rule 117)
+### Ticket `P2-04` — Core Priority Loop, APNAP Passing & Master Action Dispatcher (Rule 117) ✅ DONE
 - **File to Create:** `src/engine/priority.ts`
 - **Test File to Create:** `tests/engine/priority.test.ts`
 - **Depends On:** `P1-07`, `P2-02`, `P2-03`, `src/engine/types.ts` (uses pluggable/injected or imported hooks for Phase 3 SBAs & Phase 4 triggers/combat/replacements so Phase 2 tests run cleanly before Phase 3/4 exist)
@@ -273,11 +273,11 @@
   - Enforces `config.maxActionsPerStep` watchdog returning `EngineErrorCode.InfiniteLoopDetected`.
   - Supports `SANDBOX_OVERRIDE` only when `config.sandboxModeEnabled === true`, logging `SANDBOX_OVERRIDE_APPLIED`.
 - **Pass/Fail Vitest Acceptance Criteria (`npx vitest run tests/engine/priority.test.ts`):**
-  - [ ] Passing priority cycles through all living players in APNAP order.
-  - [ ] When all players pass with non-empty stack, only the TOP stack item resolves and active player regains priority.
-  - [ ] When all players pass with empty stack, game advances to next step.
-  - [ ] When mock `runSbaLoop` or `flushTriggers` reports activity, `runPriorityLoop` repeats Step 1 before granting priority.
-  - [ ] `SANDBOX_OVERRIDE` fails with `SandboxDisabled` when disabled, and succeeds + emits `SANDBOX_OVERRIDE_APPLIED` when enabled.
+  - [x] Passing priority cycles through all living players in APNAP order.
+  - [x] When all players pass with non-empty stack, only the TOP stack item resolves and active player regains priority.
+  - [x] When all players pass with empty stack, game advances to next step.
+  - [x] When mock `runSbaLoop` or `flushTriggers` reports activity, `runPriorityLoop` repeats Step 1 before granting priority.
+  - [x] `SANDBOX_OVERRIDE` fails with `SandboxDisabled` when disabled, and succeeds + emits `SANDBOX_OVERRIDE_APPLIED` when enabled.
 
 ---
 
