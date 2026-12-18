@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatEscalationRow,
+  parseAutofixCliArgs,
   parseOllamaPatches,
   runAutofix,
+  runAutofixLoop,
   sanitizePatchPath,
   type AutofixDeps,
   type EscalationEntry,
@@ -170,5 +172,112 @@ describe('P5-04: Local Ollama Self-Healing Autofix Loop', () => {
         }),
       ),
     ).toThrow(/Rejected disallowed patch path/);
+  });
+
+  it('parses both single-file and loop-mode CLI flags accurately', () => {
+    expect(parseAutofixCliArgs(['tests/sim/failures/seed-7.json', '--push'])).toEqual({
+      mode: 'single',
+      failureFile: 'tests/sim/failures/seed-7.json',
+      pushOnPass: true,
+    });
+
+    expect(
+      parseAutofixCliArgs(['--players=4', '--games=5', '--push']),
+    ).toEqual({
+      mode: 'loop',
+      players: 4,
+      games: 5,
+      startSeed: 1,
+      bot: 'fuzz',
+      maxTurns: 30,
+      pushOnPass: true,
+    });
+  });
+
+  it('runs loop mode across all games, autofixing or escalating failures and continuing', async () => {
+    const logs: string[] = [];
+    const escalations: EscalationEntry[] = [];
+    const deps: AutofixDeps = {
+      execGit: (args) => {
+        if (args[0] === 'rev-parse' && args[1] === '--abbrev-ref') {
+          return { ok: true, stdout: 'main', stderr: '' };
+        }
+        if (args[0] === 'rev-parse' && args[1] === '--short') {
+          return { ok: true, stdout: 'def5678', stderr: '' };
+        }
+        if (args[0] === 'status') return { ok: true, stdout: '', stderr: '' };
+        return { ok: true, stdout: '', stderr: '' };
+      },
+      callOllama: async () =>
+        JSON.stringify({
+          patches: [{ filePath: 'src/engine/zones.ts', content: '// patched\n' }],
+        }),
+      // Seed 2 fixes, seed 4 fails all 3 attempts
+      runSeed: (dump) => ({
+        seed: dump.seed,
+        passed: dump.seed === 2,
+        turnsPlayed: 4,
+        actionsExecuted: 10,
+        winnerId: null,
+        isDraw: false,
+        violations: dump.seed === 2 ? [] : dump.violations,
+      }),
+      runVitest: () => ({ ok: true, output: 'ok' }),
+      readFile: (p) => {
+        const match = /seed-(\d+)\.json/.exec(p);
+        const s = match ? Number(match[1]) : 1;
+        return JSON.stringify(makeDump(s));
+      },
+      writeFile: () => {},
+      fileExists: () => true,
+      moveFile: () => {},
+      appendEscalation: (entry) => {
+        escalations.push(entry);
+      },
+    };
+
+    const summary = await runAutofixLoop(
+      {
+        players: 4,
+        games: 5,
+        pushOnPass: true,
+        log: (line) => logs.push(line),
+        runGame: ({ seed }) => {
+          if (seed === 2 || seed === 4) {
+            return {
+              seed,
+              passed: false,
+              turnsPlayed: 3,
+              actionsExecuted: 9,
+              winnerId: null,
+              isDraw: false,
+              failureFilePath: `tests/sim/failures/seed-${seed}.json`,
+              violations: makeDump(seed).violations,
+            };
+          }
+          return {
+            seed,
+            passed: true,
+            turnsPlayed: 15,
+            actionsExecuted: 100,
+            winnerId: 'p1',
+            isDraw: false,
+            violations: [],
+          };
+        },
+      },
+      deps,
+    );
+
+    expect(summary.gamesRun).toBe(5);
+    expect(summary.passedCleanly).toBe(3);
+    expect(summary.failedCount).toBe(2);
+    expect(summary.fixedCount).toBe(1);
+    expect(summary.escalatedCount).toBe(1);
+    expect(escalations).toHaveLength(1);
+    expect(escalations[0]?.seedOrTicket).toBe('seed-4');
+    expect(logs.some((l) => l.includes('FIXED seed=2'))).toBe(true);
+    expect(logs.some((l) => l.includes('ESCALATED seed=4'))).toBe(true);
+    expect(logs.some((l) => l.includes('[5/5] PASS seed=5'))).toBe(true);
   });
 });

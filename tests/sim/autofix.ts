@@ -15,7 +15,13 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runSeededSimulation, type SimFailureDump, type SimRunSummary } from './runner';
+import {
+  runSeededSimulation,
+  type SimBotMode,
+  type SimFailureDump,
+  type SimMode,
+  type SimRunSummary,
+} from './runner';
 
 export const HARD_MAX_RETRIES = 3;
 export const DEFAULT_OLLAMA_MODEL = 'qwen2.5-coder:7b';
@@ -73,6 +79,51 @@ export interface AutofixResult {
   readonly escalated: boolean;
   readonly error?: string;
 }
+
+export interface AutofixLoopOptions {
+  readonly players: 2 | 4;
+  readonly games: number;
+  readonly startSeed?: number;
+  readonly bot?: SimBotMode;
+  readonly maxTurns?: number;
+  readonly pushOnPass?: boolean;
+  readonly failureOutputDir?: string;
+  readonly regressionsDir?: string;
+  readonly escalationsFile?: string;
+  readonly model?: string;
+  readonly maxRetries?: number;
+  readonly ollamaUrl?: string;
+  readonly runGame?: (opts: {
+    readonly mode: SimMode;
+    readonly seed: number;
+    readonly bot: SimBotMode;
+    readonly maxTurns: number;
+    readonly failureOutputDir: string;
+  }) => SimRunSummary;
+  readonly log?: (line: string) => void;
+}
+
+export interface AutofixLoopSummary {
+  readonly players: 2 | 4;
+  readonly gamesRun: number;
+  readonly passedCleanly: number;
+  readonly failedCount: number;
+  readonly fixedCount: number;
+  readonly escalatedCount: number;
+  readonly results: readonly AutofixResult[];
+}
+
+export type ParsedAutofixCli =
+  | { readonly mode: 'single'; readonly failureFile: string; readonly pushOnPass: boolean }
+  | {
+      readonly mode: 'loop';
+      readonly players: 2 | 4;
+      readonly games: number;
+      readonly startSeed: number;
+      readonly bot: SimBotMode;
+      readonly maxTurns: number;
+      readonly pushOnPass: boolean;
+    };
 
 export function sanitizePatchPath(rawPath: string): string | null {
   const normalized = rawPath.replace(/\\/g, '/').replace(/^\.\//, '').trim();
@@ -371,20 +422,172 @@ export async function runAutofix(
   };
 }
 
-async function runCli(): Promise<void> {
-  const args = process.argv.slice(2);
-  const failureFile = args.find((a) => !a.startsWith('--'));
-  const pushOnPass = args.includes('--push');
+export function parseAutofixCliArgs(argv: readonly string[]): ParsedAutofixCli | null {
+  const pushOnPass = argv.includes('--push');
+  const hasLoopFlag = argv.some((a) => a.startsWith('--players=') || a.startsWith('--games='));
 
-  if (!failureFile) {
-    console.error('Usage: npx tsx tests/sim/autofix.ts <tests/sim/failures/seed-N.json> [--push]');
+  if (!hasLoopFlag) {
+    const failureFile = argv.find((a) => !a.startsWith('--'));
+    if (!failureFile) {
+      return null;
+    }
+    return { mode: 'single', failureFile, pushOnPass };
+  }
+
+  let players: 2 | 4 = 4;
+  let games = 10;
+  let startSeed = 1;
+  let bot: SimBotMode = 'fuzz';
+  let maxTurns = 30;
+
+  for (const arg of argv) {
+    if (arg.startsWith('--players=')) {
+      const val = Number.parseInt(arg.slice('--players='.length), 10);
+      if (val === 2 || val === 4) players = val;
+    } else if (arg.startsWith('--games=')) {
+      const val = Number.parseInt(arg.slice('--games='.length), 10);
+      if (Number.isInteger(val) && val > 0) games = val;
+    } else if (arg.startsWith('--seed=')) {
+      const val = Number.parseInt(arg.slice('--seed='.length), 10);
+      if (Number.isInteger(val)) startSeed = val;
+    } else if (arg.startsWith('--bot=')) {
+      const val = arg.slice('--bot='.length);
+      if (val === 'heuristic' || val === 'fuzz' || val === 'mixed') bot = val;
+    } else if (arg.startsWith('--max-turns=')) {
+      const val = Number.parseInt(arg.slice('--max-turns='.length), 10);
+      if (Number.isInteger(val) && val > 0) maxTurns = val;
+    }
+  }
+
+  return { mode: 'loop', players, games, startSeed, bot, maxTurns, pushOnPass };
+}
+
+export async function runAutofixLoop(
+  options: AutofixLoopOptions,
+  depOverrides?: Partial<AutofixDeps>,
+): Promise<AutofixLoopSummary> {
+  const mode: SimMode = options.players === 2 ? '2p' : '4p';
+  const startSeed = options.startSeed ?? 1;
+  const bot: SimBotMode = options.bot ?? 'fuzz';
+  const maxTurns = options.maxTurns ?? 30;
+  const failureOutputDir = options.failureOutputDir ?? path.join('tests', 'sim', 'failures');
+  const log = options.log ?? ((line: string) => console.log(line));
+  const runGame =
+    options.runGame ??
+    ((opts) =>
+      runSeededSimulation({
+        mode: opts.mode,
+        seed: opts.seed,
+        bot: opts.bot,
+        maxTurns: opts.maxTurns,
+        failureOutputDir: opts.failureOutputDir,
+      }));
+
+  const execGit = depOverrides?.execGit ?? defaultExecGit;
+  const baseBranchRes = execGit(['rev-parse', '--abbrev-ref', 'HEAD']);
+  const baseBranch = baseBranchRes.ok && baseBranchRes.stdout ? baseBranchRes.stdout : 'main';
+
+  let passedCleanly = 0;
+  let failedCount = 0;
+  let fixedCount = 0;
+  let escalatedCount = 0;
+  const results: AutofixResult[] = [];
+
+  log(
+    `[AUTOFIX-LOOP] Starting ${options.games} ${options.players}-player game(s) (bot=${bot}, startSeed=${startSeed}, maxTurns=${maxTurns}, push=${Boolean(options.pushOnPass)})`,
+  );
+
+  for (let i = 0; i < options.games; i += 1) {
+    const seed = startSeed + i;
+    const summary = runGame({ mode, seed, bot, maxTurns, failureOutputDir });
+
+    if (summary.passed) {
+      passedCleanly += 1;
+      log(
+        `[${i + 1}/${options.games}] PASS seed=${seed} turns=${summary.turnsPlayed} actions=${summary.actionsExecuted} winner=${summary.winnerId ?? 'none'}`,
+      );
+      continue;
+    }
+
+    failedCount += 1;
+    const failureFile =
+      summary.failureFilePath ?? path.join(failureOutputDir, `seed-${seed}.json`);
+    log(
+      `[${i + 1}/${options.games}] FAIL seed=${seed} (${summary.violations.map((v) => v.code).join(', ')}) -> running autofix on ${failureFile}`,
+    );
+
+    const fixRes = await runAutofix(
+      failureFile,
+      {
+        ...(options.model !== undefined ? { model: options.model } : {}),
+        ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
+        ...(options.ollamaUrl !== undefined ? { ollamaUrl: options.ollamaUrl } : {}),
+        ...(options.regressionsDir !== undefined ? { regressionsDir: options.regressionsDir } : {}),
+        ...(options.escalationsFile !== undefined
+          ? { escalationsFile: options.escalationsFile }
+          : {}),
+        ...(options.pushOnPass !== undefined ? { pushOnPass: options.pushOnPass } : {}),
+      },
+      depOverrides,
+    );
+    results.push(fixRes);
+
+    if (fixRes.fixed) {
+      fixedCount += 1;
+      log(
+        `[${i + 1}/${options.games}] FIXED seed=${seed} attempts=${fixRes.attempts} branch=${fixRes.branchName} commit=${fixRes.committedHash ?? 'n/a'}`,
+      );
+      // Return to baseBranch before continuing loop so next failing seed branches cleanly
+      execGit(['checkout', baseBranch]);
+    } else {
+      escalatedCount += 1;
+      log(
+        `[${i + 1}/${options.games}] ESCALATED seed=${seed} attempts=${fixRes.attempts} reverted=${fixRes.reverted} -> logged to ESCALATIONS.md`,
+      );
+    }
+  }
+
+  log(
+    `[AUTOFIX-LOOP] Complete: games=${options.games} passed=${passedCleanly} failed=${failedCount} fixed=${fixedCount} escalated=${escalatedCount}`,
+  );
+
+  return {
+    players: options.players,
+    gamesRun: options.games,
+    passedCleanly,
+    failedCount,
+    fixedCount,
+    escalatedCount,
+    results,
+  };
+}
+
+async function runCli(): Promise<void> {
+  const parsed = parseAutofixCliArgs(process.argv.slice(2));
+  if (!parsed) {
+    console.error(
+      'Usage:\n  npx tsx tests/sim/autofix.ts <tests/sim/failures/seed-N.json> [--push]\n  npx tsx tests/sim/autofix.ts --players=<2|4> --games=<N> [--seed=<N>] [--bot=fuzz|heuristic|mixed] [--max-turns=30] [--push]',
+    );
     process.exitCode = 1;
     return;
   }
 
-  const result = await runAutofix(failureFile, { pushOnPass });
-  console.log(JSON.stringify(result, null, 2));
-  process.exitCode = result.fixed ? 0 : 1;
+  if (parsed.mode === 'single') {
+    const result = await runAutofix(parsed.failureFile, { pushOnPass: parsed.pushOnPass });
+    console.log(JSON.stringify(result, null, 2));
+    process.exitCode = result.fixed ? 0 : 1;
+    return;
+  }
+
+  const loopSummary = await runAutofixLoop({
+    players: parsed.players,
+    games: parsed.games,
+    startSeed: parsed.startSeed,
+    bot: parsed.bot,
+    maxTurns: parsed.maxTurns,
+    pushOnPass: parsed.pushOnPass,
+  });
+  process.exitCode = loopSummary.escalatedCount > 0 ? 1 : 0;
 }
 
 const isDirectEntry =
