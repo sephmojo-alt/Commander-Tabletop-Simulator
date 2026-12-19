@@ -320,4 +320,269 @@ describe('Reported gameplay bugs (feat/mind-sculptor)', () => {
     expect(state.players[0]!.counters.energy).toBe(1);
     expect(state.players[0]!.life).toBe(startLife + 1);
   });
+
+  it('Ajani, Nacatl Pariah // Avenger transforms with back-face image & Loyalty 3 and executes +2, 0 (with/without red permanent), and -4', () => {
+    const FRONT_IMG = 'https://cards.scryfall.io/normal/front/0/d/ajani-front.jpg';
+    const BACK_IMG = 'https://cards.scryfall.io/normal/back/0/d/ajani-back.jpg';
+
+    const makeAjani = (id: string, seat: number) =>
+      makeCard(id, 'Ajani, Nacatl Pariah // Ajani, Nacatl Avenger', seat, {
+        manaCost: '{1}{W}',
+        manaValue: 2,
+        colors: ['W'],
+        colorIdentity: ['R', 'W'],
+        typeLine: 'Legendary Creature — Cat Warrior // Legendary Planeswalker — Ajani',
+        oracleText:
+          "When Ajani enters, create a 2/1 white Cat Warrior creature token.\nWhenever one or more other Cats you control die, you may exile Ajani, then return him to the battlefield transformed under his owner's control.",
+        basePower: '1',
+        baseToughness: '2',
+        img: FRONT_IMG,
+        activeFaceIndex: 0,
+        faces: [
+          {
+            name: 'Ajani, Nacatl Pariah',
+            manaCost: '{1}{W}',
+            typeLine: 'Legendary Creature — Cat Warrior',
+            oracleText:
+              "When Ajani enters, create a 2/1 white Cat Warrior creature token.\nWhenever one or more other Cats you control die, you may exile Ajani, then return him to the battlefield transformed under his owner's control.",
+            power: '1',
+            toughness: '2',
+            colors: ['W'],
+            img: FRONT_IMG,
+          },
+          {
+            name: 'Ajani, Nacatl Avenger',
+            manaCost: '',
+            typeLine: 'Legendary Planeswalker — Ajani',
+            oracleText:
+              '+2: Put a +1/+1 counter on each Cat you control.\n0: Create a 2/1 white Cat Warrior creature token. When you do, if you control a red permanent other than Ajani, he deals damage equal to the number of creatures you control to any target.\n−4: Each opponent chooses an artifact, a creature, an enchantment, and a planeswalker from among the nonland permanents they control, then sacrifices the rest.',
+            loyalty: '3',
+            colors: ['R', 'W'],
+            img: BACK_IMG,
+          },
+        ],
+        zone: 'battlefield',
+      });
+
+    const resolveTop = (s: ReturnType<typeof createInitialGameState>) => {
+      let cur = s;
+      for (let i = 0; i < 6 && cur.stack.length > 0; i++) {
+        cur = reduce(cur, { type: 'PASS_PRIORITY', seatIdx: cur.priority.holderSeat }).state;
+      }
+      return cur;
+    };
+
+    const ajani = makeAjani('ajani_0', 0);
+    const catToken = makeCard('cat_0', 'Cat Warrior', 0, {
+      typeLine: 'Token Creature — Cat Warrior',
+      basePower: '2',
+      baseToughness: '1',
+      colors: ['W'],
+      isToken: true,
+      zone: 'battlefield',
+    });
+    const ocelot = makeCard('ocelot_0', 'Ocelot Pride', 0, {
+      typeLine: 'Creature — Cat',
+      basePower: '1',
+      baseToughness: '1',
+      colors: ['W'],
+      zone: 'battlefield',
+    });
+    const guide = makeCard('guide_0', 'Guide of Souls', 0, {
+      typeLine: 'Creature — Human Cleric',
+      basePower: '1',
+      baseToughness: '2',
+      colors: ['W'],
+      zone: 'battlefield',
+    });
+    const oppCat = makeCard('opp_cat', 'Savannah Lions', 1, {
+      typeLine: 'Creature — Cat',
+      basePower: '2',
+      baseToughness: '1',
+      colors: ['W'],
+      zone: 'battlefield',
+    });
+    const oppBear = makeCard('opp_bear', 'Grizzly Bears', 1, {
+      typeLine: 'Creature — Bear',
+      basePower: '2',
+      baseToughness: '2',
+      colors: ['G'],
+      zone: 'battlefield',
+    });
+    const oppArt1 = makeCard('opp_art1', 'Sol Ring', 1, {
+      manaCost: '{1}',
+      manaValue: 1,
+      typeLine: 'Artifact',
+      zone: 'battlefield',
+    });
+    const oppArt2 = makeCard('opp_art2', 'Mox Amber', 1, {
+      manaCost: '{0}',
+      manaValue: 0,
+      typeLine: 'Legendary Artifact',
+      zone: 'battlefield',
+    });
+    const oppLand = makeCard('opp_land', 'Forest', 1, {
+      typeLine: 'Basic Land — Forest',
+      zone: 'battlefield',
+    });
+
+    let state = createInitialGameState({
+      format: 'MODERN',
+      rulesMode: 'STRICT',
+      seed: 77,
+      players: [
+        { name: 'Human', isAI: false },
+        { name: 'AI Bot', isAI: true },
+      ],
+    });
+    state.match.status = 'IN_GAME';
+    state.step = 'MAIN_1';
+    state.activeSeat = 0;
+    state.priority.holderSeat = 0;
+    state.cards = {
+      ajani_0: ajani,
+      cat_0: catToken,
+      ocelot_0: ocelot,
+      guide_0: guide,
+      opp_cat: oppCat,
+      opp_bear: oppBear,
+      opp_art1: oppArt1,
+      opp_art2: oppArt2,
+      opp_land: oppLand,
+    };
+    state.players[0]!.zones.battlefield = ['ajani_0', 'cat_0', 'ocelot_0', 'guide_0'];
+    state.players[1]!.zones.battlefield = ['opp_cat', 'opp_bear', 'opp_art1', 'opp_art2', 'opp_land'];
+    state.derived = evaluateLayers(state);
+
+    // 1. A non-Cat creature dying must NOT trigger Ajani's Cat-death transform trigger!
+    state = reduce(state, { type: 'MOVE_CARD', seatIdx: 0, cardId: 'guide_0', toZone: 'graveyard' }).state;
+    expect(state.triggerQueue.some((t) => t.sourceCardId === 'ajani_0')).toBe(false);
+
+    // Restore guide_0 to battlefield so we can verify +2 doesn't buff non-Cats later
+    state = reduce(state, { type: 'MOVE_CARD', seatIdx: 0, cardId: 'guide_0', toZone: 'battlefield' }).state;
+
+    // 2. Another Cat dying triggers Ajani -> MAY_TRIGGER -> exile & return transformed with back-face art + Loyalty 3!
+    state = reduce(state, { type: 'MOVE_CARD', seatIdx: 0, cardId: 'cat_0', toZone: 'graveyard' }).state;
+    const ajaniTrig = state.triggerQueue.find((t) => t.sourceCardId === 'ajani_0');
+    expect(ajaniTrig).toBeDefined();
+    state = reduce(state, { type: 'STACK_TRIGGER', seatIdx: 0, triggerId: ajaniTrig!.id }).state;
+    state = resolveTop(state);
+
+    const mayPrompt = state.prompts.find((p) => p.kind === 'MAY_TRIGGER');
+    expect(mayPrompt).toBeDefined();
+    state = reduce(state, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: mayPrompt!.id, choice: 'YES' }).state;
+
+    const flipped = state.cards['ajani_0']!;
+    const flippedD = state.derived.byCardId['ajani_0']!;
+    expect(flipped.activeFaceIndex).toBe(1);
+    expect(flipped.img).toBe(BACK_IMG);
+    expect(flipped.counters.Loyalty).toBe(3);
+    expect(flippedD.name).toBe('Ajani, Nacatl Avenger');
+    expect(flippedD.isPlaneswalker).toBe(true);
+    expect(flippedD.colors).toEqual(['R', 'W']);
+
+    const backDsl = compileCardDSL(flipped);
+    expect(backDsl.compileCoverage).toBe('FULL');
+    expect(backDsl.activatedAbilities.map((a) => a.loyaltyDelta)).toEqual([2, 0, -4]);
+
+    // 3. Activate +2: Put a +1/+1 counter on each Cat you control (Ocelot Pride gets +1/+1, Guide & opp Cat do NOT!)
+    const plus2 = backDsl.activatedAbilities.find((a) => a.loyaltyDelta === 2)!;
+    const actPlus2 = reduce(state, {
+      type: 'ACTIVATE_ABILITY',
+      seatIdx: 0,
+      cardId: 'ajani_0',
+      abilityIdx: plus2.actIdx,
+    });
+    expect(actPlus2.warnings).toEqual([]);
+    expect(actPlus2.state.stack[0]?.img).toBe(BACK_IMG);
+    expect(actPlus2.state.stack[0]?.name).toContain('Ajani, Nacatl Avenger');
+    state = resolveTop(actPlus2.state);
+
+    expect(state.cards['ajani_0']!.counters.Loyalty).toBe(5);
+    expect(state.cards['ocelot_0']!.counters['+1/+1']).toBe(1);
+    expect(state.cards['guide_0']!.counters['+1/+1']).toBeUndefined();
+    expect(state.cards['opp_cat']!.counters['+1/+1']).toBeUndefined();
+
+    // 4. Activate 0 WITHOUT another red permanent (Ajani himself is red, must NOT count!):
+    //    Creates 2/1 white Cat Warrior token, NO damage prompt!
+    state.cards['ajani_0']!.loyaltyUsedThisTurn = false;
+    const zeroAb = backDsl.activatedAbilities.find((a) => a.loyaltyDelta === 0)!;
+    const actZeroNoRed = reduce(state, {
+      type: 'ACTIVATE_ABILITY',
+      seatIdx: 0,
+      cardId: 'ajani_0',
+      abilityIdx: zeroAb.actIdx,
+    });
+    expect(actZeroNoRed.warnings).toEqual([]);
+    state = resolveTop(actZeroNoRed.state);
+    const catTokensAfterFirstZero = state.players[0]!.zones.battlefield
+      .map((id) => state.cards[id]!)
+      .filter((c) => c.isToken && /Cat Warrior/i.test(c.name));
+    expect(catTokensAfterFirstZero).toHaveLength(1);
+    expect(catTokensAfterFirstZero[0]!.colors).toEqual(['W']);
+    expect(state.prompts.some((p) => p.kind === 'CHOOSE_TARGET_DAMAGE')).toBe(false);
+
+    // 5. Add another red permanent (Goblin Bombardment) and activate 0 again:
+    //    Creates 2nd Cat Warrior token (now 4 creatures controlled: Ocelot, Guide, 2 Cat Warriors),
+    //    and prompts CHOOSE_TARGET_DAMAGE for 4 damage!
+    const bombardment = makeCard('bomb_0', 'Goblin Bombardment', 0, {
+      manaCost: '{1}{R}',
+      manaValue: 2,
+      colors: ['R'],
+      typeLine: 'Enchantment',
+      zone: 'battlefield',
+    });
+    state.cards['bomb_0'] = bombardment;
+    state.players[0]!.zones.battlefield.push('bomb_0');
+    state.cards['ajani_0']!.loyaltyUsedThisTurn = false;
+    state.derived = evaluateLayers(state);
+
+    const actZeroWithRed = reduce(state, {
+      type: 'ACTIVATE_ABILITY',
+      seatIdx: 0,
+      cardId: 'ajani_0',
+      abilityIdx: zeroAb.actIdx,
+    });
+    expect(actZeroWithRed.warnings).toEqual([]);
+    state = resolveTop(actZeroWithRed.state);
+
+    const dmgPrompt = state.prompts.find((p) => p.kind === 'CHOOSE_TARGET_DAMAGE');
+    expect(dmgPrompt).toBeDefined();
+    if (dmgPrompt && dmgPrompt.kind === 'CHOOSE_TARGET_DAMAGE') {
+      expect(dmgPrompt.amount).toBe(4);
+      const oppLifeBefore = state.players[1]!.life;
+      state = reduce(state, {
+        type: 'RESOLVE_PROMPT',
+        seatIdx: 0,
+        promptId: dmgPrompt.id,
+        choice: 'player:1',
+      }).state;
+      expect(state.players[1]!.life).toBe(oppLifeBefore - 4);
+    }
+
+    // 6. Activate -4: AI opponent has 2 creatures (opp_cat, opp_bear), 2 artifacts (Sol Ring, Mox Amber), 1 land (Forest)
+    //    Must keep 1 creature, 1 artifact, and Forest (land untouched), sacrificing the other creature & artifact!
+    state.cards['ajani_0']!.loyaltyUsedThisTurn = false;
+    const minus4 = backDsl.activatedAbilities.find((a) => a.loyaltyDelta === -4)!;
+    const actMinus4 = reduce(state, {
+      type: 'ACTIVATE_ABILITY',
+      seatIdx: 0,
+      cardId: 'ajani_0',
+      abilityIdx: minus4.actIdx,
+    });
+    expect(actMinus4.warnings).toEqual([]);
+    state = resolveTop(actMinus4.state);
+
+    expect(state.cards['ajani_0']!.counters.Loyalty).toBe(1);
+    const oppBf = state.players[1]!.zones.battlefield;
+    expect(oppBf).toContain('opp_land'); // land untouched
+    expect(oppBf.filter((id) => state.derived.byCardId[id]?.isCreature)).toHaveLength(1);
+    expect(oppBf.filter((id) => state.derived.byCardId[id]?.isArtifact)).toHaveLength(1);
+    expect(state.players[1]!.zones.graveyard).toHaveLength(2);
+
+    // 7. CR 712.8a: When Ajani leaves the battlefield, he resets to front face & front art!
+    state = reduce(state, { type: 'MOVE_CARD', seatIdx: 0, cardId: 'ajani_0', toZone: 'graveyard' }).state;
+    expect(state.cards['ajani_0']!.activeFaceIndex).toBe(0);
+    expect(state.cards['ajani_0']!.img).toBe(FRONT_IMG);
+  });
 });

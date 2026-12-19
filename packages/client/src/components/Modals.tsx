@@ -1511,9 +1511,81 @@ export const HandChoiceModal: React.FC<{
   );
 };
 
+const KeepPerTypeModal: React.FC<{
+  state: GameState;
+  prompt: Extract<EnginePrompt, { kind: 'KEEP_PER_TYPE_CHOICE' }>;
+  onDispatch: (a: GameAction) => void;
+  onClose: () => void;
+}> = ({ state, prompt, onDispatch, onClose }) => {
+  const [keepArt, setKeepArt] = useState<string>(prompt.artifactIds[0] || '');
+  const [keepCre, setKeepCre] = useState<string>(prompt.creatureIds[0] || '');
+  const [keepEnch, setKeepEnch] = useState<string>(prompt.enchantmentIds[0] || '');
+  const [keepPw, setKeepPw] = useState<string>(prompt.planeswalkerIds[0] || '');
+
+  const chosen = Array.from(new Set([keepArt, keepCre, keepEnch, keepPw].filter(Boolean)));
+  const sacCount = prompt.allNonlandIds.filter(cid => !chosen.includes(cid)).length;
+
+  const renderBucket = (label: string, ids: string[], value: string, onChange: (v: string) => void) => {
+    if (ids.length === 0) return null;
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div style={{ fontSize: 11.5, fontWeight: 700, color: '#93c5fd' }}>Keep 1 {label}:</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {ids.map(cid => {
+            const c = state.cards[cid];
+            const d = state.derived.byCardId[cid];
+            if (!c) return null;
+            const active = value === cid;
+            return (
+              <button
+                key={cid}
+                type="button"
+                className={active ? 'primary' : ''}
+                onClick={() => onChange(cid)}
+              >
+                {active ? '✓ ' : ''}{d?.name || c.name}
+                {d?.hasPT ? ` (${d.power}/${d.toughness})` : d?.isPlaneswalker ? ` (♦${d.loyalty})` : ''}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-card" style={{ maxWidth: 520 }} onClick={e => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>⚖️ Keep 1 Per Type &mdash; {prompt.sourceName}</h3>
+          <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
+        </div>
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ fontSize: 12.5, color: '#e2e8f0', lineHeight: 1.5 }}>
+            Choose an artifact, a creature, an enchantment, and a planeswalker from among the nonland permanents you control. The remaining {sacCount} nonland permanent(s) will be sacrificed.
+          </div>
+          {renderBucket('Artifact', prompt.artifactIds, keepArt, setKeepArt)}
+          {renderBucket('Creature', prompt.creatureIds, keepCre, setKeepCre)}
+          {renderBucket('Enchantment', prompt.enchantmentIds, keepEnch, setKeepEnch)}
+          {renderBucket('Planeswalker', prompt.planeswalkerIds, keepPw, setKeepPw)}
+        </div>
+        <div className="modal-foot">
+          <button
+            type="button"
+            className="danger"
+            onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: chosen.join(',') })}
+          >
+            Confirm &amp; Sacrifice {sacCount} Rest
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const ChoicePromptModal: React.FC<{
   state: GameState;
-  prompt: Extract<EnginePrompt, { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'WARD_PAYMENT' | 'PAY_OR_SACRIFICE' | 'PAY_ENERGY_CHOICE' | 'BOUNCE_OWN_CHOICE' }>;
+  prompt: Extract<EnginePrompt, { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'WARD_PAYMENT' | 'PAY_OR_SACRIFICE' | 'PAY_ENERGY_CHOICE' | 'BOUNCE_OWN_CHOICE' | 'CHOOSE_TARGET_DAMAGE' | 'KEEP_PER_TYPE_CHOICE' }>;
   onDispatch: (a: GameAction) => void;
   onClose: () => void;
 }> = ({ state, prompt, onDispatch, onClose }) => {
@@ -1716,6 +1788,79 @@ export const ChoicePromptModal: React.FC<{
         </div>
       </div>
     );
+  }
+
+  if (prompt.kind === 'CHOOSE_TARGET_DAMAGE') {
+    const legal = getLegalTargetsForRequirement(state, prompt.seatIdx, prompt.targetRequirement);
+    const playerTargets = legal.filter(t => t.kind === 'player');
+    const cardTargets = legal.filter(t => t.kind === 'card' && t.id);
+    return (
+      <div className="modal-backdrop">
+        <div className="modal-card" style={{ maxWidth: 520 }} onClick={e => e.stopPropagation()}>
+          <div className="modal-head">
+            <h3>🎯 Deal {prompt.amount} Damage &mdash; {prompt.sourceName}</h3>
+            <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
+          </div>
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontSize: 13, color: '#e2e8f0', lineHeight: 1.5 }}>
+              {prompt.reason}
+            </div>
+            {playerTargets.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: '#fca5a5' }}>Players:</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {playerTargets.map(t => {
+                    const tp = t.seatIdx !== undefined ? state.players[t.seatIdx] : undefined;
+                    return (
+                      <button
+                        key={`p_${t.seatIdx}`}
+                        type="button"
+                        className={t.seatIdx !== prompt.seatIdx ? 'danger' : ''}
+                        onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: `player:${t.seatIdx}` })}
+                      >
+                        🔥 {tp?.name || t.label} (Life: {tp?.life ?? '?'})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            {cardTargets.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: '#fde68a' }}>Creatures &amp; Planeswalkers:</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {cardTargets.map(t => {
+                    const tc = t.id ? state.cards[t.id] : undefined;
+                    const td = t.id ? state.derived.byCardId[t.id] : undefined;
+                    if (!tc) return null;
+                    const ownerLabel = state.players[tc.controllerSeat]?.name || `S${tc.controllerSeat + 1}`;
+                    const stat = td?.hasPT
+                      ? `${td.power}/${td.toughness}${td.damage ? `(-${td.damage})` : ''}`
+                      : td?.isPlaneswalker
+                      ? `♦${td.loyalty}`
+                      : '';
+                    return (
+                      <button
+                        key={tc.id}
+                        type="button"
+                        className={tc.controllerSeat !== prompt.seatIdx ? 'primary' : ''}
+                        onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: `card:${tc.id}` })}
+                      >
+                        🎯 {td?.name || tc.name} {stat ? `[${stat}]` : ''} ({ownerLabel})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (prompt.kind === 'KEEP_PER_TYPE_CHOICE') {
+    return <KeepPerTypeModal state={state} prompt={prompt} onDispatch={onDispatch} onClose={onClose} />;
   }
 
   if (prompt.kind === 'WARD_PAYMENT') {

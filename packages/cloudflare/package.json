@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@mind-sculptor/engine": "1.0.0-alpha.1"
+    "@mind-sculptor/engine": "*"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250408.0",

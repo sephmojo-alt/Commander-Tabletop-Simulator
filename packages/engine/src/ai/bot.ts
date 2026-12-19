@@ -6,7 +6,7 @@
 import { compileCardDSL } from '../dsl/compiler.js';
 import { checkAttackLegality, checkBlockLegality } from '../combat.js';
 import { canPayManaCost, createEmptyManaPool, parseManaCost } from '../state.js';
-import { getLegalTargetsForCard, getPlayableHandCardIds } from '../targeting.js';
+import { getLegalTargetsForCard, getLegalTargetsForRequirement, getPlayableHandCardIds } from '../targeting.js';
 import type { GameAction, GameState, ManaPool, TargetRef } from '../types/index.js';
 
 function getPotentialManaPool(state: GameState, seatIdx: number): { pool: ManaPool; untappedSources: Array<{ cardId: string; produces: Array<'W' | 'U' | 'B' | 'R' | 'G' | 'C'> }> } {
@@ -83,6 +83,10 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
     (p.kind === 'SHOCKLAND_CHOICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'WARD_PAYMENT' && p.seatIdx === seatIdx) ||
     (p.kind === 'PAY_OR_SACRIFICE' && p.seatIdx === seatIdx) ||
+    (p.kind === 'PAY_ENERGY_CHOICE' && p.seatIdx === seatIdx) ||
+    (p.kind === 'BOUNCE_OWN_CHOICE' && p.seatIdx === seatIdx) ||
+    (p.kind === 'CHOOSE_TARGET_DAMAGE' && p.seatIdx === seatIdx) ||
+    (p.kind === 'KEEP_PER_TYPE_CHOICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'LEGEND_RULE' && p.seatIdx === seatIdx) ||
     (p.kind === 'REPLACEMENT_CHOICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'ROLLBACK_VOTE' && p.requiredSeats.includes(seatIdx) && !p.approvals.includes(seatIdx))
@@ -117,6 +121,31 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
     if (myPrompt.kind === 'BOUNCE_OWN_CHOICE') {
       const choice = myPrompt.cardIds[0] || '';
       return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice };
+    }
+    if (myPrompt.kind === 'PAY_ENERGY_CHOICE') {
+      return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice: String(myPrompt.maxEnergy) };
+    }
+    if (myPrompt.kind === 'CHOOSE_TARGET_DAMAGE') {
+      const legal = getLegalTargetsForRequirement(state, seatIdx, myPrompt.targetRequirement);
+      const oppTargets = legal.filter(t => t.seatIdx !== seatIdx);
+      const pick =
+        oppTargets.find(t => t.kind === 'card' && t.id && state.derived.byCardId[t.id]?.isPlaneswalker) ||
+        oppTargets.find(t => t.kind === 'card' && t.id && state.derived.byCardId[t.id]?.isCreature) ||
+        oppTargets.find(t => t.kind === 'player') ||
+        oppTargets[0] ||
+        legal[0];
+      const choice = pick
+        ? (pick.kind === 'player' ? `player:${pick.seatIdx}` : `card:${pick.id}`)
+        : '';
+      return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice };
+    }
+    if (myPrompt.kind === 'KEEP_PER_TYPE_CHOICE') {
+      const chosen: string[] = [];
+      for (const bucket of [myPrompt.planeswalkerIds, myPrompt.creatureIds, myPrompt.artifactIds, myPrompt.enchantmentIds]) {
+        const pick = bucket.find(cid => !chosen.includes(cid));
+        if (pick) chosen.push(pick);
+      }
+      return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice: chosen.join(',') };
     }
     if (myPrompt.kind === 'HAND_CHOICE') {
       const handCards = player.zones.hand.map(id => state.cards[id]).filter(Boolean);

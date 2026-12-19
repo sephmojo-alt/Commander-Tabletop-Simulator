@@ -8,6 +8,7 @@ import type {
   ActivatedAbilitySpec,
   CardDSL,
   CardObject,
+  Color,
   ContinuousEffectSpec,
   ManaType,
   ModalSpellOption,
@@ -281,8 +282,13 @@ function classifyTriggerCondition(
   if (/^(?:~|this\s+\w+)\s+dies\b/.test(c)) return { event: 'DIES', scope: 'self' };
   if (/^(?:~|this\s+\w+)\s+leaves the battlefield\b/.test(c)) return { event: 'LEAVES_BATTLEFIELD', scope: 'self' };
   if (/\b(?:equipped|enchanted) creature dies\b/.test(c)) return { event: 'DIES', scope: 'attached_host' };
-  if (/\b(?:another|one or more other)\s+[a-z]+\s+you control dies?\b/.test(c)) {
-    return { event: 'DIES', scope: 'other_your_creature' };
+  const otherYourDies = c.match(/\b(?:another|one or more other)\s+([a-z]+)\s+you control dies?\b/);
+  if (otherYourDies) {
+    const noun = otherYourDies[1];
+    if (noun === 'creature' || noun === 'creatures' || noun === 'permanent' || noun === 'permanents') {
+      return { event: 'DIES', scope: 'other_your_creature' };
+    }
+    return { event: 'DIES', scope: `other_your_subtype:${singularizeSubtype(noun)}` };
   }
   if (/\ba creature you control dies\b/.test(c)) return { event: 'DIES', scope: 'your_creature' };
   if (/\ba creature an opponent controls dies\b/.test(c)) return { event: 'DIES', scope: 'opponent_creature' };
@@ -884,7 +890,13 @@ function parseSingleSentenceEffects(
     });
   }
 
-  // 4c. Sacrifice Self (Ball Lightning, Blistering Firecat) or Player Sacrifice (Edicts)
+  // 4c. Sacrifice Self (Ball Lightning, Blistering Firecat), Cataclysm-style Keep-1-Per-Type (Ajani -4), or Player Sacrifice (Edicts)
+  if (
+    /\beach\s+opponent\s+chooses\s+an\s+artifact,\s+a\s+creature,\s+an\s+enchantment,\s+and\s+a\s+planeswalker\s+from\s+among\s+the\s+nonland\s+permanents\s+they\s+control,\s+then\s+sacrifices\s+the\s+rest\b/i.test(low)
+  ) {
+    effects.push({ kind: 'SACRIFICE_KEEP_ONE_PER_TYPE', target: 'each_opponent' });
+    return effects;
+  }
   if (/\bsacrifice\s+~/i.test(low)) {
     effects.push({ kind: 'SACRIFICE_SELF', target: 'self' });
   } else if (/\beach\s+opponent\s+sacrifices\s+(?:a|one)\s+creature\b/i.test(low)) {
@@ -913,36 +925,117 @@ function parseSingleSentenceEffects(
     effects.push({ kind: 'TAP_UNTAP', target: 'permanent', untap: true });
   }
 
-  // 5. Direct Damage (including self-damage like Mana Vault, nonbasic land damage like Sunspine Lynx!)
+  // 5. Direct Damage (including self-damage like Mana Vault, nonbasic land damage like Sunspine Lynx,
+  //    and dynamic/reflexive damage like Ajani, Nacatl Avenger 0!)
+  const COLOR_NAME_MAP: Record<string, Color> = {
+    white: 'W',
+    blue: 'U',
+    black: 'B',
+    red: 'R',
+    green: 'G'
+  };
+  const isReflexiveWhenDo = /^when\s+you\s+do\b/i.test(low);
+  const condOtherColorMatch = txt.match(/\bif\s+you\s+control\s+an?\s+(white|blue|black|red|green)\s+permanent(?:\s+other\s+than\s+~)?\b/i);
+  const conditionOtherColorPermanent = condOtherColorMatch ? COLOR_NAME_MAP[condOtherColorMatch[1].toLowerCase()] : undefined;
+
   if (/deals\s+damage\s+to\s+each\s+player\s+equal\s+to\s+the\s+number\s+of\s+nonbasic\s+lands/i.test(low)) {
     effects.push({ kind: 'DEAL_DAMAGE', target: 'each_player', amount: 1, amountExpr: 'nonbasic_lands_controlled' });
+  }
+  const dmgDyn = txt.match(
+    /deals?\s+damage\s+equal\s+to\s+the\s+number\s+of\s+(creatures|artifacts)\s+you\s+control\s+to\s+(any\s+target|target\s+creature\s+or\s+planeswalker|target\s+creature|target\s+(?:player|opponent)|each\s+opponent)\b/i
+  );
+  if (dmgDyn) {
+    const expr: SpellEffectSpec['amountExpr'] =
+      dmgDyn[1].toLowerCase() === 'artifacts' ? 'artifacts_you_control' : 'creatures_you_control';
+    const tgtPhrase = dmgDyn[2].toLowerCase();
+    if (tgtPhrase === 'each opponent') {
+      effects.push({
+        kind: 'DEAL_DAMAGE',
+        target: 'each_opponent',
+        amount: 0,
+        amountExpr: expr,
+        ...(conditionOtherColorPermanent ? { conditionOtherColorPermanent } : {})
+      });
+    } else {
+      const req: TargetRequirementKind =
+        tgtPhrase.includes('any target')
+          ? 'any_target'
+          : tgtPhrase.includes('planeswalker')
+          ? 'creature_or_pw'
+          : tgtPhrase.includes('creature')
+          ? 'creature'
+          : 'player';
+      if (!isReflexiveWhenDo) setTarget(req);
+      effects.push({
+        kind: 'DEAL_DAMAGE',
+        target: req,
+        amount: 0,
+        amountExpr: expr,
+        ...(conditionOtherColorPermanent ? { conditionOtherColorPermanent } : {}),
+        ...(isReflexiveWhenDo ? { reflexiveTarget: true } : {})
+      });
+    }
   }
   const dmgSelf = txt.match(/(?:~|it)\s+deals\s+(\d+)\s+damage\s+to\s+you\b/i);
   if (dmgSelf) {
     effects.push({ kind: 'DEAL_DAMAGE', target: 'self', amount: parseInt(dmgSelf[1], 10) });
   }
-  const dmgAny = txt.match(/deals\s+(\d+)\s+damage\s+to\s+any\s+target/i);
-  const dmgCpw = txt.match(/deals\s+(\d+)\s+damage\s+to\s+target\s+creature\s+or\s+planeswalker/i);
-  const dmgCre = txt.match(/deals\s+(\d+)\s+damage\s+to\s+target\s+creature\b/i);
-  const dmgPlr = txt.match(/deals\s+(\d+)\s+damage\s+to\s+target\s+(?:player|opponent)/i);
-  const dmgAllCre = txt.match(/deals\s+(\d+)\s+damage\s+to\s+each\s+creature\b/i);
-  const dmgEachOpp = txt.match(/deals\s+(\d+)\s+damage\s+to\s+each\s+opponent\b/i);
+  const dmgAny = !dmgDyn ? txt.match(/deals\s+(\d+)\s+damage\s+to\s+any\s+target/i) : null;
+  const dmgCpw = !dmgDyn ? txt.match(/deals\s+(\d+)\s+damage\s+to\s+target\s+creature\s+or\s+planeswalker/i) : null;
+  const dmgCre = !dmgDyn ? txt.match(/deals\s+(\d+)\s+damage\s+to\s+target\s+creature\b/i) : null;
+  const dmgPlr = !dmgDyn ? txt.match(/deals\s+(\d+)\s+damage\s+to\s+target\s+(?:player|opponent)/i) : null;
+  const dmgAllCre = !dmgDyn ? txt.match(/deals\s+(\d+)\s+damage\s+to\s+each\s+creature\b/i) : null;
+  const dmgEachOpp = !dmgDyn ? txt.match(/deals\s+(\d+)\s+damage\s+to\s+each\s+opponent\b/i) : null;
   if (dmgAny) {
-    setTarget('any_target');
-    effects.push({ kind: 'DEAL_DAMAGE', target: 'any_target', amount: parseInt(dmgAny[1], 10) });
+    if (!isReflexiveWhenDo) setTarget('any_target');
+    effects.push({
+      kind: 'DEAL_DAMAGE',
+      target: 'any_target',
+      amount: parseInt(dmgAny[1], 10),
+      ...(conditionOtherColorPermanent ? { conditionOtherColorPermanent } : {}),
+      ...(isReflexiveWhenDo ? { reflexiveTarget: true } : {})
+    });
   } else if (dmgCpw) {
-    setTarget('creature_or_pw');
-    effects.push({ kind: 'DEAL_DAMAGE', target: 'creature_or_pw', amount: parseInt(dmgCpw[1], 10) });
+    if (!isReflexiveWhenDo) setTarget('creature_or_pw');
+    effects.push({
+      kind: 'DEAL_DAMAGE',
+      target: 'creature_or_pw',
+      amount: parseInt(dmgCpw[1], 10),
+      ...(conditionOtherColorPermanent ? { conditionOtherColorPermanent } : {}),
+      ...(isReflexiveWhenDo ? { reflexiveTarget: true } : {})
+    });
   } else if (dmgCre) {
-    setTarget('creature');
-    effects.push({ kind: 'DEAL_DAMAGE', target: 'creature', amount: parseInt(dmgCre[1], 10) });
+    if (!isReflexiveWhenDo) setTarget('creature');
+    effects.push({
+      kind: 'DEAL_DAMAGE',
+      target: 'creature',
+      amount: parseInt(dmgCre[1], 10),
+      ...(conditionOtherColorPermanent ? { conditionOtherColorPermanent } : {}),
+      ...(isReflexiveWhenDo ? { reflexiveTarget: true } : {})
+    });
   } else if (dmgPlr) {
-    setTarget('player');
-    effects.push({ kind: 'DEAL_DAMAGE', target: 'player', amount: parseInt(dmgPlr[1], 10) });
+    if (!isReflexiveWhenDo) setTarget('player');
+    effects.push({
+      kind: 'DEAL_DAMAGE',
+      target: 'player',
+      amount: parseInt(dmgPlr[1], 10),
+      ...(conditionOtherColorPermanent ? { conditionOtherColorPermanent } : {}),
+      ...(isReflexiveWhenDo ? { reflexiveTarget: true } : {})
+    });
   } else if (dmgAllCre) {
-    effects.push({ kind: 'DEAL_DAMAGE', target: 'all_creatures', amount: parseInt(dmgAllCre[1], 10) });
+    effects.push({
+      kind: 'DEAL_DAMAGE',
+      target: 'all_creatures',
+      amount: parseInt(dmgAllCre[1], 10),
+      ...(conditionOtherColorPermanent ? { conditionOtherColorPermanent } : {})
+    });
   } else if (dmgEachOpp) {
-    effects.push({ kind: 'DEAL_DAMAGE', target: 'each_opponent', amount: parseInt(dmgEachOpp[1], 10) });
+    effects.push({
+      kind: 'DEAL_DAMAGE',
+      target: 'each_opponent',
+      amount: parseInt(dmgEachOpp[1], 10),
+      ...(conditionOtherColorPermanent ? { conditionOtherColorPermanent } : {})
+    });
   }
 
   // 6. Pump Until End of Turn
@@ -1059,23 +1152,49 @@ function parseSingleSentenceEffects(
     effects.push({ kind: 'EXTRA_TURN', target: 'self' });
   }
 
-  // 8c4. Put counters on ~ or target creature (Aether Vial, Floodpits Drowner, Guide of Souls)
+  // 8c4. Put counters on ~, target creature, or each <Subtype|creature> you control (Ajani +2, Cathars' Crusade, Aether Vial)
   const ctrSelfMatch = txt.match(/\bput\s+(a|an|one|two|three|four|five|\d+)\s+([+−-]\d+\/[+−-]\d+|[a-z]+)\s+counters?\s+on\s+~/i);
   if (ctrSelfMatch) {
     effects.push({
       kind: 'ADD_COUNTERS',
       target: 'self',
-      counterType: ctrSelfMatch[2],
+      counterType: ctrSelfMatch[2].replace('−', '-'),
       amount: parseWordOrInt(ctrSelfMatch[1], 1)
     });
   } else {
-    const ctrTgtMatch = txt.match(/\bput\s+(a|an|one|two|three|four|five|\d+)\s+([+−-]\d+\/[+−-]\d+|[a-z]+)\s+counters?\s+on\s+target\s+creature\b/i);
-    if (ctrTgtMatch) {
+    const ctrEachYourMatch = txt.match(
+      /\bput\s+(a|an|one|two|three|four|five|\d+)\s+([+−-]\d+\/[+−-]\d+|[a-z]+)\s+counters?\s+on\s+each\s+(?:(other)\s+)?([a-z]+)\s+you\s+control\b/i
+    );
+    const ctrEachAllMatch = !ctrEachYourMatch
+      ? txt.match(/\bput\s+(a|an|one|two|three|four|five|\d+)\s+([+−-]\d+\/[+−-]\d+|[a-z]+)\s+counters?\s+on\s+each\s+creature\b/i)
+      : null;
+    const ctrTgtMatch = !ctrEachYourMatch && !ctrEachAllMatch
+      ? txt.match(/\bput\s+(a|an|one|two|three|four|five|\d+)\s+([+−-]\d+\/[+−-]\d+|[a-z]+)\s+counters?\s+on\s+target\s+creature\b/i)
+      : null;
+    if (ctrEachYourMatch) {
+      const nounLow = ctrEachYourMatch[4].toLowerCase();
+      const isGenericCreature = nounLow === 'creature' || nounLow === 'creatures';
+      effects.push({
+        kind: 'ADD_COUNTERS',
+        target: 'your_creatures',
+        counterType: ctrEachYourMatch[2].replace('−', '-'),
+        amount: parseWordOrInt(ctrEachYourMatch[1], 1),
+        ...(ctrEachYourMatch[3] ? { excludeSelf: true } : {}),
+        ...(!isGenericCreature ? { subtypeFilter: singularizeSubtype(nounLow) } : {})
+      });
+    } else if (ctrEachAllMatch) {
+      effects.push({
+        kind: 'ADD_COUNTERS',
+        target: 'all_creatures',
+        counterType: ctrEachAllMatch[2].replace('−', '-'),
+        amount: parseWordOrInt(ctrEachAllMatch[1], 1)
+      });
+    } else if (ctrTgtMatch) {
       setTarget('creature');
       effects.push({
         kind: 'ADD_COUNTERS',
         target: 'creature',
-        counterType: ctrTgtMatch[2],
+        counterType: ctrTgtMatch[2].replace('−', '-'),
         amount: parseWordOrInt(ctrTgtMatch[1], 1)
       });
     }
@@ -1146,6 +1265,12 @@ function parseSingleSentenceEffects(
   if (tokCre) {
     const [pw, tg] = tokCre[3].split('/');
     const rawDesc = tokCre[4].trim();
+    const tokenColors: Color[] = [];
+    if (/\bwhite\b/i.test(rawDesc)) tokenColors.push('W');
+    if (/\bblue\b/i.test(rawDesc)) tokenColors.push('U');
+    if (/\bblack\b/i.test(rawDesc)) tokenColors.push('B');
+    if (/\bred\b/i.test(rawDesc)) tokenColors.push('R');
+    if (/\bgreen\b/i.test(rawDesc)) tokenColors.push('G');
     const subtypes = rawDesc
       .split(/\s+/)
       .filter(w => !/^(white|blue|black|red|green|colorless|artifact|enchantment|legendary|and)$/i.test(w))
@@ -1165,6 +1290,7 @@ function parseSingleSentenceEffects(
       tokenTypeLine: `${typePrefix} — ${subtypes}`,
       tokenPower: pw,
       tokenToughness: tg,
+      ...(tokenColors.length ? { tokenColors } : {}),
       keywords: kwList,
       tapped
     });
@@ -1357,9 +1483,9 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
     }
 
     // 2. Planeswalker Loyalty Abilities (+2: ..., 0: ..., −1: ..., -3: ...)
-    const loyMatch = isPlaneswalker ? line.match(/^([+−-]\d+|0)\s*:\s*(.+)$/) : null;
+    const loyMatch = isPlaneswalker ? line.match(/^([+−–-]\d+|0)\s*:\s*(.+)$/) : null;
     if (loyMatch) {
-      const rawDelta = loyMatch[1].replace('−', '-');
+      const rawDelta = loyMatch[1].replace(/[−–]/g, '-');
       const loyaltyDelta = parseInt(rawDelta, 10) || 0;
       const effectText = loyMatch[2].trim();
       const parsedEff = parseClauseSpellEffects(effectText);

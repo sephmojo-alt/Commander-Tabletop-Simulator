@@ -369,6 +369,11 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                           {d.power}/{d.toughness}{d.damage > 0 ? `(-${d.damage})` : ''}
                         </span>
                       )}
+                      {d && !d.hasPT && d.isPlaneswalker && (
+                        <span className="card-pt" style={{ borderColor: '#f59e0b', color: '#fde68a' }} title={`Loyalty: ${d.loyalty}`}>
+                          ♦ {d.loyalty}
+                        </span>
+                      )}
                     </div>
                   </div>
                 );
@@ -608,7 +613,9 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                       onMouseLeave={() => onCardHover?.(null)}
                       title={tooltip}
                     >
-                      {bgCard?.img && <img className="zone-pile-bg" src={bgCard.img} alt="" draggable={false} />}
+                      {bgCard && getDisplayCardImg(bgCard) && (
+                        <img className="zone-pile-bg" src={getDisplayCardImg(bgCard)} alt="" draggable={false} />
+                      )}
                       <div className="zone-pile-info">
                         <span className="zone-pile-title">{title}</span>
                         <span className="zone-pile-count">{countText}</span>

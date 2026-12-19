@@ -477,9 +477,11 @@ function executeMoveCardWithReplacement(
     card.zone = 'battlefield';
     card.timestamp = state.nextTimestamp++;
     card.summoningSick = true;
-    // Auto-init Planeswalker starting loyalty
-    const startLoy = parseBasePTNumber(card.baseLoyalty);
-    if (/\bplaneswalker\b/i.test(card.typeLine) && startLoy && !card.counters.Loyalty) {
+    // Auto-init Planeswalker starting loyalty (respecting active DFC/MDFC face)
+    const activeFace = card.faces?.[card.activeFaceIndex || 0];
+    const effTypeLine = activeFace?.typeLine || card.typeLine;
+    const startLoy = parseBasePTNumber(activeFace?.loyalty ?? card.baseLoyalty);
+    if (/\bplaneswalker\b/i.test(effTypeLine) && startLoy && !card.counters.Loyalty) {
       card.counters.Loyalty = startLoy;
     }
     // ETB tapped & Shocklands (pay 2 life or enters tapped)
@@ -513,6 +515,11 @@ function executeMoveCardWithReplacement(
     card.attachedTo = null;
     card.ptMod = '';
     card.noUntap = false;
+    // CR 712.8a: In any zone other than the battlefield, a transforming DFC has only its front-face characteristics
+    if (card.faces && card.faces.length > 0) {
+      card.activeFaceIndex = 0;
+      if (card.faces[0].img) card.img = card.faces[0].img;
+    }
     if (finalZone !== 'exile') {
       card.exiledUntilSourceLeavesId = undefined;
       card.delayedReturnEndStep = undefined;
@@ -1246,12 +1253,25 @@ function executeEffectListInternal(
       }
 
       case 'DEAL_DAMAGE': {
-        const amt = eff.amount || 0;
-        if (amt <= 0 && !eff.amountExpr) break;
         const srcCard = item.cardId ? state.cards[item.cardId] : item.sourceCardId ? state.cards[item.sourceCardId] : undefined;
-        if (eff.target === 'self') {
-          applyNonCombatDamageInternal(state, ctrlSeat, 'player', ctrlSeat, undefined, amt, events, srcCard);
-        } else if (eff.target === 'each_player' && eff.amountExpr === 'nonbasic_lands_controlled') {
+        // Optional reflexive / intervening condition ("if you control a red permanent other than ~")
+        if (eff.conditionOtherColorPermanent) {
+          const reqColor = eff.conditionOtherColorPermanent;
+          const ctrlPlayer = state.players[ctrlSeat];
+          const hasOtherColoredPerm = Boolean(
+            ctrlPlayer?.zones.battlefield.some(cid => {
+              if (srcCard && cid === srcCard.id) return false;
+              const d = state.derived.byCardId[cid];
+              return Boolean(d && d.colors.includes(reqColor));
+            })
+          );
+          if (!hasOtherColoredPerm) {
+            appendLog(state, ctrlSeat, 'action', `${item.name}: no other ${reqColor} permanent controlled — reflexive damage skipped.`);
+            break;
+          }
+        }
+
+        if (eff.target === 'each_player' && eff.amountExpr === 'nonbasic_lands_controlled') {
           for (const p of state.players) {
             if (p.lost) continue;
             const nonBasics = p.zones.battlefield.filter(cid => {
@@ -1262,6 +1282,60 @@ function executeEffectListInternal(
               applyNonCombatDamageInternal(state, ctrlSeat, 'player', p.seatIdx, undefined, nonBasics, events, srcCard);
             }
           }
+          break;
+        }
+
+        const amt = eff.amountExpr
+          ? evaluateAmountExpr(state, ctrlSeat, eff.amountExpr, eff.amount || 0)
+          : (eff.amount || 0);
+        if (amt <= 0) break;
+
+        if (eff.reflexiveTarget && !primaryTarget) {
+          const req: import('./types/index.js').TargetRequirementKind =
+            eff.target === 'any_target' || eff.target === 'creature_or_pw' || eff.target === 'creature' || eff.target === 'player'
+              ? eff.target
+              : 'any_target';
+          const legal = getLegalTargetsForRequirement(state, ctrlSeat, req);
+          if (legal.length === 0) break;
+          const ctrlPlayer = state.players[ctrlSeat];
+          if (ctrlPlayer && !ctrlPlayer.isAI) {
+            state.prompts.push({
+              id: `choose_dmg_${state.seq}_${state.nextTimestamp++}`,
+              kind: 'CHOOSE_TARGET_DAMAGE',
+              seatIdx: ctrlSeat,
+              sourceCardId: srcCard?.id,
+              sourceName: item.name,
+              amount: amt,
+              targetRequirement: req,
+              reason: `${item.name} deals ${amt} damage to any target.`
+            });
+            appendLog(state, ctrlSeat, 'action', `${ctrlPlayer.name} must choose a target for ${amt} damage (${item.name}).`);
+            break;
+          }
+          // AI chooses best legal opponent target (planeswalker / killable creature / opponent player)
+          const oppTargets = legal.filter(t => t.seatIdx !== ctrlSeat);
+          const pick =
+            oppTargets.find(t => t.kind === 'card' && t.id && state.derived.byCardId[t.id]?.isPlaneswalker) ||
+            oppTargets.find(t => {
+              if (t.kind !== 'card' || !t.id) return false;
+              const td = state.derived.byCardId[t.id];
+              const tc = state.cards[t.id];
+              return Boolean(td?.isCreature && (td.toughness ?? 0) - (tc?.damage || 0) <= amt);
+            }) ||
+            oppTargets.find(t => t.kind === 'player') ||
+            oppTargets[0] ||
+            legal[0];
+          if (pick.kind === 'player' && pick.seatIdx !== undefined) {
+            applyNonCombatDamageInternal(state, ctrlSeat, 'player', pick.seatIdx, undefined, amt, events, srcCard);
+          } else if (pick.kind === 'card' && pick.id) {
+            const tc = state.cards[pick.id];
+            if (tc) applyNonCombatDamageInternal(state, ctrlSeat, 'card', tc.controllerSeat, tc.id, amt, events, srcCard);
+          }
+          break;
+        }
+
+        if (eff.target === 'self') {
+          applyNonCombatDamageInternal(state, ctrlSeat, 'player', ctrlSeat, undefined, amt, events, srcCard);
         } else if (eff.target === 'all_creatures') {
           for (const p of state.players) {
             for (const cid of [...p.zones.battlefield]) {
@@ -1726,7 +1800,9 @@ function executeEffectListInternal(
               typeLine: eff.tokenTypeLine || 'Token Creature',
               power: eff.tokenPower,
               toughness: eff.tokenToughness,
-              colors: eff.tokenName === 'Warrior' ? ['R'] : eff.tokenName === 'Cat' ? ['W'] : [],
+              colors: eff.tokenColors?.length
+                ? eff.tokenColors
+                : (eff.tokenName === 'Warrior' ? ['R'] : eff.tokenName === 'Cat' ? ['W'] : []),
               keywords: eff.keywords,
               oracleText: eff.tokenOracleText,
               tapped: eff.tapped,
@@ -1853,11 +1929,40 @@ function executeEffectListInternal(
       case 'EXILE_SELF_TRANSFORM': {
         const src = item.sourceCardId ? state.cards[item.sourceCardId] : undefined;
         if (src && src.zone === 'battlefield' && src.faces && src.faces.length > 1) {
+          const oldName = src.faces[src.activeFaceIndex || 0]?.name || src.name;
+          // CR 701.28 / CR 400.7: Exiled and returned transformed under its owner's control as a new object!
+          if (src.controllerSeat !== src.ownerSeat) {
+            removeCardFromCurrentZone(state, src);
+            src.controllerSeat = src.ownerSeat;
+            state.players[src.ownerSeat]?.zones.battlefield.push(src.id);
+          }
           src.activeFaceIndex = (src.activeFaceIndex + 1) % src.faces.length;
           const backFace = src.faces[src.activeFaceIndex];
+          if (backFace.img) src.img = backFace.img;
           src.tapped = false;
           src.damage = 0;
-          appendLog(state, ctrlSeat, 'action', `${src.name} exiled and returned transformed as ${backFace.name}!`);
+          src.deathtouchDamageReceived = false;
+          src.attachedTo = null;
+          src.ptMod = '';
+          src.summoningSick = true;
+          src.loyaltyUsedThisTurn = false;
+          src.counters = {};
+          src.timestamp = state.nextTimestamp++;
+          delete state.combat.attackers[src.id];
+          delete state.combat.blockers[src.id];
+          // CR 306.5b: Planeswalker entering the battlefield gets starting loyalty counters!
+          const startLoy = parseBasePTNumber(backFace.loyalty);
+          if (/\bplaneswalker\b/i.test(backFace.typeLine) && startLoy) {
+            src.counters.Loyalty = startLoy;
+          }
+          state.derived = evaluateLayers(state);
+          enqueueTriggersForEvent(state, 'ENTERS_BATTLEFIELD', src.controllerSeat, src);
+          appendLog(
+            state,
+            ctrlSeat,
+            'action',
+            `${oldName} exiled and returned transformed as ${backFace.name}${src.counters.Loyalty ? ` (Loyalty ${src.counters.Loyalty})` : ''}!`
+          );
         }
         break;
       }
@@ -2055,6 +2160,29 @@ function executeEffectListInternal(
       case 'ADD_COUNTERS': {
         const amt = eff.amount || 1;
         const cType = eff.counterType || '+1/+1';
+        if (eff.target === 'your_creatures' || eff.target === 'all_creatures') {
+          const subRe = eff.subtypeFilter ? new RegExp(`\\b${eff.subtypeFilter}\\b`, 'i') : null;
+          let countHit = 0;
+          for (const p of state.players) {
+            if (p.lost) continue;
+            if (eff.target === 'your_creatures' && p.seatIdx !== ctrlSeat) continue;
+            for (const cid of [...p.zones.battlefield]) {
+              if (eff.excludeSelf && cid === item.sourceCardId) continue;
+              const d = state.derived.byCardId[cid];
+              if (!d?.isCreature) continue;
+              if (subRe && !subRe.test(d.typeLine)) continue;
+              executeAddCounters(state, ctrlSeat, cid, cType, amt, events);
+              countHit++;
+            }
+          }
+          appendLog(
+            state,
+            ctrlSeat,
+            'action',
+            `${item.name} put ${amt} ${cType} counter(s) on ${countHit} ${eff.subtypeFilter ? `${eff.subtypeFilter} ` : ''}creature(s).`
+          );
+          break;
+        }
         let tgtCard: CardObject | undefined;
         if (eff.target === 'self' && item.sourceCardId) tgtCard = state.cards[item.sourceCardId];
         else if (primaryTarget?.kind === 'card' && primaryTarget.id) tgtCard = state.cards[primaryTarget.id];
@@ -2101,6 +2229,73 @@ function executeEffectListInternal(
             executeMoveCardWithReplacement(state, state.cards[creId], 'graveyard', events);
             appendLog(state, sIdx, 'action', `${p.name} sacrificed ${state.cards[creId].name} (${item.name}).`);
           }
+        }
+        break;
+      }
+
+      case 'SACRIFICE_KEEP_ONE_PER_TYPE': {
+        // Ajani, Nacatl Avenger -4 / Cataclysm style: each opponent chooses an artifact, creature, enchantment, and planeswalker from among nonland permanents they control, then sacrifices the rest.
+        const scoreKeep = (cid: string): number => {
+          const c = state.cards[cid];
+          const d = state.derived.byCardId[cid];
+          return (c?.manaValue || 0) * 10 + (d?.power || 0) * 2 + (d?.loyalty || 0) * 3;
+        };
+        for (const p of state.players) {
+          if (p.seatIdx === ctrlSeat || p.lost) continue;
+          const allNonlandIds = p.zones.battlefield.filter(cid => {
+            const d = state.derived.byCardId[cid];
+            return Boolean(d && !d.isLand);
+          });
+          if (allNonlandIds.length === 0) continue;
+          const artifactIds = allNonlandIds.filter(cid => state.derived.byCardId[cid]?.isArtifact);
+          const creatureIds = allNonlandIds.filter(cid => state.derived.byCardId[cid]?.isCreature);
+          const enchantmentIds = allNonlandIds.filter(cid => state.derived.byCardId[cid]?.isEnchantment);
+          const planeswalkerIds = allNonlandIds.filter(cid => state.derived.byCardId[cid]?.isPlaneswalker);
+
+          const hasRealChoice =
+            artifactIds.length > 1 ||
+            creatureIds.length > 1 ||
+            enchantmentIds.length > 1 ||
+            planeswalkerIds.length > 1;
+
+          if (!p.isAI && hasRealChoice) {
+            state.prompts.push({
+              id: `keep_type_${state.seq}_${state.nextTimestamp++}`,
+              kind: 'KEEP_PER_TYPE_CHOICE',
+              seatIdx: p.seatIdx,
+              sourceName: item.name,
+              artifactIds,
+              creatureIds,
+              enchantmentIds,
+              planeswalkerIds,
+              allNonlandIds
+            });
+            appendLog(state, p.seatIdx, 'action', `${p.name} must choose up to 1 artifact, creature, enchantment, and planeswalker to keep (${item.name}).`);
+            continue;
+          }
+
+          const keepSet = new Set<string>();
+          for (const bucket of [planeswalkerIds, creatureIds, artifactIds, enchantmentIds]) {
+            const best = [...bucket].sort((a, b) => scoreKeep(b) - scoreKeep(a))[0];
+            if (best) keepSet.add(best);
+          }
+          const sacrificed: string[] = [];
+          for (const cid of allNonlandIds) {
+            if (keepSet.has(cid)) continue;
+            const c = state.cards[cid];
+            if (c && c.zone === 'battlefield') {
+              sacrificed.push(state.derived.byCardId[cid]?.name || c.name);
+              executeMoveCardWithReplacement(state, c, 'graveyard', events);
+            }
+          }
+          appendLog(
+            state,
+            p.seatIdx,
+            'action',
+            sacrificed.length > 0
+              ? `${p.name} kept ${keepSet.size} nonland permanent(s) and sacrificed ${sacrificed.join(', ')} (${item.name}).`
+              : `${p.name} kept all ${keepSet.size} nonland permanent(s) (${item.name}).`
+          );
         }
         break;
       }
@@ -3000,9 +3195,12 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       }
 
       // Execute ability type — all non-mana activated abilities (including Equip & Fetchlands!) use The Stack (CR 602.2)
+      const activeFace = card.faces?.[card.activeFaceIndex || 0];
+      const activeCardName = activeFace?.name || card.name;
+      const activeCardImg = activeFace?.img || card.img;
       if (ab.kind === 'SAC_MANA') {
         player.manaPool.C += 1;
-        appendLog(state, action.seatIdx, 'action', `${player.name} sacrificed ${card.name} for mana.`);
+        appendLog(state, action.seatIdx, 'action', `${player.name} sacrificed ${activeCardName} for mana.`);
       } else if (ab.kind === 'EQUIP') {
         const tgt = action.targets![0];
         const hostName = (tgt.id && state.cards[tgt.id]?.name) || 'creature';
@@ -3010,18 +3208,18 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           id: `ab_${state.seq}_${card.id}_${ab.actIdx}`,
           kind: 'ability',
           abilityKind: 'EQUIP',
-          name: `${card.name}: Equip -> ${hostName}`,
-          img: card.img,
+          name: `${activeCardName}: Equip -> ${hostName}`,
+          img: activeCardImg,
           controllerSeat: action.seatIdx,
           ownerSeat: card.ownerSeat,
           sourceCardId: card.id,
-          oracleText: ab.effectText || `Attach ${card.name} to target creature you control.`,
+          oracleText: ab.effectText || `Attach ${activeCardName} to target creature you control.`,
           optional: false,
           targets: [tgt],
           targetRequirement: 'creature',
           quickEffects: []
         });
-        appendLog(state, action.seatIdx, 'action', `${player.name} put Equip (${card.name} -> ${hostName}) on The Stack.`);
+        appendLog(state, action.seatIdx, 'action', `${player.name} put Equip (${activeCardName} -> ${hostName}) on The Stack.`);
         if (applyPostStackPriority(state, action.seatIdx, action.holdPriority, events)) {
           return { state, events, warnings };
         }
@@ -3031,8 +3229,8 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           kind: 'ability',
           abilityKind: 'FETCH_LAND',
           fetchSubtypes: ab.fetchSubtypes ? [...ab.fetchSubtypes] : [],
-          name: `${card.name}: Fetch (${(ab.fetchSubtypes || []).join('/')})`,
-          img: card.img,
+          name: `${activeCardName}: Fetch (${(ab.fetchSubtypes || []).join('/')})`,
+          img: activeCardImg,
           controllerSeat: action.seatIdx,
           ownerSeat: card.ownerSeat,
           sourceCardId: card.id,
@@ -3041,7 +3239,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           targets: [],
           quickEffects: []
         });
-        appendLog(state, action.seatIdx, 'action', `${player.name} activated ${card.name} (Fetch ability on The Stack).`);
+        appendLog(state, action.seatIdx, 'action', `${player.name} activated ${activeCardName} (Fetch ability on The Stack).`);
         if (applyPostStackPriority(state, action.seatIdx, action.holdPriority, events)) {
           return { state, events, warnings };
         }
@@ -3051,8 +3249,8 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           id: `ab_${state.seq}_${card.id}_${ab.actIdx}`,
           kind: 'ability',
           abilityKind: ab.kind,
-          name: `${card.name}: ${ab.label || ab.costText}`,
-          img: card.img,
+          name: `${activeCardName}: ${ab.label || ab.costText}`,
+          img: activeCardImg,
           controllerSeat: action.seatIdx,
           ownerSeat: card.ownerSeat,
           sourceCardId: card.id,
@@ -3918,10 +4116,16 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         return { state: prevState, events, warnings };
       }
       if (card && card.faces && card.faces.length > 1) {
+        const oldName = card.faces[card.activeFaceIndex || 0]?.name || card.name;
         card.activeFaceIndex = (card.activeFaceIndex + 1) % card.faces.length;
         const face = card.faces[card.activeFaceIndex];
+        if (face.img) card.img = face.img;
+        const startLoy = parseBasePTNumber(face.loyalty);
+        if (/\bplaneswalker\b/i.test(face.typeLine) && startLoy && card.counters.Loyalty === undefined) {
+          card.counters.Loyalty = startLoy;
+        }
         const actor = state.players[action.seatIdx];
-        appendLog(state, action.seatIdx, 'action', `${actor?.name || 'Player'} flipped ${card.name} -> ${face.name}.`);
+        appendLog(state, action.seatIdx, 'action', `${actor?.name || 'Player'} flipped ${oldName} -> ${face.name}.`);
       }
       break;
     }
@@ -4210,6 +4414,52 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           executeMoveCardWithReplacement(state, tc, 'hand', events);
           appendLog(state, prompt.seatIdx, 'action', `${prompt.sourceName} returned ${tc.name} to its owner's hand.`);
         }
+      } else if (prompt.kind === 'CHOOSE_TARGET_DAMAGE') {
+        const rawChoice = String(action.choice || '');
+        const srcCard = prompt.sourceCardId ? state.cards[prompt.sourceCardId] : undefined;
+        if (rawChoice.startsWith('player:')) {
+          const tgtSeat = Number.parseInt(rawChoice.slice('player:'.length), 10);
+          if (Number.isFinite(tgtSeat) && state.players[tgtSeat] && !state.players[tgtSeat].lost) {
+            applyNonCombatDamageInternal(state, prompt.seatIdx, 'player', tgtSeat, undefined, prompt.amount, events, srcCard);
+          }
+        } else if (rawChoice.startsWith('card:')) {
+          const cid = rawChoice.slice('card:'.length);
+          const tc = state.cards[cid];
+          if (tc && tc.zone === 'battlefield') {
+            applyNonCombatDamageInternal(state, prompt.seatIdx, 'card', tc.controllerSeat, tc.id, prompt.amount, events, srcCard);
+          }
+        }
+      } else if (prompt.kind === 'KEEP_PER_TYPE_CHOICE') {
+        const chosenList = String(action.choice || '').split(',').map(s => s.trim()).filter(Boolean);
+        const keepSet = new Set<string>();
+        const allowedBuckets = [prompt.artifactIds, prompt.creatureIds, prompt.enchantmentIds, prompt.planeswalkerIds];
+        const usedBuckets = new Set<number>();
+        for (const cid of chosenList) {
+          if (!prompt.allNonlandIds.includes(cid)) continue;
+          const bIdx = allowedBuckets.findIndex((b, idx) => !usedBuckets.has(idx) && b.includes(cid));
+          if (bIdx !== -1) {
+            usedBuckets.add(bIdx);
+            keepSet.add(cid);
+          }
+        }
+        const p = state.players[prompt.seatIdx];
+        const sacrificed: string[] = [];
+        for (const cid of prompt.allNonlandIds) {
+          if (keepSet.has(cid)) continue;
+          const c = state.cards[cid];
+          if (c && c.zone === 'battlefield') {
+            sacrificed.push(state.derived.byCardId[cid]?.name || c.name);
+            executeMoveCardWithReplacement(state, c, 'graveyard', events);
+          }
+        }
+        appendLog(
+          state,
+          prompt.seatIdx,
+          'action',
+          sacrificed.length > 0
+            ? `${p?.name || 'Player'} kept ${keepSet.size} nonland permanent(s) and sacrificed ${sacrificed.join(', ')} (${prompt.sourceName}).`
+            : `${p?.name || 'Player'} kept ${keepSet.size} nonland permanent(s) (${prompt.sourceName}).`
+        );
       }
       break;
     }

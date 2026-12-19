@@ -82,6 +82,15 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
           else if (trig.scope === 'opponent_creature') fires = evIsCreature && event.seatIdx !== controllerSeat;
           else if (trig.scope === 'your_creature') fires = evIsCreature && event.seatIdx === controllerSeat;
           else if (trig.scope === 'other_your_creature') fires = evIsCreature && event.seatIdx === controllerSeat && evCard?.id !== card.id;
+          else if (trig.scope.startsWith('other_your_subtype:')) {
+            const sub = trig.scope.slice('other_your_subtype:'.length);
+            fires = Boolean(
+              evIsCreature &&
+              event.seatIdx === controllerSeat &&
+              evCard?.id !== card.id &&
+              new RegExp(`\\b${sub}\\b`, 'i').test(evType)
+            );
+          }
           else if (trig.scope === 'any_creature') fires = evIsCreature;
           else if (trig.scope === 'other_any_creature') fires = evIsCreature && evCard?.id !== card.id;
           else if (trig.scope === 'your_artifact') fires = evIsArtifact && event.seatIdx === controllerSeat;
@@ -94,6 +103,15 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
           }
           else if (trig.scope === 'your_creature') fires = evIsCreature && event.seatIdx === controllerSeat;
           else if (trig.scope === 'other_your_creature') fires = evIsCreature && event.seatIdx === controllerSeat && evCard?.id !== card.id;
+          else if (trig.scope.startsWith('other_your_subtype:')) {
+            const sub = trig.scope.slice('other_your_subtype:'.length);
+            fires = Boolean(
+              evIsCreature &&
+              event.seatIdx === controllerSeat &&
+              evCard?.id !== card.id &&
+              new RegExp(`\\b${sub}\\b`, 'i').test(evType)
+            );
+          }
           else if (trig.scope === 'opponent_creature') fires = evIsCreature && event.seatIdx !== controllerSeat;
           else if (trig.scope === 'any_nontoken_creature') fires = evIsCreature && !evIsToken;
           else if (trig.scope === 'any_creature') fires = evIsCreature;
@@ -157,11 +175,12 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
       }
 
       if (fires && evaluateInterveningIf(state, controllerSeat, trig.interveningIf, card.id)) {
+        const activeFace = card.faces && card.faces[card.activeFaceIndex || 0];
         matched.push({
           id: `tr_${state.seq}_${card.id}_${trig.trigIdx}_${matched.length}`,
           sourceCardId: card.id,
-          sourceName: derived ? derived.name : card.name,
-          sourceImg: card.img,
+          sourceName: derived ? derived.name : (activeFace?.name || card.name),
+          sourceImg: activeFace?.img || card.img,
           controllerSeat,
           triggerKey: trig.triggerKey,
           eventType: event.type,

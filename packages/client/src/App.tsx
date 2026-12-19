@@ -861,8 +861,8 @@ export const App: React.FC = () => {
       p.kind === 'TUTOR_LIBRARY' && p.seatIdx === ctrl.activeControlSeat && !dismissedPromptIds.has(p.id)
   );
   const activeChoicePrompt = state.prompts.find(
-    (p): p is Extract<typeof state.prompts[number], { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'WARD_PAYMENT' | 'PAY_OR_SACRIFICE' | 'PAY_ENERGY_CHOICE' | 'BOUNCE_OWN_CHOICE' }> =>
-      (p.kind === 'MAY_TRIGGER' || p.kind === 'COMMANDER_ZONE_CHOICE' || p.kind === 'SHOCKLAND_CHOICE' || p.kind === 'WARD_PAYMENT' || p.kind === 'PAY_OR_SACRIFICE' || p.kind === 'PAY_ENERGY_CHOICE' || p.kind === 'BOUNCE_OWN_CHOICE') &&
+    (p): p is Extract<typeof state.prompts[number], { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'WARD_PAYMENT' | 'PAY_OR_SACRIFICE' | 'PAY_ENERGY_CHOICE' | 'BOUNCE_OWN_CHOICE' | 'CHOOSE_TARGET_DAMAGE' | 'KEEP_PER_TYPE_CHOICE' }> =>
+      (p.kind === 'MAY_TRIGGER' || p.kind === 'COMMANDER_ZONE_CHOICE' || p.kind === 'SHOCKLAND_CHOICE' || p.kind === 'WARD_PAYMENT' || p.kind === 'PAY_OR_SACRIFICE' || p.kind === 'PAY_ENERGY_CHOICE' || p.kind === 'BOUNCE_OWN_CHOICE' || p.kind === 'CHOOSE_TARGET_DAMAGE' || p.kind === 'KEEP_PER_TYPE_CHOICE') &&
       p.seatIdx === ctrl.activeControlSeat &&
       !dismissedPromptIds.has(p.id)
   );
@@ -1525,8 +1525,11 @@ export const App: React.FC = () => {
           {!draggingCard && hoverPreview && (hoverZoomEnabled || hoverPreview.force) && (() => {
             const live = state.cards[hoverPreview.card.id] || hoverPreview.card;
             const d = state.derived.byCardId[live.id];
-            const dispName = d?.name || live.name;
-            const dispType = d?.typeLine || live.typeLine;
+            const activeFace = live.faces?.[live.activeFaceIndex || 0];
+            const dispName = d?.name || activeFace?.name || live.name;
+            const dispType = d?.typeLine || activeFace?.typeLine || live.typeLine;
+            const dispMana = activeFace ? activeFace.manaCost : live.manaCost;
+            const dispOracle = activeFace ? activeFace.oracleText : live.oracleText;
             const kws = d?.keywords || live.keywords;
             const liveImg = getDisplayCardImg(live);
             return (
@@ -1537,10 +1540,10 @@ export const App: React.FC = () => {
                   <div className="card-magnifier-fallback">
                     <div className="card-magnifier-head">
                       <strong>{dispName}</strong>
-                      <span>{live.manaCost}</span>
+                      <span>{dispMana}</span>
                     </div>
                     <div className="card-magnifier-type">{dispType}</div>
-                    {live.oracleText && <div className="card-magnifier-oracle">{live.oracleText}</div>}
+                    {dispOracle && <div className="card-magnifier-oracle">{dispOracle}</div>}
                     {d?.hasPT && <div className="card-magnifier-pt">{d.power}/{d.toughness}</div>}
                   </div>
                 )}

@@ -166,50 +166,60 @@ export const RightRail: React.FC<RightRailProps> = ({
               );
             })()}
             <div className="inspector-meta">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, fontWeight: 800, color: '#f8fafc' }}>
-                <span>{liveDerived?.name || liveCard.name}</span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  {(() => {
-                    const cov = compileCardDSL(liveCard);
-                    if (cov.compileCoverage === 'FULL') {
-                      return <span className="badge live" style={{ fontSize: 9 }} title="All card abilities compiled into automated rules">✓ Auto</span>;
-                    }
-                    if (cov.compileCoverage === 'PARTIAL') {
-                      return (
-                        <span
-                          className="badge warn"
-                          style={{ fontSize: 9 }}
-                          title={`Partially automated — unparsed: ${(cov.unparsedClauses || []).join(' | ')}`}
-                        >
-                          ⚠ Partial
-                        </span>
-                      );
-                    }
-                    return (
-                      <span
-                        className="badge"
-                        style={{ fontSize: 9 }}
-                        title={`Manual resolution — unparsed: ${(cov.unparsedClauses || []).join(' | ')}`}
-                      >
-                        Manual
+              {(() => {
+                const activeFace = liveCard.faces?.[liveCard.activeFaceIndex || 0];
+                const dispMana = activeFace ? activeFace.manaCost : liveCard.manaCost;
+                const dispOracle = activeFace ? activeFace.oracleText : liveCard.oracleText;
+                return (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, fontWeight: 800, color: '#f8fafc' }}>
+                      <span>{liveDerived?.name || activeFace?.name || liveCard.name}</span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        {(() => {
+                          const cov = compileCardDSL(liveCard);
+                          if (cov.compileCoverage === 'FULL') {
+                            return <span className="badge live" style={{ fontSize: 9 }} title="All card abilities compiled into automated rules">✓ Auto</span>;
+                          }
+                          if (cov.compileCoverage === 'PARTIAL') {
+                            return (
+                              <span
+                                className="badge warn"
+                                style={{ fontSize: 9 }}
+                                title={`Partially automated — unparsed: ${(cov.unparsedClauses || []).join(' | ')}`}
+                              >
+                                ⚠ Partial
+                              </span>
+                            );
+                          }
+                          return (
+                            <span
+                              className="badge"
+                              style={{ fontSize: 9 }}
+                              title={`Manual resolution — unparsed: ${(cov.unparsedClauses || []).join(' | ')}`}
+                            >
+                              Manual
+                            </span>
+                          );
+                        })()}
+                        <span>{dispMana}</span>
                       </span>
-                    );
-                  })()}
-                  <span>{liveCard.manaCost}</span>
-                </span>
-              </div>
-              <div style={{ fontSize: 9.5, color: 'var(--muted)', marginBottom: 3 }}>
-                {liveDerived?.typeLine || liveCard.typeLine}
-                {liveDerived?.hasPT ? ` • ${liveDerived.power}/${liveDerived.toughness}` : ''}
-              </div>
-              {(liveDerived?.keywords || liveCard.keywords).length > 0 && (
-                <div style={{ color: '#7dd3fc', fontWeight: 700, marginBottom: 3 }}>
-                  {(liveDerived?.keywords || liveCard.keywords).join(' • ')}
-                </div>
-              )}
-              {liveCard.oracleText && (
-                <div style={{ whiteSpace: 'pre-line', color: '#cbd5e1', fontSize: 10 }}>{liveCard.oracleText}</div>
-              )}
+                    </div>
+                    <div style={{ fontSize: 9.5, color: 'var(--muted)', marginBottom: 3 }}>
+                      {liveDerived?.typeLine || activeFace?.typeLine || liveCard.typeLine}
+                      {liveDerived?.hasPT ? ` • ${liveDerived.power}/${liveDerived.toughness}` : ''}
+                      {liveDerived?.isPlaneswalker ? ` • Loyalty ${liveDerived.loyalty}` : ''}
+                    </div>
+                    {(liveDerived?.keywords || liveCard.keywords).length > 0 && (
+                      <div style={{ color: '#7dd3fc', fontWeight: 700, marginBottom: 3 }}>
+                        {(liveDerived?.keywords || liveCard.keywords).join(' • ')}
+                      </div>
+                    )}
+                    {dispOracle && (
+                      <div style={{ whiteSpace: 'pre-line', color: '#cbd5e1', fontSize: 10 }}>{dispOracle}</div>
+                    )}
+                  </>
+                );
+              })()}
               {liveDerived && liveDerived.appliedEffects.length > 0 && (
                 <div className="inspector-layers">
                   <strong>CR 613 Layers:</strong> {liveDerived.appliedEffects.join(' • ')}
@@ -411,6 +421,26 @@ export const RightRail: React.FC<RightRailProps> = ({
                         </button>
                         <button type="button" onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: pr.seatIdx, promptId: pr.id, choice: 'TAPPED' })}>
                           ↪️ Enter Tapped
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+                {(pr.kind === 'CHOOSE_TARGET_DAMAGE' || pr.kind === 'KEEP_PER_TYPE_CHOICE' || pr.kind === 'PAY_ENERGY_CHOICE' || pr.kind === 'BOUNCE_OWN_CHOICE') && (
+                  <>
+                    <strong>
+                      {pr.kind === 'CHOOSE_TARGET_DAMAGE'
+                        ? `🎯 Choose Target (${pr.amount} dmg — ${pr.sourceName})`
+                        : pr.kind === 'KEEP_PER_TYPE_CHOICE'
+                        ? `⚖️ Keep 1 Per Type (${pr.sourceName})`
+                        : pr.kind === 'PAY_ENERGY_CHOICE'
+                        ? `⚡ Pay Energy (${pr.sourceName})`
+                        : `↩️ Bounce ${pr.filterLabel} (${pr.sourceName})`}
+                    </strong>
+                    {pr.seatIdx === activeControlSeat && onOpenPrompt && (
+                      <div className="row-actions">
+                        <button type="button" className="primary" onClick={() => onOpenPrompt(pr.id)}>
+                          Open Choice
                         </button>
                       </div>
                     )}

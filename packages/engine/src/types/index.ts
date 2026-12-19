@@ -333,6 +333,7 @@ export interface SpellEffectSpec {
     | 'EXTRA_TURN'
     | 'SACRIFICE_UNLESS_PAY'
     | 'SACRIFICE_SPECIFIC'
+    | 'SACRIFICE_KEEP_ONE_PER_TYPE'
     | 'COPY_TOKENS_ENTERED_THIS_TURN';
   target?:
     | TargetRequirementKind
@@ -352,6 +353,9 @@ export interface SpellEffectSpec {
     | 'damaged_player'
     | 'triggering_card';
   excludeSelf?: boolean;
+  subtypeFilter?: string;
+  conditionOtherColorPermanent?: Color;
+  reflexiveTarget?: boolean;
   amount?: number;
   count?: number;
   amountExpr?: AmountExprKind;
@@ -369,6 +373,7 @@ export interface SpellEffectSpec {
   tokenTypeLine?: string;
   tokenPower?: string;
   tokenToughness?: string;
+  tokenColors?: Color[];
   tokenOracleText?: string;
   tapped?: boolean;
   extraToHand?: boolean;
@@ -782,6 +787,27 @@ export type EnginePrompt =
       sourceName: string;
       filterLabel: string;
       cardIds: string[];
+    }
+  | {
+      id: string;
+      kind: 'CHOOSE_TARGET_DAMAGE';
+      seatIdx: number;
+      sourceCardId?: string;
+      sourceName: string;
+      amount: number;
+      targetRequirement: TargetRequirementKind;
+      reason: string;
+    }
+  | {
+      id: string;
+      kind: 'KEEP_PER_TYPE_CHOICE';
+      seatIdx: number;
+      sourceName: string;
+      artifactIds: string[];
+      creatureIds: string[];
+      enchantmentIds: string[];
+      planeswalkerIds: string[];
+      allNonlandIds: string[];
     };
 
 export interface ReplaceableEvent {

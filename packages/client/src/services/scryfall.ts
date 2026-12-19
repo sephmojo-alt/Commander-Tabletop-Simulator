@@ -85,7 +85,7 @@ export function parseDecklistText(raw: string, hasCommander: boolean): ParsedDec
 function scryfallToTemplate(sc: Record<string, any>, isCommander = false): ImportedCardTemplate {
   const facesRaw: Array<Record<string, any>> | undefined = Array.isArray(sc.card_faces) ? sc.card_faces : undefined;
   const f0 = facesRaw?.[0];
-  const img = sc.image_uris?.normal || f0?.image_uris?.normal || '';
+  const img = sc.image_uris?.normal || sc.image_uris?.large || f0?.image_uris?.normal || f0?.image_uris?.large || '';
   const faces: CardFaceData[] | undefined = facesRaw
     ? facesRaw.map(f => ({
         name: f.name || sc.name,
@@ -95,8 +95,10 @@ function scryfallToTemplate(sc: Record<string, any>, isCommander = false): Impor
         power: f.power !== undefined ? String(f.power) : undefined,
         toughness: f.toughness !== undefined ? String(f.toughness) : undefined,
         loyalty: f.loyalty !== undefined ? String(f.loyalty) : undefined,
-        colors: (Array.isArray(f.colors) ? f.colors : []) as Color[],
-        img: f.image_uris?.normal || img
+        colors: (Array.isArray(f.colors) && f.colors.length
+          ? f.colors
+          : (Array.isArray(f.color_indicator) ? f.color_indicator : [])) as Color[],
+        img: f.image_uris?.normal || f.image_uris?.large || f.image_uris?.display || img
       }))
     : undefined;
 
@@ -368,12 +370,19 @@ async function queryScryfallTokenImg(q: string): Promise<string> {
 
 export function getDisplayCardImg(card: {
   img?: string;
+  faces?: CardFaceData[];
+  activeFaceIndex?: number;
+  faceDown?: boolean;
   isToken?: boolean;
   name: string;
   basePower?: string;
   baseToughness?: string;
   typeLine?: string;
 }): string {
+  if (card.faces && card.faces.length > 0) {
+    const face = card.faces[card.activeFaceIndex ?? 0] ?? card.faces[0];
+    if (face?.img) return face.img;
+  }
   if (card.img) return card.img;
   if (!card.isToken || !card.name) return '';
 
