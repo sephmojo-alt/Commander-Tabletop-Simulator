@@ -4,29 +4,29 @@
     "layers :: Rule 613 Layers (Sky Striker) :: Layer 1-7 characteristic drift: P/T 3/2 != 5/4; subtypes [Soldier] != [Angel,Soldier]": {
       "signature": "layers :: Rule 613 Layers (Sky Striker) :: Layer 1-7 characteristic drift: P/T 3/2 != 5/4; subtypes [Soldier] != [Angel,Soldier]",
       "status": "escalated",
-      "count": 11,
+      "count": 12,
       "firstSeen": "2026-12-19T01:58:36.064Z",
-      "lastSeen": "2026-12-19T02:49:07.561Z",
-      "commitSha": "4697557",
-      "sampleSeed": 390
+      "lastSeen": "2026-12-19T04:04:44.441Z",
+      "commitSha": "91731f0",
+      "sampleSeed": 580
     },
     "layers :: Rule 613 Layers (Phelia, Exuberant Shepherd) :: Layer 1-7 characteristic drift: P/T 2/2 != 4/4; subtypes [Dog] != [Angel,Dog]; keywords [FLASH] != [FLASH,FLYING]": {
       "signature": "layers :: Rule 613 Layers (Phelia, Exuberant Shepherd) :: Layer 1-7 characteristic drift: P/T 2/2 != 4/4; subtypes [Dog] != [Angel,Dog]; keywords [FLASH] != [FLASH,FLYING]",
       "status": "escalated",
-      "count": 5,
+      "count": 12,
       "firstSeen": "2026-12-19T01:58:36.065Z",
-      "lastSeen": "2026-12-19T02:49:07.566Z",
-      "commitSha": "4697557",
+      "lastSeen": "2026-12-19T04:04:44.433Z",
+      "commitSha": "91731f0",
       "sampleSeed": 31
     },
     "layers :: Rule 613 Layers (Stalwart Bear) :: Layer 1-7 characteristic drift: P/T 2/2 != 4/4; subtypes [Soldier] != [Angel,Soldier]; keywords [] != [FLYING]": {
       "signature": "layers :: Rule 613 Layers (Stalwart Bear) :: Layer 1-7 characteristic drift: P/T 2/2 != 4/4; subtypes [Soldier] != [Angel,Soldier]; keywords [] != [FLYING]",
       "status": "escalated",
-      "count": 3,
+      "count": 6,
       "firstSeen": "2026-12-19T01:58:36.066Z",
-      "lastSeen": "2026-12-19T02:16:18.563Z",
-      "commitSha": "0c37571",
-      "sampleSeed": 20
+      "lastSeen": "2026-12-19T04:04:44.434Z",
+      "commitSha": "91731f0",
+      "sampleSeed": 361
     },
     "layers :: Rule 613 Layers (White Flyers Champion) :: Layer 1-7 characteristic drift: P/T 4/4 != 12/12; subtypes [Soldier] != [Angel,Soldier]; keywords [VIGILANCE] != [FLYING,VIGILANCE]": {
       "signature": "layers :: Rule 613 Layers (White Flyers Champion) :: Layer 1-7 characteristic drift: P/T 4/4 != 12/12; subtypes [Soldier] != [Angel,Soldier]; keywords [VIGILANCE] != [FLYING,VIGILANCE]",
@@ -40,20 +40,20 @@
     "layers :: Rule 613 Layers (Guide of Souls) :: Layer 1-7 characteristic drift: P/T 1/2 != 3/4; subtypes [Cleric,Human] != [Angel,Cleric,Human]; keywords [] != [FLYING]": {
       "signature": "layers :: Rule 613 Layers (Guide of Souls) :: Layer 1-7 characteristic drift: P/T 1/2 != 3/4; subtypes [Cleric,Human] != [Angel,Cleric,Human]; keywords [] != [FLYING]",
       "status": "escalated",
-      "count": 13,
+      "count": 54,
       "firstSeen": "2026-12-19T02:16:18.561Z",
-      "lastSeen": "2026-12-19T02:49:07.560Z",
-      "commitSha": "4697557",
-      "sampleSeed": 40
+      "lastSeen": "2026-12-19T04:04:44.428Z",
+      "commitSha": "91731f0",
+      "sampleSeed": 41
     },
     "layers :: Rule 613 Layers (Stalwart Bear) :: Layer 1-7 characteristic drift: P/T 2/2 != 6/6; subtypes [Soldier] != [Angel,Soldier]; keywords [] != [FLYING]": {
       "signature": "layers :: Rule 613 Layers (Stalwart Bear) :: Layer 1-7 characteristic drift: P/T 2/2 != 6/6; subtypes [Soldier] != [Angel,Soldier]; keywords [] != [FLYING]",
       "status": "escalated",
-      "count": 1,
+      "count": 3,
       "firstSeen": "2026-12-19T02:16:18.564Z",
-      "lastSeen": "2026-12-19T02:16:18.564Z",
-      "commitSha": "0c37571",
-      "sampleSeed": 41
+      "lastSeen": "2026-12-19T04:04:44.437Z",
+      "commitSha": "91731f0",
+      "sampleSeed": 311
     },
     "layers :: Rule 613 Layers (White Energy Champion) :: Layer 1-7 characteristic drift: P/T 4/4 != 14/14; subtypes [Soldier] != [Angel,Soldier]; keywords [VIGILANCE] != [FLYING,VIGILANCE]": {
       "signature": "layers :: Rule 613 Layers (White Energy Champion) :: Layer 1-7 characteristic drift: P/T 4/4 != 14/14; subtypes [Soldier] != [Angel,Soldier]; keywords [VIGILANCE] != [FLYING,VIGILANCE]",
@@ -85,29 +85,29 @@
     "layers :: Rule 613 Layers (Swift Scout) :: Layer 1-7 characteristic drift: P/T 2/1 != 4/3; subtypes [Soldier] != [Angel,Soldier]; keywords [HASTE] != [FLYING,HASTE]": {
       "signature": "layers :: Rule 613 Layers (Swift Scout) :: Layer 1-7 characteristic drift: P/T 2/1 != 4/3; subtypes [Soldier] != [Angel,Soldier]; keywords [HASTE] != [FLYING,HASTE]",
       "status": "escalated",
-      "count": 4,
+      "count": 39,
       "firstSeen": "2026-12-19T02:40:59.525Z",
-      "lastSeen": "2026-12-19T02:49:07.562Z",
-      "commitSha": "4697557",
-      "sampleSeed": 60
+      "lastSeen": "2026-12-19T04:04:44.429Z",
+      "commitSha": "91731f0",
+      "sampleSeed": 191
     },
     "layers :: Rule 613 Layers (Dryad Arbor) :: Layer 1-7 characteristic drift: P/T 1/1 != 3/3; subtypes [Dryad,Forest] != [Angel,Dryad,Forest]; keywords [] != [FLYING]": {
       "signature": "layers :: Rule 613 Layers (Dryad Arbor) :: Layer 1-7 characteristic drift: P/T 1/1 != 3/3; subtypes [Dryad,Forest] != [Angel,Dryad,Forest]; keywords [] != [FLYING]",
       "status": "escalated",
-      "count": 1,
+      "count": 2,
       "firstSeen": "2026-12-19T02:40:59.526Z",
-      "lastSeen": "2026-12-19T02:40:59.526Z",
-      "commitSha": "9c332ad",
-      "sampleSeed": 36
+      "lastSeen": "2026-12-19T04:04:44.438Z",
+      "commitSha": "91731f0",
+      "sampleSeed": 1660
     },
     "layers :: Rule 613 Layers (Guide of Souls) :: Layer 1-7 characteristic drift: P/T 1/2 != 5/6; subtypes [Cleric,Human] != [Angel,Cleric,Human]; keywords [] != [FLYING]": {
       "signature": "layers :: Rule 613 Layers (Guide of Souls) :: Layer 1-7 characteristic drift: P/T 1/2 != 5/6; subtypes [Cleric,Human] != [Angel,Cleric,Human]; keywords [] != [FLYING]",
       "status": "escalated",
-      "count": 2,
+      "count": 19,
       "firstSeen": "2026-12-19T02:40:59.528Z",
-      "lastSeen": "2026-12-19T02:49:07.564Z",
-      "commitSha": "4697557",
-      "sampleSeed": 470
+      "lastSeen": "2026-12-19T04:04:44.430Z",
+      "commitSha": "91731f0",
+      "sampleSeed": 20
     },
     "layers :: Rule 613 Layers (Phelia, Exuberant Shepherd) :: Layer 1-7 characteristic drift: P/T 2/2 != 10/10; subtypes [Dog] != [Angel,Dog]; keywords [FLASH] != [FLASH,FLYING]": {
       "signature": "layers :: Rule 613 Layers (Phelia, Exuberant Shepherd) :: Layer 1-7 characteristic drift: P/T 2/2 != 10/10; subtypes [Dog] != [Angel,Dog]; keywords [FLASH] != [FLASH,FLYING]",
@@ -126,6 +126,33 @@
       "lastSeen": "2026-12-19T02:49:07.567Z",
       "commitSha": "4697557",
       "sampleSeed": 832
+    },
+    "layers :: Rule 613 Layers (Guide of Souls) :: Layer 1-7 characteristic drift: P/T 1/2 != 7/8; subtypes [Cleric,Human] != [Angel,Cleric,Human]; keywords [] != [FLYING]": {
+      "signature": "layers :: Rule 613 Layers (Guide of Souls) :: Layer 1-7 characteristic drift: P/T 1/2 != 7/8; subtypes [Cleric,Human] != [Angel,Cleric,Human]; keywords [] != [FLYING]",
+      "status": "escalated",
+      "count": 8,
+      "firstSeen": "2026-12-19T04:04:44.431Z",
+      "lastSeen": "2026-12-19T04:04:44.431Z",
+      "commitSha": "91731f0",
+      "sampleSeed": 181
+    },
+    "layers :: Rule 613 Layers (Swift Scout) :: Layer 1-7 characteristic drift: P/T 2/1 != 6/5; subtypes [Soldier] != [Angel,Soldier]; keywords [HASTE] != [FLYING,HASTE]": {
+      "signature": "layers :: Rule 613 Layers (Swift Scout) :: Layer 1-7 characteristic drift: P/T 2/1 != 6/5; subtypes [Soldier] != [Angel,Soldier]; keywords [HASTE] != [FLYING,HASTE]",
+      "status": "escalated",
+      "count": 3,
+      "firstSeen": "2026-12-19T04:04:44.436Z",
+      "lastSeen": "2026-12-19T04:04:44.436Z",
+      "commitSha": "91731f0",
+      "sampleSeed": 1831
+    },
+    "layers :: Rule 613 Layers (Guide of Souls) :: Layer 1-7 characteristic drift: P/T 1/2 != 9/10; subtypes [Cleric,Human] != [Angel,Cleric,Human]; keywords [] != [FLYING]": {
+      "signature": "layers :: Rule 613 Layers (Guide of Souls) :: Layer 1-7 characteristic drift: P/T 1/2 != 9/10; subtypes [Cleric,Human] != [Angel,Cleric,Human]; keywords [] != [FLYING]",
+      "status": "escalated",
+      "count": 1,
+      "firstSeen": "2026-12-19T04:04:44.439Z",
+      "lastSeen": "2026-12-19T04:04:44.439Z",
+      "commitSha": "91731f0",
+      "sampleSeed": 541
     }
   }
 }
