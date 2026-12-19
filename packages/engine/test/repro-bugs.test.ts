@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createInitialGameState, reduce } from '../src';
+import { compileCardDSL, createInitialGameState, evaluateLayers, getLegalTargetsForCard, reduce } from '../src';
 import type { CardInstance } from '../src/types';
 
 function makeCard(id: string, name: string, seat: number, overrides: Partial<CardInstance> = {}): CardInstance {
@@ -108,5 +108,84 @@ describe('Reported gameplay bugs (feat/mind-sculptor)', () => {
     // Human player (seat 0) has Lightning Bolt + Mountain -> must receive priority in MAIN_1 before advancing to combat!
     expect(passRes.state.step).toBe('MAIN_1');
     expect(passRes.state.priority.holderSeat).toBe(0);
+  });
+
+  it('Galvanic Discharge with Scryfall reminder text requires a target and prompts human player to choose energy to pay', () => {
+    const galvanic = makeCard('galv_0', 'Galvanic Discharge', 0, {
+      manaCost: '{R}',
+      manaValue: 1,
+      typeLine: 'Instant',
+      oracleText:
+        'Choose target creature or planeswalker. You get {E}{E}{E} (three energy counters), then you may pay any amount of {E}. Galvanic Discharge deals that much damage to that permanent.',
+      colors: ['R'],
+      zone: 'hand',
+    });
+    const dsl = compileCardDSL(galvanic);
+    expect(dsl.targetRequirement).toBe('creature_or_pw');
+
+    let state = createInitialGameState({ format: 'MODERN', rulesMode: 'STRICT', rngSeed: 42 });
+    state.match.status = 'IN_GAME';
+    state.step = 'MAIN_1';
+    state.activeSeat = 0;
+    state.priority.holderSeat = 0;
+    state.players[0]!.isAI = false;
+    state.players[1]!.isAI = true;
+
+    const mountain = makeCard('m_0', 'Mountain', 0, {
+      manaCost: '',
+      manaValue: 0,
+      typeLine: 'Basic Land — Mountain',
+      oracleText: '({T}: Add {R}.)',
+      zone: 'battlefield',
+    });
+    const bear = makeCard('bear_1', 'Grizzly Bears', 1, {
+      manaCost: '{1}{G}',
+      manaValue: 2,
+      typeLine: 'Creature — Bear',
+      basePower: '2',
+      baseToughness: '2',
+      zone: 'battlefield',
+    });
+
+    state.cards = { m_0: mountain, galv_0: galvanic, bear_1: bear };
+    state.players[0]!.zones.battlefield = ['m_0'];
+    state.players[0]!.zones.hand = ['galv_0'];
+    state.players[1]!.zones.battlefield = ['bear_1'];
+    state.derived = evaluateLayers(state);
+
+    const tgtCheck = getLegalTargetsForCard(state, 0, 'galv_0');
+    expect(tgtCheck.requiresTarget).toBe(true);
+    expect(tgtCheck.targets.some((t) => t.kind === 'card' && t.id === 'bear_1')).toBe(true);
+
+    const castRes = reduce(state, {
+      type: 'CAST_SPELL',
+      seatIdx: 0,
+      cardId: 'galv_0',
+      targets: [{ kind: 'card', id: 'bear_1' }],
+      autoTap: true,
+    });
+    expect(castRes.warnings).toHaveLength(0);
+    state = castRes.state;
+
+    // Both players pass priority to resolve Galvanic Discharge
+    state = reduce(state, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    if (state.priority.holderSeat === 1 && state.stack.length > 0) {
+      state = reduce(state, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    }
+
+    expect(state.players[0]!.counters.energy).toBe(3);
+    const prompt = state.prompts.find((p) => p.kind === 'PAY_ENERGY_CHOICE');
+    expect(prompt).toBeDefined();
+
+    if (prompt) {
+      const resolved = reduce(state, {
+        type: 'RESOLVE_PROMPT',
+        seatIdx: 0,
+        promptId: prompt.id,
+        choice: '2',
+      });
+      expect(resolved.state.players[0]!.counters.energy).toBe(1);
+      expect(resolved.state.cards['bear_1']?.zone).toBe('graveyard');
+    }
   });
 });

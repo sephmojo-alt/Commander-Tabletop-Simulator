@@ -1513,7 +1513,7 @@ export const HandChoiceModal: React.FC<{
 
 export const ChoicePromptModal: React.FC<{
   state: GameState;
-  prompt: Extract<EnginePrompt, { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'WARD_PAYMENT' | 'PAY_OR_SACRIFICE' }>;
+  prompt: Extract<EnginePrompt, { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'WARD_PAYMENT' | 'PAY_OR_SACRIFICE' | 'PAY_ENERGY_CHOICE' }>;
   onDispatch: (a: GameAction) => void;
   onClose: () => void;
 }> = ({ state, prompt, onDispatch, onClose }) => {
@@ -1638,6 +1638,45 @@ export const ChoicePromptModal: React.FC<{
               onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: 'PAY' })}
             >
               💳 Pay {prompt.cost.label} (Keep)
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (prompt.kind === 'PAY_ENERGY_CHOICE') {
+    const amounts = Array.from({ length: prompt.maxEnergy + 1 }, (_, i) => i);
+    return (
+      <div className="modal-backdrop">
+        <div className="modal-card" style={{ maxWidth: 480 }} onClick={e => e.stopPropagation()}>
+          <div className="modal-head">
+            <h3>⚡ Pay Energy &mdash; {prompt.sourceName}</h3>
+            <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
+          </div>
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontSize: 13, color: '#e2e8f0', lineHeight: 1.5 }}>
+              Choose how much {'{E}'} to pay for <strong>{prompt.sourceName}</strong> to deal that much damage to <strong>{prompt.targetName}</strong> (Available: {prompt.maxEnergy} {'{E}'}).
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {amounts.map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  className={amt > 0 ? 'primary' : ''}
+                  onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: String(amt) })}
+                >
+                  Pay {amt} {'{E}'} ({amt} dmg)
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="modal-foot">
+            <button
+              type="button"
+              onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: '0' })}
+            >
+              Pay 0 {'{E}'}
             </button>
           </div>
         </div>

@@ -1225,9 +1225,9 @@ function parseClauseSpellEffects(clause: string): {
   const raw = String(clause || '').trim();
   if (!raw) return { spellEffects: effects, targetRequirement, unparsedClauses };
 
-  // Special multi-sentence Galvanic Discharge ("Choose target creature or planeswalker. You get {E}{E}{E}, then you may pay any amount of {E}. ~ deals that much damage...")
+  // Special multi-sentence Galvanic Discharge ("Choose target creature or planeswalker. You get {E}{E}{E} (three energy counters), then you may pay any amount of {E}. ~ deals that much damage...")
   const galvMatch = raw.match(
-    /choose\s+target\s+creature\s+or\s+planeswalker\.\s*you\s+get\s+((?:\{E\})+),\s*then\s+you\s+may\s+pay\s+any\s+amount\s+of\s+\{E\}\.\s*~\s+deals\s+that\s+much\s+damage/i
+    /choose\s+target\s+creature\s+or\s+planeswalker\.\s*you\s+get\s+((?:\{E\})+)(?:\s*\([^)]*\))?\s*,\s*then\s+you\s+may\s+pay\s+any\s+amount\s+of\s+\{E\}\.\s*~\s+deals\s+that\s+much\s+damage/i
   );
   if (galvMatch) {
     setTarget('creature_or_pw');

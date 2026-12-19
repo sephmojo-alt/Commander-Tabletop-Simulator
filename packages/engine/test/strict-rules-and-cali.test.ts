@@ -1046,6 +1046,10 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     s = reduce(s, { type: 'ADD_MANA', seatIdx: 0, manaType: 'R', amount: 1 }).state;
     s = reduce(s, { type: 'CAST_SPELL', seatIdx: 0, cardId: galvId, targets: [{ kind: 'card', id: bearId, seatIdx: 1, label: 'Grizzly Bears' }] }).state;
     s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    const galvPrompt = s.prompts.find(p => p.kind === 'PAY_ENERGY_CHOICE');
+    if (galvPrompt) {
+      s = reduce(s, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: galvPrompt.id, choice: '2' }).state;
+    }
     expect(s.cards[bearId].zone).toBe('graveyard');
     expect(s.players[0].counters.energy).toBe(1); // 3 gained - 2 spent = 1 remaining!
 

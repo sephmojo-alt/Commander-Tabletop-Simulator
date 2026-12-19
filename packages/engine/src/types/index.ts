@@ -758,6 +758,16 @@ export type EnginePrompt =
         lifeCost?: number;
         label: string;
       };
+    }
+  | {
+      id: string;
+      kind: 'PAY_ENERGY_CHOICE';
+      seatIdx: number;
+      sourceCardId?: string;
+      sourceName: string;
+      targetCardId: string;
+      targetName: string;
+      maxEnergy: number;
     };
 
 export interface ReplaceableEvent {

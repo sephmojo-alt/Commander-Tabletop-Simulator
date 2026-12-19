@@ -1933,7 +1933,21 @@ function executeEffectListInternal(
         const tc = state.cards[primaryTarget.id];
         const td = state.derived.byCardId[primaryTarget.id];
         if (!tc || tc.zone !== 'battlefield') break;
-        // Pay just enough Energy to be lethal (or all available energy if target has higher toughness/loyalty)
+        if (!p.isAI) {
+          state.prompts.push({
+            id: `pay_energy_${state.seq}_${state.nextTimestamp++}`,
+            kind: 'PAY_ENERGY_CHOICE',
+            seatIdx: ctrlSeat,
+            sourceCardId: item.cardId || item.sourceCardId,
+            sourceName: item.name,
+            targetCardId: tc.id,
+            targetName: tc.name,
+            maxEnergy: availE,
+          });
+          appendLog(state, ctrlSeat, 'action', `${p.name} may pay up to ${availE} {E} for ${item.name} targeting ${tc.name}.`);
+          break;
+        }
+        // AI: Pay just enough Energy to be lethal (or all available energy if target has higher toughness/loyalty)
         const needed = td?.isPlaneswalker
           ? (tc.counters.Loyalty ?? td.loyalty ?? 3)
           : Math.max(1, (td?.toughness ?? 3) - (tc.damage || 0));
@@ -4123,6 +4137,22 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           executeDrawCard(state, ev.seatIdx, ev.amount, events, action.choice);
         } else if (ev.kind === 'ZONE_CHANGE' && ev.cardId && ev.toZone && state.cards[ev.cardId]) {
           executeMoveCardWithReplacement(state, state.cards[ev.cardId], ev.toZone, events, 'top', action.choice);
+        }
+      } else if (prompt.kind === 'PAY_ENERGY_CHOICE') {
+        const p = state.players[prompt.seatIdx];
+        const availE = p?.counters.energy || 0;
+        const parsed = Number.parseInt(String(action.choice || '0'), 10);
+        const payE = Number.isFinite(parsed) ? Math.max(0, Math.min(availE, prompt.maxEnergy, parsed)) : 0;
+        if (p && payE > 0) {
+          p.counters.energy = availE - payE;
+          const tc = state.cards[prompt.targetCardId];
+          const srcCard = prompt.sourceCardId ? state.cards[prompt.sourceCardId] : undefined;
+          appendLog(state, prompt.seatIdx, 'action', `${p.name} paid ${payE} {E} (${p.counters.energy} remaining) for ${prompt.sourceName}.`);
+          if (tc && tc.zone === 'battlefield') {
+            applyNonCombatDamageInternal(state, prompt.seatIdx, 'card', tc.controllerSeat, tc.id, payE, events, srcCard);
+          }
+        } else if (p) {
+          appendLog(state, prompt.seatIdx, 'action', `${p.name} chose to pay 0 {E} for ${prompt.sourceName}.`);
         }
       }
       break;
