@@ -39,6 +39,7 @@ import {
   type ContractTargetFilter,
 } from './cardContracts';
 import type { LedgerEntry, RulesAuditLedger } from './ledger';
+import { auditOracleTriggers } from './oracleTriggerCheck';
 
 export type AuditCheckName = 'triggers' | 'targets' | 'apnap' | 'sba' | 'layers' | 'format';
 export type AuditCheckSelection = 'all' | AuditCheckName | readonly AuditCheckName[];
@@ -252,7 +253,7 @@ export function auditTriggers(
     }
   }
 
-  return violations;
+  return [...violations, ...auditOracleTriggers(ledger, seed)];
 }
 
 // ---------------------------------------------------------------------------
@@ -408,7 +409,7 @@ export function auditTargets(
     }
   }
 
-  return violations;
+  return [...violations, ...auditOracleTriggers(ledger, seed)];
 }
 
 // ---------------------------------------------------------------------------
@@ -464,7 +465,7 @@ export function auditApnap(
   }
   checkBatch(batch);
 
-  return violations;
+  return [...violations, ...auditOracleTriggers(ledger, seed)];
 }
 
 // ---------------------------------------------------------------------------
@@ -519,7 +520,7 @@ export function auditSbaAndPriority(
     }
   }
 
-  return violations;
+  return [...violations, ...auditOracleTriggers(ledger, seed)];
 }
 
 // ---------------------------------------------------------------------------
@@ -764,7 +765,7 @@ export function auditLayersAndTimestamps(
     }
   }
 
-  return violations;
+  return [...violations, ...auditOracleTriggers(ledger, seed)];
 }
 
 // ---------------------------------------------------------------------------
