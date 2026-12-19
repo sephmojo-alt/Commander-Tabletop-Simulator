@@ -1,0 +1,329 @@
+/**
+ * Commander Tabletop Simulator — Independent Board-State Rules Oracle
+ *
+ * Unified per-event shadow evaluator (`evaluateStep`) that parses card
+ * `oracleText` into typed clauses once per card ID and audits every `seq`
+ * across Priority/Turn Structure, Rule 613 Layers/Static Locks, Replacement
+ * Effects, Triggered Abilities, Spell/Ability Resolution, and SBAs (CR 704).
+ */
+
+import {
+  CardType,
+  EventType,
+  Supertype,
+  TurnStep,
+  Zone,
+  type GameState,
+  type PlayerId,
+} from '../../../src/engine/types';
+import { assertSbaQuiescence } from '../invariants';
+import type { AuditViolation } from './checks';
+import type { LedgerEntry, RulesAuditLedger } from './ledger';
+import {
+  createOracleWatcherState,
+  onLedgerEvent,
+  parseOracleTriggerTemplates,
+  type OracleWatcherState,
+  type ParsedOracleTrigger,
+} from './oracleTriggerCheck';
+
+export interface ParsedCardClauses {
+  readonly cantGainLife: boolean;
+  readonly bloodMoonNonbasicToMountain: boolean;
+  readonly replaceDieWithExile: boolean;
+  readonly triggers: readonly ParsedOracleTrigger[];
+  readonly requiresPayEnergyOnResolve: boolean;
+  readonly dealsDamageOnResolve: boolean;
+}
+
+export interface RulesOracleViolation extends AuditViolation {
+  readonly category: 'priority' | 'layers' | 'replacement' | 'triggers' | 'resolution' | 'sba';
+  readonly oracleClause: string;
+}
+
+export interface RulesOracleState {
+  eventsAudited: number;
+  clausesEvaluated: number;
+  passedPriorityInStep: Set<PlayerId>;
+  triggerWatcher: OracleWatcherState;
+  violations: RulesOracleViolation[];
+}
+
+const clauseCache = new Map<string, ParsedCardClauses>();
+
+export function parseCardClauses(cardDefId: string, oracleText: string): ParsedCardClauses {
+  const key = `${cardDefId}::${oracleText}`;
+  const cached = clauseCache.get(key);
+  if (cached) return cached;
+
+  const lower = oracleText.toLowerCase();
+  const parsed: ParsedCardClauses = {
+    cantGainLife: /players can't gain life|opponents can't gain life/i.test(lower),
+    bloodMoonNonbasicToMountain: /nonbasic lands are mountains/i.test(lower),
+    replaceDieWithExile: /if a creature would die,\s*exile it instead/i.test(lower),
+    triggers: parseOracleTriggerTemplates(cardDefId, oracleText),
+    requiresPayEnergyOnResolve: /you may pay (?:any amount of )?\{e\}/i.test(lower),
+    dealsDamageOnResolve: /deals (?:that much|\d+) damage/i.test(lower),
+  };
+
+  clauseCache.set(key, parsed);
+  return parsed;
+}
+
+export function createRulesOracleState(): RulesOracleState {
+  return {
+    eventsAudited: 0,
+    clausesEvaluated: 0,
+    passedPriorityInStep: new Set<PlayerId>(),
+    triggerWatcher: createOracleWatcherState(),
+    violations: [],
+  };
+}
+
+function playerHasInstantSpeedInHand(state: GameState, playerId: PlayerId): boolean {
+  const p = state.players[playerId];
+  if (!p || p.hasLost) return false;
+  return p.hand.some((id) => {
+    const obj = state.objects[id];
+    if (!obj) return false;
+    const eff = obj.computed?.effective ?? obj.base;
+    return eff.cardTypes.includes(CardType.Instant) || eff.keywords.includes('FLASH' as never);
+  });
+}
+
+export function evaluateStep(
+  oracle: RulesOracleState,
+  prevState: GameState | undefined,
+  entry: LedgerEntry,
+  nextState: GameState | undefined,
+  entries: readonly LedgerEntry[],
+  entryIndex: number,
+  seed: number,
+): void {
+  oracle.eventsAudited += 1;
+  const state = nextState ?? prevState;
+
+  // 1. Triggered Abilities (via independent OracleTriggerWatcher)
+  onLedgerEvent(oracle.triggerWatcher, prevState, entry, nextState, seed);
+
+  if (!state) return;
+
+  // Track PriorityPassed in current step
+  if (entry.kind === 'EVENT' && entry.event?.type === EventType.PriorityPassed && entry.event.playerId) {
+    oracle.passedPriorityInStep.add(entry.event.playerId);
+  }
+
+  // 2. Priority & Turn Structure (CR 500.2 / 117.3):
+  // Moving out of MAIN_1 -> combat must not skip a non-active player holding an Instant/Flash spell
+  if (
+    entry.kind === 'EVENT' &&
+    entry.event?.type === EventType.StepChanged &&
+    prevState &&
+    prevState.step === TurnStep.Main1 &&
+    (state.step === TurnStep.BeginningOfCombat || state.step === TurnStep.DeclareAttackers)
+  ) {
+    for (const pid of state.turnOrder) {
+      if (pid === prevState.activePlayerId) continue;
+      if (playerHasInstantSpeedInHand(prevState, pid) && !oracle.passedPriorityInStep.has(pid)) {
+        oracle.violations.push({
+          category: 'priority',
+          checkName: 'apnap',
+          cardNameOrRule: 'CR 500.2 / 117.3 (Priority Before Combat)',
+          oracleClause: 'Step transition MAIN_1 -> Combat',
+          summary: `Step advanced from MAIN_1 to ${state.step} without passing priority to ${pid} (holds Instant/Flash)`,
+          seed,
+          seq: entry.seq,
+          turn: entry.turn,
+          step: entry.step,
+          expected: `PriorityPassed for ${pid} before ${state.step}`,
+          actual: 'skipped priority',
+        });
+      }
+    }
+    oracle.passedPriorityInStep.clear();
+  } else if (entry.kind === 'EVENT' && entry.event?.type === EventType.StepChanged) {
+    oracle.passedPriorityInStep.clear();
+  }
+
+  // Scan active battlefield permanents for Static, Replacement, and Layer 613 locks
+  let cantGainLifeActive = false;
+  let bloodMoonActive = false;
+  let replaceDieWithExileActive = false;
+
+  for (const id of state.battlefield) {
+    const obj = state.objects[id];
+    if (!obj || obj.phasedOut) continue;
+    const eff = obj.computed?.effective ?? obj.base;
+    const clauses = parseCardClauses(obj.cardDefId, eff.oracleText);
+    oracle.clausesEvaluated += 1;
+    if (clauses.cantGainLife) cantGainLifeActive = true;
+    if (clauses.bloodMoonNonbasicToMountain) bloodMoonActive = true;
+    if (clauses.replaceDieWithExile) replaceDieWithExileActive = true;
+  }
+
+  // 3. Static / Rule-613 Checks
+  if (cantGainLifeActive && entry.kind === 'EVENT' && entry.event?.type === EventType.LifeChanged && (entry.event.amount ?? 0) > 0) {
+    oracle.violations.push({
+      category: 'layers',
+      checkName: 'layers',
+      cardNameOrRule: 'Static Lock (Can\'t Gain Life)',
+      oracleClause: "Players can't gain life",
+      summary: `Life gained (+${entry.event.amount}) while "can't gain life" lock is active`,
+      seed,
+      seq: entry.seq,
+      turn: entry.turn,
+      step: entry.step,
+      expected: 0,
+      actual: entry.event.amount,
+    });
+  }
+
+  if (bloodMoonActive) {
+    for (const id of state.battlefield) {
+      const obj = state.objects[id];
+      if (!obj || obj.phasedOut) continue;
+      const eff = obj.computed?.effective ?? obj.base;
+      if (
+        eff.cardTypes.includes(CardType.Land) &&
+        !eff.supertypes.includes(Supertype.Basic) &&
+        !eff.subtypes.includes('Mountain')
+      ) {
+        oracle.violations.push({
+          category: 'layers',
+          checkName: 'layers',
+          cardNameOrRule: `Rule 613 / 305.7 (${eff.name})`,
+          oracleClause: 'Nonbasic lands are Mountains',
+          summary: `Layer 4 drift: nonbasic land "${eff.name}" lacks Mountain subtype under Blood Moon`,
+          seed,
+          seq: entry.seq,
+          turn: entry.turn,
+          step: entry.step,
+          expected: 'Mountain',
+          actual: eff.subtypes,
+        });
+      }
+    }
+  }
+
+  // 4. Replacement Effect Bypass Check
+  if (
+    replaceDieWithExileActive &&
+    entry.kind === 'EVENT' &&
+    entry.event?.type === EventType.ZoneChanged &&
+    entry.event.fromZone === Zone.Battlefield &&
+    entry.event.toZone === Zone.Graveyard
+  ) {
+    const deadObj = entry.event.objectId ? state.objects[entry.event.objectId] : undefined;
+    const isCreature = deadObj ? (deadObj.computed?.effective ?? deadObj.base).cardTypes.includes(CardType.Creature) : true;
+    if (isCreature) {
+      oracle.violations.push({
+        category: 'replacement',
+        checkName: 'sba',
+        cardNameOrRule: 'Rule 614 (Bypassed Replacement Effect)',
+        oracleClause: 'If a creature would die, exile it instead',
+        summary: 'Creature moved to Graveyard instead of Exile while die-replacement effect was active',
+        seed,
+        seq: entry.seq,
+        turn: entry.turn,
+        step: entry.step,
+        expected: Zone.Exile,
+        actual: Zone.Graveyard,
+      });
+    }
+  }
+
+  // 5. Spell/Ability Resolution Contract Check (e.g. Galvanic Discharge pay-energy step)
+  if (entry.kind === 'STACK_RESOLVE') {
+    const oracleText = String(entry.payload.oracleText ?? '');
+    const sourceName = String(entry.payload.sourceName ?? entry.payload.name ?? 'Spell');
+    if (oracleText) {
+      const clauses = parseCardClauses(sourceName, oracleText);
+      if (clauses.requiresPayEnergyOnResolve && clauses.dealsDamageOnResolve) {
+        let sawEnergyOrDamage = false;
+        for (let j = entryIndex + 1; j < Math.min(entries.length, entryIndex + 8); j += 1) {
+          const next = entries[j]!;
+          if (next.kind === 'ACTION' || next.kind === 'STACK_RESOLVE') break;
+          if (
+            next.event?.type === EventType.DamageDealt ||
+            (next.event?.type === EventType.CounterRemoved && next.event.details?.counterType === 'ENERGY')
+          ) {
+            sawEnergyOrDamage = true;
+            break;
+          }
+        }
+        if (!sawEnergyOrDamage && state.pendingChoice === null) {
+          oracle.violations.push({
+            category: 'resolution',
+            checkName: 'triggers',
+            cardNameOrRule: `${sourceName} (Resolution Contract)`,
+            oracleClause: 'you may pay any amount of {E}. deals that much damage',
+            summary: `${sourceName} resolved without energy payment, damage dealt, or pending choice`,
+            seed,
+            seq: entry.seq,
+            turn: entry.turn,
+            step: entry.step,
+            expected: 'CounterRemoved(ENERGY) or DamageDealt or pendingChoice',
+            actual: 'none',
+          });
+        }
+      }
+    }
+  }
+
+  // 6. State-Based Actions (CR 704) on PriorityGranted
+  if (entry.kind === 'EVENT' && entry.event?.type === EventType.PriorityGranted) {
+    const sbaIssues = assertSbaQuiescence(state);
+    for (const issue of sbaIssues) {
+      oracle.violations.push({
+        category: 'sba',
+        checkName: 'sba',
+        cardNameOrRule: 'CR 704 (State-Based Actions)',
+        oracleClause: 'SBA quiescence before priority',
+        summary: issue.message,
+        seed,
+        seq: entry.seq,
+        turn: entry.turn,
+        step: entry.step,
+        expected: '0 pending SBAs',
+        actual: issue.details,
+      });
+    }
+  }
+}
+
+export function auditWithRulesOracle(
+  ledger: RulesAuditLedger,
+  seed: number,
+): {
+  readonly violations: readonly RulesOracleViolation[];
+  readonly eventsAudited: number;
+  readonly clausesEvaluated: number;
+} {
+  const oracle = createRulesOracleState();
+  const entries = ledger.getEntries();
+  let prevState: GameState | undefined;
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    const nextState = entry.stateSnapshot ?? prevState;
+    evaluateStep(oracle, prevState, entry, nextState, entries, i, seed);
+    if (entry.stateSnapshot) {
+      prevState = entry.stateSnapshot;
+    }
+  }
+
+  const combined: RulesOracleViolation[] = [
+    ...oracle.violations,
+    ...oracle.triggerWatcher.violations.map((v) => ({
+      ...v,
+      category: 'triggers' as const,
+      oracleClause: v.summary,
+    })),
+  ];
+
+  return {
+    violations: combined,
+    eventsAudited: oracle.eventsAudited,
+    clausesEvaluated: oracle.clausesEvaluated,
+  };
+}

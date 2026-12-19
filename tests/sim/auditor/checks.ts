@@ -40,6 +40,7 @@ import {
 } from './cardContracts';
 import type { LedgerEntry, RulesAuditLedger } from './ledger';
 import { auditOracleTriggers } from './oracleTriggerCheck';
+import { auditWithRulesOracle } from './rulesOracle';
 
 export type AuditCheckName = 'triggers' | 'targets' | 'apnap' | 'sba' | 'layers' | 'format';
 export type AuditCheckSelection = 'all' | AuditCheckName | readonly AuditCheckName[];
@@ -989,6 +990,18 @@ export function runAuditChecks(
         context.seed,
       ),
     );
+  }
+
+  if (selected === 'all') {
+    const oracleRes = auditWithRulesOracle(context.ledger, context.seed);
+    const seen = new Set(all.map((v) => `${v.checkName}::${v.seq}::${v.summary}`));
+    for (const ov of oracleRes.violations) {
+      const key = `${ov.checkName}::${ov.seq}::${ov.summary}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        all.push(ov);
+      }
+    }
   }
 
   return all;
