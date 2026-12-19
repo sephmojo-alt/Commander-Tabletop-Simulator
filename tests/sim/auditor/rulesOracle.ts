@@ -19,7 +19,7 @@ import {
 } from '../../../src/engine/types';
 import { assertSbaQuiescence } from '../invariants';
 import type { AuditViolation } from './checks';
-import type { LedgerEntry, RulesAuditLedger } from './ledger';
+import { computeCompactStateDiff, type LedgerEntry, type RulesAuditLedger } from './ledger';
 import { getComprehensiveRule, getOracleCard, getRulings } from './mtgDataLookup';
 import {
   createOracleWatcherState,
@@ -29,11 +29,14 @@ import {
   type ParsedOracleTrigger,
 } from './oracleTriggerCheck';
 import {
-  evaluateWithSemanticJudge,
   isZeroDelta,
+  judgeEventTriggers,
+  judgeResolution,
   type ResolutionDeltaSummary,
   type SemanticClauseJudge,
+  type SemanticJudgeOptions,
   type SemanticJudgeVerdict,
+  type VisibleBattlefieldCard,
 } from './semanticJudge';
 
 export interface ParsedCardClauses {
@@ -136,8 +139,47 @@ function playerHasInstantSpeedInHand(state: GameState, playerId: PlayerId): bool
 }
 
 export interface RulesOracleOptions {
+  readonly enableSemanticJudge?: boolean;
   readonly semanticJudge?: SemanticClauseJudge;
+  readonly semanticJudgeOptions?: SemanticJudgeOptions;
   readonly judgeCache?: Map<string, SemanticJudgeVerdict>;
+  /** When true, skips legacy per-clause regex checks in favor of zero-delta + Semantic Oracle Judge. */
+  readonly semanticPrimary?: boolean;
+}
+
+const SEMANTIC_TRIGGER_EVENT_TYPES: ReadonlySet<EventType> = new Set([
+  EventType.EntersBattlefield,
+  EventType.LeavesBattlefield,
+  EventType.Died,
+  EventType.AttackersDeclared,
+  EventType.StepChanged,
+  EventType.SpellCast,
+  EventType.CounterAdded,
+  EventType.LifeChanged,
+  EventType.DamageDealt,
+]);
+
+function extractVisibleBattlefieldCards(state: GameState): readonly VisibleBattlefieldCard[] {
+  const cards: VisibleBattlefieldCard[] = [];
+  for (const id of state.battlefield) {
+    const obj = state.objects[id];
+    if (!obj || obj.phasedOut) continue;
+    const activeBase = obj.isTransformed && obj.backFace ? obj.backFace : obj.base;
+    const eff = obj.computed?.effective ?? activeBase;
+    cards.push({
+      objectId: obj.id,
+      cardDefId: obj.cardDefId,
+      cardName: obj.base.name,
+      activeFaceName: eff.name,
+      faceKey: obj.isTransformed ? 'BACK' : 'FRONT',
+      controllerId: obj.computed?.controllerId ?? obj.controllerId,
+      oracleText: eff.oracleText,
+      subtypes: eff.subtypes,
+      isTransformed: obj.isTransformed,
+      hasBackFace: obj.backFace !== undefined,
+    });
+  }
+  return cards;
 }
 
 export function evaluateStep(
@@ -479,7 +521,8 @@ export function evaluateStep(
       ) {
         const effectiveLifeDelta = Math.max(lifeDelta, snapLifeDelta);
         const effectiveEnergyDelta = energyDelta !== 0 ? energyDelta : snapEnergyDelta;
-        if (clauses.expectsLifeGain && effectiveLifeDelta <= 0) {
+        if (!options?.semanticPrimary) {
+          if (clauses.expectsLifeGain && effectiveLifeDelta <= 0) {
           oracle.violations.push({
             category: 'contract',
             checkName: 'clause-contract',
@@ -610,8 +653,9 @@ export function evaluateStep(
             actual: 'none',
           });
         }
+        }
 
-        // Generic zero-delta no-op check + deduplicated semantic clause-judge hook
+        // Generic zero-delta no-op check + deduplicated Semantic Oracle Judge (`judgeResolution`)
         const deltaSummary: ResolutionDeltaSummary = {
           lifeDelta: effectiveLifeDelta,
           energyDelta: effectiveEnergyDelta,
@@ -640,34 +684,151 @@ export function evaluateStep(
             step: entry.step,
             expected: 'non-zero state delta or pendingChoice',
             actual: 'zero-delta',
+            details: {
+              oracleText,
+              ...(entry.stateDiff !== undefined ? { stateDiff: entry.stateDiff } : {}),
+            },
           });
         }
-        if (options?.semanticJudge || process.env.AUDIT_SEMANTIC_JUDGE === 'ollama') {
-          const judged = evaluateWithSemanticJudge(
-            sourceName,
-            oracleText,
-            deltaSummary,
-            options?.semanticJudge,
-            options?.judgeCache,
+        const semanticActive =
+          options?.enableSemanticJudge === true ||
+          options?.semanticJudge !== undefined ||
+          options?.semanticJudgeOptions !== undefined ||
+          process.env.AUDIT_SEMANTIC_JUDGE === 'ollama';
+        if (semanticActive) {
+          const cardDefId = String(entry.payload.cardDefId ?? srcObj?.cardDefId ?? sourceName);
+          const faceKey = String(entry.payload.faceKey ?? (srcObj?.isTransformed ? 'BACK' : 'FRONT'));
+          const abilityId =
+            typeof entry.payload.abilityId === 'string'
+              ? entry.payload.abilityId
+              : entry.targetSelection?.abilityId;
+          const kindStr = String(
+            entry.payload.kind ?? entry.payload.stackItemKind ?? (isTriggeredOrActivated ? 'ABILITY' : 'SPELL'),
           );
-          if (!judged.verdict.ok) {
+          const abilityOrFaceKey = `${faceKey}:${abilityId ?? kindStr}`;
+          const mergedOpts: SemanticJudgeOptions = {
+            ...(options?.semanticJudgeOptions ?? {}),
+            ...(options?.semanticJudge !== undefined ? { customJudge: options.semanticJudge } : {}),
+            ...(options?.judgeCache !== undefined
+              ? { cache: options.judgeCache, persistToDisk: false }
+              : {}),
+          };
+          const minConfidence = mergedOpts.minConfidence ?? 0.6;
+          const judged = judgeResolution(
+            {
+              cardDefId,
+              cardName: sourceName,
+              abilityOrFaceKey,
+              ...(abilityId !== undefined ? { abilityId } : {}),
+              kind: kindStr,
+              oracleText,
+              eventType: 'STACK_RESOLVE',
+              ...(entry.targetSelection !== undefined ? { targetSelection: entry.targetSelection } : {}),
+              ...(entry.stateDiff !== undefined ? { diff: entry.stateDiff } : {}),
+              delta: deltaSummary,
+              turn: entry.turn,
+              step: entry.step,
+              seq: entry.seq,
+              seed,
+            },
+            mergedOpts,
+          );
+          if (judged.verdict.status !== 'OK' && judged.verdict.confidence >= minConfidence) {
             oracle.violations.push({
               category: 'contract',
               checkName: 'clause-contract',
-              cardNameOrRule: `${sourceName} (semantic-judge :: ${judged.verdict.droppedClause ?? 'partial-execution'})`,
-              oracleClause: oracleText.slice(0, 120),
+              cardNameOrRule: `${sourceName} (semantic-judge :: ${judged.verdict.status})`,
+              oracleClause: oracleText.slice(0, 160),
               summary:
-                judged.verdict.reason ??
-                `Semantic judge flagged dropped clause (${judged.verdict.droppedClause ?? 'unknown'}) for ${judged.deltaSignature}`,
+                judged.verdict.missingEffect ||
+                judged.verdict.reason ||
+                `Semantic judge flagged ${judged.verdict.status} (${judged.deltaFingerprint})`,
               seed,
               seq: entry.seq,
               turn: entry.turn,
               step: entry.step,
-              expected: judged.verdict.droppedClause ?? 'full clause execution',
-              actual: judged.deltaSignature,
+              expected: judged.verdict.missingEffect || 'full clause execution',
+              actual: `${judged.verdict.status} (confidence=${judged.verdict.confidence.toFixed(2)}, ${judged.deltaFingerprint})`,
+              details: {
+                status: judged.verdict.status,
+                missingEffect: judged.verdict.missingEffect,
+                confidence: judged.verdict.confidence,
+                cacheKey: judged.cacheKey,
+                oracleText,
+                ...(entry.stateDiff !== undefined ? { stateDiff: entry.stateDiff } : {}),
+              },
             });
           }
         }
+      }
+    }
+  }
+
+  // 5b. Semantic Event-Trigger Hook (`judgeEventTriggers`) for visible battlefield permanents
+  const semanticTriggerActive =
+    options?.enableSemanticJudge === true ||
+    options?.semanticJudgeOptions !== undefined ||
+    process.env.AUDIT_SEMANTIC_JUDGE === 'ollama';
+  if (
+    semanticTriggerActive &&
+    entry.kind === 'EVENT' &&
+    entry.event !== undefined &&
+    SEMANTIC_TRIGGER_EVENT_TYPES.has(entry.event.type)
+  ) {
+    const evt = entry.event;
+    const diff = entry.stateDiff ?? computeCompactStateDiff(prevState, [evt], state);
+    const battlefieldCards = extractVisibleBattlefieldCards(state);
+    if (battlefieldCards.length > 0) {
+      const evtObj = evt.objectId ? state.objects[evt.objectId] : undefined;
+      const evtObjName = evtObj
+        ? (evtObj.computed?.effective ?? (evtObj.isTransformed && evtObj.backFace ? evtObj.backFace : evtObj.base)).name
+        : undefined;
+      const mergedOpts: SemanticJudgeOptions = {
+        ...(options?.semanticJudgeOptions ?? {}),
+        ...(options?.semanticJudge !== undefined ? { customJudge: options.semanticJudge } : {}),
+        ...(options?.judgeCache !== undefined
+          ? { cache: options.judgeCache, persistToDisk: false }
+          : {}),
+      };
+      const findings = judgeEventTriggers(
+        {
+          eventType: evt.type,
+          eventSummary: entry.summary,
+          ...(evtObjName !== undefined ? { eventObjectName: evtObjName } : {}),
+          ...(evt.playerId !== undefined ? { eventPlayerId: evt.playerId } : {}),
+          turn: entry.turn,
+          step: entry.step,
+          seq: entry.seq,
+          seed,
+          diff,
+        },
+        battlefieldCards,
+        mergedOpts,
+      );
+      for (const finding of findings) {
+        oracle.violations.push({
+          category: 'contract',
+          checkName: 'clause-contract',
+          cardNameOrRule: `${finding.card.activeFaceName} (semantic-judge :: ${finding.result.verdict.status})`,
+          oracleClause: finding.card.oracleText.slice(0, 160),
+          summary:
+            finding.result.verdict.missingEffect ||
+            `Semantic judge flagged ${finding.result.verdict.status} on ${evt.type}`,
+          seed,
+          seq: entry.seq,
+          turn: entry.turn,
+          step: entry.step,
+          expected: finding.result.verdict.missingEffect || 'trigger/transform pushed to stack',
+          actual: `${finding.result.verdict.status} (confidence=${finding.result.verdict.confidence.toFixed(2)}, ${finding.result.deltaFingerprint})`,
+          details: {
+            status: finding.result.verdict.status,
+            missingEffect: finding.result.verdict.missingEffect,
+            confidence: finding.result.verdict.confidence,
+            cacheKey: finding.result.cacheKey,
+            oracleText: finding.card.oracleText,
+            stateDiff: diff,
+          },
+        });
       }
     }
   }

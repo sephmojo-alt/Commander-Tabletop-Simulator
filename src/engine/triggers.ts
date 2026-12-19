@@ -17,7 +17,7 @@ import {
   allocateTriggerId,
 } from './rng';
 import { matchesObjectFilter } from './search';
-import { getAPNAPOrder } from './state';
+import { buildStackItemDetails, getAPNAPOrder } from './state';
 import { getLegalTargets, validateTargetDivisions, validateTargetSelection } from './targeting';
 import {
   AbilityKind,
@@ -409,7 +409,11 @@ export function flushTriggersToStack(state: GameState): {
       playerId: trg.controllerId,
       sourceId: trg.sourceId,
       stackItemId: stackItem.id,
-      details: { triggerId: trg.id, abilityId: trg.abilityId },
+      details: {
+        ...buildStackItemDetails(current, stackItem),
+        triggerId: trg.id,
+        abilityId: trg.abilityId,
+      },
     });
     current = putEvt.nextState;
     emitted.push(putEvt.event);
@@ -521,7 +525,11 @@ export function resolveTriggerOrderChoice(
       playerId: trg.controllerId,
       sourceId: trg.sourceId,
       stackItemId: stackItem.id,
-      details: { triggerId: trg.id, abilityId: trg.abilityId },
+      details: {
+        ...buildStackItemDetails(current, stackItem),
+        triggerId: trg.id,
+        abilityId: trg.abilityId,
+      },
     });
     current = putEvt.nextState;
     emitted.push(putEvt.event);

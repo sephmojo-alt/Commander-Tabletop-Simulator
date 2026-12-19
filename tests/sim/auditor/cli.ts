@@ -66,6 +66,7 @@ import {
   type AuditBatchSummary,
   type DeckCoverageEntry,
 } from './report';
+import type { SemanticJudgeOptions } from './semanticJudge';
 
 export function normalizeAuditFormat(raw: string): AuditFormatMode | null {
   const val = raw.trim().toLowerCase();
@@ -97,6 +98,10 @@ export interface ParsedAuditorCliArgs {
   readonly failureOutputDir: string;
   readonly bo3?: boolean;
   readonly decks?: readonly PlayerDeckInput[];
+  readonly semanticJudge?: boolean;
+  readonly semanticJudgeModel?: string;
+  readonly semanticJudgeEndpoint?: string;
+  readonly semanticJudgeOptions?: SemanticJudgeOptions;
 }
 
 export interface CardActivityCounts {
@@ -128,12 +133,23 @@ export function parseAuditorCliArgs(argv: readonly string[]): ParsedAuditorCliAr
   let bot: SimBotMode = 'heuristic';
   let failureOutputDir = path.join('tests', 'sim', 'failures');
   let bo3 = false;
+  let semanticJudge = false;
+  let semanticJudgeModel: string | undefined;
+  let semanticJudgeEndpoint: string | undefined;
 
   for (const arg of argv) {
     if (arg === '--report') {
       reportOnly = true;
     } else if (arg === '--bo3') {
       bo3 = true;
+    } else if (arg === '--semantic-judge') {
+      semanticJudge = true;
+    } else if (arg.startsWith('--semantic-judge-model=')) {
+      const val = arg.slice('--semantic-judge-model='.length).trim();
+      if (val) semanticJudgeModel = val;
+    } else if (arg.startsWith('--semantic-judge-endpoint=')) {
+      const val = arg.slice('--semantic-judge-endpoint='.length).trim();
+      if (val) semanticJudgeEndpoint = val;
     } else if (arg.startsWith('--format=')) {
       const normalized = normalizeAuditFormat(arg.slice('--format='.length));
       if (normalized !== null) format = normalized;
@@ -166,6 +182,9 @@ export function parseAuditorCliArgs(argv: readonly string[]): ParsedAuditorCliAr
     bot,
     failureOutputDir,
     bo3,
+    semanticJudge,
+    ...(semanticJudgeModel !== undefined ? { semanticJudgeModel } : {}),
+    ...(semanticJudgeEndpoint !== undefined ? { semanticJudgeEndpoint } : {}),
   };
 }
 
@@ -637,6 +656,8 @@ export function runAuditedGame(params: {
   readonly reportOnly: boolean;
   readonly failureOutputDir: string;
   readonly decks?: readonly PlayerDeckInput[];
+  readonly semanticJudge?: boolean;
+  readonly semanticJudgeOptions?: SemanticJudgeOptions;
 }): AuditedGameResult {
   const decks = params.decks ?? buildAuditorDecks(params.format);
   const configOverrides = getEngineConfigOverridesForFormat(
@@ -712,6 +733,10 @@ export function runAuditedGame(params: {
       initialDecks: decks,
       initialState,
       finalState: state,
+      ...(params.semanticJudge !== undefined ? { semanticJudge: params.semanticJudge } : {}),
+      ...(params.semanticJudgeOptions !== undefined
+        ? { semanticJudgeOptions: params.semanticJudgeOptions }
+        : {}),
     },
     params.check,
   );
@@ -809,6 +834,8 @@ export function runBo3AuditedMatch(params: {
   readonly reportOnly: boolean;
   readonly failureOutputDir: string;
   readonly decks: readonly PlayerDeckInput[];
+  readonly semanticJudge?: boolean;
+  readonly semanticJudgeOptions?: SemanticJudgeOptions;
 }): AuditedGameResult {
   let currentDecks = params.decks;
   const wins: Record<string, number> = { p1: 0, p2: 0 };
@@ -831,6 +858,10 @@ export function runBo3AuditedMatch(params: {
       reportOnly: params.reportOnly,
       failureOutputDir: params.failureOutputDir,
       decks: currentDecks,
+      ...(params.semanticJudge !== undefined ? { semanticJudge: params.semanticJudge } : {}),
+      ...(params.semanticJudgeOptions !== undefined
+        ? { semanticJudgeOptions: params.semanticJudgeOptions }
+        : {}),
     });
 
     totalTurns += res.turnsPlayed;
@@ -944,6 +975,17 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
   const dumpPaths: string[] = [];
   let cleanGames = 0;
 
+  const semanticJudgeOptions: SemanticJudgeOptions | undefined =
+    args.semanticJudgeOptions ??
+    (args.semanticJudge
+      ? {
+          ...(args.semanticJudgeModel !== undefined ? { model: args.semanticJudgeModel } : {}),
+          ...(args.semanticJudgeEndpoint !== undefined
+            ? { endpoint: args.semanticJudgeEndpoint }
+            : {}),
+        }
+      : undefined);
+
   for (let i = 0; i < seeds.length; i += 1) {
     const seed = seeds[i]!;
     const matchupDecks = schedule.length > 0 ? schedule[i % schedule.length] : undefined;
@@ -958,6 +1000,8 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
             reportOnly: args.reportOnly,
             failureOutputDir: args.failureOutputDir,
             decks: matchupDecks,
+            ...(args.semanticJudge !== undefined ? { semanticJudge: args.semanticJudge } : {}),
+            ...(semanticJudgeOptions !== undefined ? { semanticJudgeOptions } : {}),
           })
         : runAuditedGame({
             format: args.format,
@@ -969,6 +1013,8 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
             reportOnly: args.reportOnly,
             failureOutputDir: args.failureOutputDir,
             ...(matchupDecks !== undefined ? { decks: matchupDecks } : {}),
+            ...(args.semanticJudge !== undefined ? { semanticJudge: args.semanticJudge } : {}),
+            ...(semanticJudgeOptions !== undefined ? { semanticJudgeOptions } : {}),
           });
 
     if (matchupDecks) {

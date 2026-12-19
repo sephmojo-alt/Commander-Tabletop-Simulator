@@ -27,6 +27,19 @@ export interface GroupedAuditViolation {
   readonly actual: unknown;
 }
 
+export interface SemanticFailureFinding {
+  readonly seed: number;
+  readonly seq: number;
+  readonly turn: number;
+  readonly step: TurnStep;
+  readonly cardNameOrRule: string;
+  readonly status: string;
+  readonly missingEffect: string;
+  readonly confidence?: number;
+  readonly oracleText: string;
+  readonly diff?: unknown;
+}
+
 export interface AuditFailureDump {
   readonly seed: number;
   readonly format: AuditFormatMode;
@@ -34,6 +47,7 @@ export interface AuditFailureDump {
   readonly turnsPlayed: number;
   readonly actionsExecuted: number;
   readonly violationCount: number;
+  readonly semanticFindings?: readonly SemanticFailureFinding[];
   readonly groupedViolations: readonly GroupedAuditViolation[];
   readonly violations: readonly AuditViolation[];
   readonly ledgerTail: readonly SerializableLedgerEntry[];
@@ -177,6 +191,21 @@ export function saveAuditFailureDump(
     lives[pid] = p.life;
   }
 
+  const semanticFindings: SemanticFailureFinding[] = params.violations
+    .filter((v) => typeof v.details?.oracleText === 'string')
+    .map((v) => ({
+      seed: v.seed,
+      seq: v.seq,
+      turn: v.turn,
+      step: v.step,
+      cardNameOrRule: v.cardNameOrRule,
+      status: String(v.details?.status ?? 'NOOP'),
+      missingEffect: String(v.details?.missingEffect ?? v.summary),
+      ...(typeof v.details?.confidence === 'number' ? { confidence: v.details.confidence } : {}),
+      oracleText: String(v.details?.oracleText ?? ''),
+      ...(v.details?.stateDiff !== undefined ? { diff: v.details.stateDiff } : {}),
+    }));
+
   const dump: AuditFailureDump = {
     seed: params.seed,
     format: params.format,
@@ -184,6 +213,7 @@ export function saveAuditFailureDump(
     turnsPlayed: params.turnsPlayed,
     actionsExecuted: params.actionsExecuted,
     violationCount: params.violations.length,
+    ...(semanticFindings.length > 0 ? { semanticFindings } : {}),
     groupedViolations: groupViolations(params.violations),
     violations: params.violations,
     ledgerTail: params.ledgerTail,

@@ -41,6 +41,7 @@ import {
 import type { LedgerEntry, RulesAuditLedger } from './ledger';
 import { auditOracleTriggers } from './oracleTriggerCheck';
 import { auditWithRulesOracle } from './rulesOracle';
+import type { SemanticJudgeOptions } from './semanticJudge';
 
 export type AuditCheckName =
   | 'triggers'
@@ -104,6 +105,8 @@ export interface AuditContext {
   readonly initialDecks: readonly PlayerDeckInput[];
   readonly initialState: GameState;
   readonly finalState: GameState;
+  readonly semanticJudge?: boolean;
+  readonly semanticJudgeOptions?: SemanticJudgeOptions;
 }
 
 // ---------------------------------------------------------------------------
@@ -1001,7 +1004,19 @@ export function runAuditChecks(
   }
 
   if (selected === 'all' || shouldRun('clause-contract')) {
-    const oracleRes = auditWithRulesOracle(context.ledger, context.seed);
+    const oracleRes = auditWithRulesOracle(
+      context.ledger,
+      context.seed,
+      context.semanticJudge || context.semanticJudgeOptions
+        ? {
+            enableSemanticJudge: true,
+            semanticPrimary: true,
+            ...(context.semanticJudgeOptions !== undefined
+              ? { semanticJudgeOptions: context.semanticJudgeOptions }
+              : {}),
+          }
+        : undefined,
+    );
     const seen = new Set(all.map((v) => `${v.checkName}::${v.seq}::${v.summary}`));
     for (const ov of oracleRes.violations) {
       if (selected !== 'all' && ov.checkName !== 'clause-contract') continue;

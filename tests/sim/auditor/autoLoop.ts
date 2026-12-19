@@ -98,6 +98,9 @@ export interface ParsedAutoLoopArgs {
   readonly seed?: number;
   readonly deckFile?: string;
   readonly bo3: boolean;
+  readonly semanticJudge: boolean;
+  readonly semanticJudgeModel?: string;
+  readonly semanticJudgeEndpoint?: string;
   readonly failureOutputDir: string;
   readonly regressionsDir: string;
   readonly escalationsFile: string;
@@ -134,6 +137,8 @@ export interface AutoLoopDeps {
     readonly contracts: CardContractsCache;
     readonly reportOnly: boolean;
     readonly failureOutputDir: string;
+    readonly semanticJudge?: boolean;
+    readonly semanticJudgeOptions?: import('./semanticJudge').SemanticJudgeOptions;
   }) => AuditedGameResult;
   readonly runVitest: () => { readonly ok: boolean; readonly output: string };
   readonly readFile: (filePath: string) => string;
@@ -195,6 +200,9 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
   let seed: number | undefined;
   let deckFile: string | undefined;
   let bo3 = false;
+  let semanticJudge = false;
+  let semanticJudgeModel: string | undefined;
+  let semanticJudgeEndpoint: string | undefined;
   let failureOutputDir = path.join('tests', 'sim', 'failures');
   let regressionsDir = path.join('tests', 'sim', 'regressions');
   let escalationsFile = 'ESCALATIONS.md';
@@ -205,6 +213,14 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
       push = true;
     } else if (arg === '--bo3') {
       bo3 = true;
+    } else if (arg === '--semantic-judge') {
+      semanticJudge = true;
+    } else if (arg.startsWith('--semantic-judge-model=')) {
+      const val = arg.slice('--semantic-judge-model='.length).trim();
+      if (val) semanticJudgeModel = val;
+    } else if (arg.startsWith('--semantic-judge-endpoint=')) {
+      const val = arg.slice('--semantic-judge-endpoint='.length).trim();
+      if (val) semanticJudgeEndpoint = val;
     } else if (arg === '--escalate-to-agy') {
       escalateToAgy = true;
     } else if (arg === '--skip-local-complex') {
@@ -266,6 +282,9 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
     ...(seed !== undefined ? { seed } : {}),
     ...(deckFile !== undefined ? { deckFile } : {}),
     bo3,
+    semanticJudge,
+    ...(semanticJudgeModel !== undefined ? { semanticJudgeModel } : {}),
+    ...(semanticJudgeEndpoint !== undefined ? { semanticJudgeEndpoint } : {}),
     failureOutputDir,
     regressionsDir,
     escalationsFile,
@@ -815,8 +834,17 @@ export async function runAuditAutoLoop(
     `[AUDIT:AUTO] Loaded ${loadedDecks.length} deck(s) for format=${args.format}: ${loadedDecks.map((d) => d.name).join(', ')}`,
   );
   deps.log(
-    `[AUDIT:AUTO] Running ${args.seed !== undefined ? `seed=${args.seed}` : `${args.games} game(s)`} (format=${args.format}, check=${formatAuditCheckSelection(args.check)}, maxTurns=${args.maxTurns}, push=${args.push})`,
+    `[AUDIT:AUTO] Running ${args.seed !== undefined ? `seed=${args.seed}` : `${args.games} game(s)`} (format=${args.format}, check=${formatAuditCheckSelection(args.check)}, maxTurns=${args.maxTurns}, push=${args.push}, semanticJudge=${args.semanticJudge})`,
   );
+
+  const semanticJudgeOpts = args.semanticJudge
+    ? {
+        ...(args.semanticJudgeModel !== undefined ? { model: args.semanticJudgeModel } : {}),
+        ...(args.semanticJudgeEndpoint !== undefined
+          ? { endpoint: args.semanticJudgeEndpoint }
+          : {}),
+      }
+    : undefined;
 
   const batch = deps.runBatch({
     format: args.format,
@@ -828,6 +856,12 @@ export async function runAuditAutoLoop(
     bot: args.bot,
     failureOutputDir: args.failureOutputDir,
     bo3: args.bo3,
+    semanticJudge: args.semanticJudge,
+    ...(args.semanticJudgeModel !== undefined ? { semanticJudgeModel: args.semanticJudgeModel } : {}),
+    ...(args.semanticJudgeEndpoint !== undefined
+      ? { semanticJudgeEndpoint: args.semanticJudgeEndpoint }
+      : {}),
+    ...(semanticJudgeOpts !== undefined ? { semanticJudgeOptions: semanticJudgeOpts } : {}),
     ...(args.deckFile !== undefined ? { decks: loadedDecks } : {}),
   });
 
@@ -1060,6 +1094,8 @@ export async function runAuditAutoLoop(
           contracts,
           reportOnly: true,
           failureOutputDir: args.failureOutputDir,
+          ...(args.semanticJudge ? { semanticJudge: true } : {}),
+          ...(semanticJudgeOpts !== undefined ? { semanticJudgeOptions: semanticJudgeOpts } : {}),
         });
 
         const stillFails = reAudit.violations.some(
@@ -1250,6 +1286,8 @@ export async function runAuditAutoLoop(
             contracts,
             reportOnly: true,
             failureOutputDir: args.failureOutputDir,
+            ...(args.semanticJudge ? { semanticJudge: true } : {}),
+            ...(semanticJudgeOpts !== undefined ? { semanticJudgeOptions: semanticJudgeOpts } : {}),
           });
           if (reAudit.violations.length === 0) {
             resolvedAny = true;

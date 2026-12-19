@@ -6,7 +6,9 @@
 
 import { createRngState, shuffleArray } from './rng';
 import {
+  CardType,
   EventType,
+  StackItemKind,
   TurnPhase,
   TurnStep,
   Zone,
@@ -23,6 +25,7 @@ import {
   type PlayerDeckInput,
   type PlayerId,
   type PlayerState,
+  type StackItem,
   type Timestamp,
 } from './types';
 
@@ -341,4 +344,62 @@ export function getNextLivingPlayerId(
     }
   }
   return null;
+}
+
+export function getActiveCardCharacteristics(obj: CardObject): CardCharacteristics {
+  const activeBase = obj.isTransformed && obj.backFace ? obj.backFace : obj.base;
+  return obj.computed?.effective ?? activeBase;
+}
+
+export function buildStackItemDetails(
+  state: GameState,
+  item: StackItem,
+): Readonly<Record<string, unknown>> {
+  const srcObj = state.objects[item.sourceId];
+  const activeBase = srcObj
+    ? srcObj.isTransformed && srcObj.backFace
+      ? srcObj.backFace
+      : srcObj.base
+    : undefined;
+  const eff = srcObj ? (srcObj.computed?.effective ?? activeBase) : undefined;
+  const matchedAb =
+    item.abilityId !== undefined && eff
+      ? eff.abilities.find((a) => a.id === item.abilityId)
+      : undefined;
+  const baseMeta = activeBase as unknown as
+    | { compileCoverage?: unknown; unparsedClauses?: unknown }
+    | undefined;
+  const isTriggeredOrActivated =
+    item.kind === StackItemKind.TriggeredAbility ||
+    item.kind === StackItemKind.ActivatedAbility;
+  const isInstantOrSorcery = eff
+    ? eff.cardTypes.includes(CardType.Instant) || eff.cardTypes.includes(CardType.Sorcery)
+    : false;
+  const isSaga = eff?.subtypes.some((s) => s.toLowerCase() === 'saga') ?? false;
+  const oracleText = isTriggeredOrActivated
+    ? (matchedAb?.text ?? (isSaga ? eff?.oracleText : undefined))
+    : isInstantOrSorcery
+      ? eff?.oracleText
+      : undefined;
+  const faceKey = srcObj?.isTransformed ? 'BACK' : 'FRONT';
+  const isOptional =
+    matchedAb !== undefined && 'optional' in matchedAb
+      ? Boolean((matchedAb as { optional?: boolean }).optional)
+      : false;
+
+  return {
+    kind: item.kind,
+    controllerId: item.controllerId,
+    ...(srcObj?.cardDefId !== undefined ? { cardDefId: srcObj.cardDefId } : {}),
+    faceKey,
+    ...(item.abilityId !== undefined ? { abilityId: item.abilityId } : {}),
+    sourceId: item.sourceId,
+    sourceName: eff?.name ?? item.name,
+    ...(oracleText !== undefined ? { oracleText } : {}),
+    ...(isOptional ? { optional: true } : {}),
+    ...(baseMeta?.compileCoverage !== undefined ? { compileCoverage: baseMeta.compileCoverage } : {}),
+    ...(baseMeta?.unparsedClauses !== undefined ? { unparsedClauses: baseMeta.unparsedClauses } : {}),
+    targetIds: item.targets.map((t) => t.id),
+    targetKinds: item.targets.map((t) => t.kind),
+  };
 }
