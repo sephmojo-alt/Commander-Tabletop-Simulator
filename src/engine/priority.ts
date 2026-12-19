@@ -11,6 +11,11 @@ import { executeSearch, resolveScryOrSurveil } from './search';
 import { createCardObject, getAPNAPOrder, getNextLivingPlayerId } from './state';
 import { resolveTopOfStack } from './stack';
 import { hasKeyword } from './targeting';
+import {
+  collectTriggersForEvents,
+  flushTriggersToStack,
+  resolveTriggerOrderChoice,
+} from './triggers';
 import { advanceStep, playLand } from './turn';
 import {
   ActionType,
@@ -282,20 +287,20 @@ export function runPriorityLoop(
       };
     }
 
-    if (hooks?.flushTriggers) {
-      const trigRes = hooks.flushTriggers(current);
-      current = trigRes.nextState;
-      emitted.push(...trigRes.events);
-      if (current.pendingChoice !== null) {
-        return {
-          nextState: { ...current, priorityPlayerId: null },
-          events: emitted,
-        };
-      }
-      if (trigRes.triggersAdded > 0) {
-        // Rule 117.5: if any triggers were put on stack, loop back to Step 1 (SBAs)
-        continue;
-      }
+    const trigRes = hooks?.flushTriggers
+      ? hooks.flushTriggers(current)
+      : flushTriggersToStack(current);
+    current = trigRes.nextState;
+    emitted.push(...trigRes.events);
+    if (current.pendingChoice !== null) {
+      return {
+        nextState: { ...current, priorityPlayerId: null },
+        events: emitted,
+      };
+    }
+    if (trigRes.triggersAdded > 0) {
+      // Rule 117.5: if any triggers were put on stack, loop back to Step 1 (SBAs)
+      continue;
     }
 
     // Step 3: Grant priority to requested player (or first living APNAP player)
@@ -377,6 +382,9 @@ export function passPriority(
       const resolved = resolveTopOfStack(current);
       current = resolved.nextState;
       emitted.push(...resolved.events);
+      const collected = collectTriggersForEvents(current, resolved.events);
+      current = collected.nextState;
+      emitted.push(...collected.events);
       const looped = runPriorityLoop(current, current.activePlayerId, hooks);
       return {
         nextState: looped.nextState,
@@ -389,6 +397,9 @@ export function passPriority(
     const stepped = advanceStep(current);
     current = stepped.nextState;
     emitted.push(...stepped.events);
+    const collected = collectTriggersForEvents(current, stepped.events);
+    current = collected.nextState;
+    emitted.push(...collected.events);
 
     if (!current.gameOver && current.pendingChoice === null && current.priorityPlayerId !== null) {
       const looped = runPriorityLoop(current, current.activePlayerId, hooks);
@@ -600,7 +611,11 @@ export function applySandboxOverride(
  */
 function handleBaselineCombatAction(state: GameState, action: Action): EngineResult {
   if (action.type === ActionType.DeclareAttackers) {
-    if (state.step !== TurnStep.DeclareAttackers || state.activePlayerId !== action.playerId) {
+    if (
+      state.step !== TurnStep.DeclareAttackers ||
+      state.activePlayerId !== action.playerId ||
+      state.combat?.attackersDeclared === true
+    ) {
       return errorResult(state, EngineErrorCode.IllegalTiming, 'Cannot declare attackers now');
     }
     const updatedObjects = { ...state.objects };
@@ -646,7 +661,7 @@ function handleBaselineCombatAction(state: GameState, action: Action): EngineRes
       return o ? hasKeyword(o, Keyword.FirstStrike) || hasKeyword(o, Keyword.DoubleStrike) : false;
     });
 
-    const nextState: GameState = {
+    let current: GameState = {
       ...state,
       objects: updatedObjects,
       combat: {
@@ -661,12 +676,34 @@ function handleBaselineCombatAction(state: GameState, action: Action): EngineRes
       priorityPlayerId: state.activePlayerId,
       passedPriorityPlayerIds: [],
     };
-    const evt = appendEvent(nextState, {
+    const emitted: GameEvent[] = [];
+
+    // Emit batch AttackersDeclared ONCE per combat declaration (Rule 508.3d: "Whenever you attack")
+    const batchEvt = appendEvent(current, {
       type: EventType.AttackersDeclared,
       playerId: action.playerId,
-      details: { count: attackers.length },
+      details: {
+        count: attackers.length,
+        attackerIds: attackers.map((a) => a.attackerId),
+      },
     });
-    return { nextState: evt.nextState, events: [evt.event], errors: [] };
+    current = batchEvt.nextState;
+    emitted.push(batchEvt.event);
+
+    // Emit CreatureAttacked ONCE per individual declared attacker (Rule 508.3a: "Whenever ~ attacks")
+    for (const att of attackers) {
+      const attEvt = appendEvent(current, {
+        type: EventType.CreatureAttacked,
+        playerId: action.playerId,
+        sourceId: att.attackerId,
+        objectId: att.attackerId,
+        details: { defender: att.defender },
+      });
+      current = attEvt.nextState;
+      emitted.push(attEvt.event);
+    }
+
+    return { nextState: current, events: emitted, errors: [] };
   }
 
   if (action.type === ActionType.DeclareBlockers) {
@@ -895,10 +932,11 @@ export function dispatchAction(
     case ActionType.PlayLand: {
       const res = playLand(state, action);
       if (res.errors.length > 0) return res;
-      const looped = runPriorityLoop(res.nextState, action.playerId, hooks);
+      const collected = collectTriggersForEvents(res.nextState, res.events);
+      const looped = runPriorityLoop(collected.nextState, action.playerId, hooks);
       return bumpActionCount({
         nextState: looped.nextState,
-        events: [...res.events, ...looped.events],
+        events: [...res.events, ...collected.events, ...looped.events],
         errors: [],
       });
     }
@@ -906,10 +944,11 @@ export function dispatchAction(
     case ActionType.CastSpell: {
       const res = castSpell(state, action);
       if (res.errors.length > 0) return res;
-      const looped = runPriorityLoop(res.nextState, action.playerId, hooks);
+      const collected = collectTriggersForEvents(res.nextState, res.events);
+      const looped = runPriorityLoop(collected.nextState, action.playerId, hooks);
       return bumpActionCount({
         nextState: looped.nextState,
-        events: [...res.events, ...looped.events],
+        events: [...res.events, ...collected.events, ...looped.events],
         errors: [],
       });
     }
@@ -917,10 +956,11 @@ export function dispatchAction(
     case ActionType.ActivateAbility: {
       const res = activateAbility(state, action);
       if (res.errors.length > 0) return res;
-      const looped = runPriorityLoop(res.nextState, action.playerId, hooks);
+      const collected = collectTriggersForEvents(res.nextState, res.events);
+      const looped = runPriorityLoop(collected.nextState, action.playerId, hooks);
       return bumpActionCount({
         nextState: looped.nextState,
-        events: [...res.events, ...looped.events],
+        events: [...res.events, ...collected.events, ...looped.events],
         errors: [],
       });
     }
@@ -1015,26 +1055,26 @@ export function dispatchAction(
         ? hooks.resolveCombatAction(state, action)
         : handleBaselineCombatAction(state, action);
       if (res.errors.length > 0) return res;
+      const collected = collectTriggersForEvents(res.nextState, res.events);
+      const looped = runPriorityLoop(collected.nextState, collected.nextState.activePlayerId, hooks);
+      return bumpActionCount({
+        nextState: looped.nextState,
+        events: [...res.events, ...collected.events, ...looped.events],
+        errors: [],
+      });
+    }
+
+    case ActionType.OrderTriggers: {
+      const res = hooks?.resolveTriggerOrderAction
+        ? hooks.resolveTriggerOrderAction(state, action)
+        : resolveTriggerOrderChoice(state, action);
+      if (res.errors.length > 0) return res;
       const looped = runPriorityLoop(res.nextState, res.nextState.activePlayerId, hooks);
       return bumpActionCount({
         nextState: looped.nextState,
         events: [...res.events, ...looped.events],
         errors: [],
       });
-    }
-
-    case ActionType.OrderTriggers: {
-      if (hooks?.resolveTriggerOrderAction) {
-        const res = hooks.resolveTriggerOrderAction(state, action);
-        if (res.errors.length > 0) return res;
-        const looped = runPriorityLoop(res.nextState, res.nextState.activePlayerId, hooks);
-        return bumpActionCount({
-          nextState: looped.nextState,
-          events: [...res.events, ...looped.events],
-          errors: [],
-        });
-      }
-      return errorResult(state, EngineErrorCode.NoPendingChoice, 'Trigger ordering handler not wired');
     }
 
     case ActionType.ChooseReplacement: {

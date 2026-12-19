@@ -12,6 +12,7 @@ import {
   allocateObjectId,
   allocateStackItemId,
   allocateTimestamp,
+  allocateTriggerId,
 } from './rng';
 import { matchesObjectFilter } from './search';
 import { createCardObject } from './state';
@@ -37,6 +38,7 @@ import {
   type StackItemId,
   type TargetDivision,
   type TargetRef,
+  type Trigger,
 } from './types';
 import { discardCard, drawCards, millCards, moveObjectToZone, shuffleLibrary } from './zones';
 
@@ -626,6 +628,95 @@ export function executeEffectPrimitive(
       break;
     }
 
+    case EffectPrimitiveKind.GainEnergy: {
+      const amount = Math.max(0, effect.amount);
+      if (amount > 0) {
+        for (const pid of resolvePlayerRecipients(current, effect.recipient, context)) {
+          const p = current.players[pid];
+          if (!p) continue;
+          current = {
+            ...current,
+            players: {
+              ...current.players,
+              [pid]: {
+                ...p,
+                energyCounters: p.energyCounters + amount,
+              },
+            },
+          };
+          const evt = appendEvent(current, {
+            type: EventType.CounterAdded,
+            playerId: pid,
+            sourceId: context.sourceId,
+            amount,
+            details: { counterType: 'ENERGY' },
+          });
+          current = evt.nextState;
+          emitted.push(evt.event);
+        }
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.PayEnergyReflexive: {
+      const ctrl = current.players[context.controllerId];
+      if (!ctrl || ctrl.energyCounters < effect.energyCost) {
+        break;
+      }
+      // Pay {E} cost once and enqueue exactly ONE reflexive trigger (Rule 603.12)
+      current = {
+        ...current,
+        players: {
+          ...current.players,
+          [context.controllerId]: {
+            ...ctrl,
+            energyCounters: ctrl.energyCounters - effect.energyCost,
+          },
+        },
+      };
+      const spentEvt = appendEvent(current, {
+        type: EventType.CounterRemoved,
+        playerId: context.controllerId,
+        sourceId: context.sourceId,
+        amount: effect.energyCost,
+        details: { counterType: 'ENERGY' },
+      });
+      current = spentEvt.nextState;
+      emitted.push(spentEvt.event);
+
+      const trgAlloc = allocateTriggerId(current);
+      current = trgAlloc.nextState;
+      const tsAlloc = allocateTimestamp(current);
+      current = tsAlloc.nextState;
+
+      const reflexiveTrigger: Trigger = {
+        id: trgAlloc.id,
+        abilityId: `reflexive_${trgAlloc.id}`,
+        sourceId: context.sourceId,
+        sourceName: effect.reflexiveName,
+        sourceZone: current.objects[context.sourceId]?.zone ?? Zone.Battlefield,
+        controllerId: context.controllerId,
+        triggerEventId: spentEvt.event.id,
+        condition: { eventType: EventType.CounterRemoved },
+        targetSpecs: effect.reflexiveTargetSpecs,
+        effects: effect.reflexiveEffects,
+        createdAtTimestamp: tsAlloc.timestamp,
+      };
+      current = {
+        ...current,
+        pendingTriggers: [...current.pendingTriggers, reflexiveTrigger],
+      };
+      const qEvt = appendEvent(current, {
+        type: EventType.TriggerQueued,
+        playerId: context.controllerId,
+        sourceId: context.sourceId,
+        details: { triggerId: reflexiveTrigger.id, reflexive: true },
+      });
+      current = qEvt.nextState;
+      emitted.push(qEvt.event);
+      break;
+    }
+
     case EffectPrimitiveKind.SearchLibrary: {
       const pid = resolvePlayerRecipients(current, effect.recipient, context)[0] ?? context.controllerId;
       const chc = allocateChoiceId(current);
@@ -673,8 +764,18 @@ export function executeEffectPrimitive(
       const tsAlloc = allocateTimestamp(current);
       current = tsAlloc.nextState;
 
+      const boundTargetId =
+        context.targets[0]?.kind === 'OBJECT' ? context.targets[0].id : undefined;
+      const resolvedFilter =
+        effect.effectTemplate.filter.objectIds !== undefined &&
+        effect.effectTemplate.filter.objectIds.length === 0 &&
+        boundTargetId !== undefined
+          ? { ...effect.effectTemplate.filter, objectIds: [boundTargetId] }
+          : effect.effectTemplate.filter;
+
       const newEffect: ContinuousEffect = {
         ...effect.effectTemplate,
+        filter: resolvedFilter,
         id: effAlloc.id,
         sourceId: context.sourceId,
         controllerId: context.controllerId,

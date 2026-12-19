@@ -67,10 +67,12 @@ function buildTargetSelections(
     if (legal.length < spec.minTargets) {
       return [];
     }
-    if (spec.minTargets === 0 && legal.length === 0) {
-      return [[]];
+    const singleOptions = legal.slice(0, 8).map((t) => [t]);
+    // Rule 601.2c: "up to one" (minTargets === 0) MUST always allow selecting 0 targets even when legal targets exist
+    if (spec.minTargets === 0) {
+      return [[], ...singleOptions];
     }
-    return legal.slice(0, 8).map((t) => [t]);
+    return singleOptions;
   }
   // Multi-spec: select first legal target per spec
   const chosen: TargetRef[] = [];
@@ -213,7 +215,41 @@ function enumeratePendingChoiceActions(
     }
 
     case PendingChoiceKind.OrderTriggers: {
-      const forward = choice.triggerIds.map((triggerId) => ({ triggerId }));
+      if (choice.triggerIds.length === 1) {
+        const triggerId = choice.triggerIds[0]!;
+        const trg = state.pendingTriggers.find((t) => t.id === triggerId);
+        if (trg && trg.targetSpecs.length > 0) {
+          const targetOptions = buildTargetSelections(
+            state,
+            trg.targetSpecs,
+            trg.sourceId,
+            trg.controllerId,
+          );
+          return targetOptions.map((targets) => ({
+            action: {
+              type: ActionType.OrderTriggers,
+              playerId,
+              orderedChoices: [{ triggerId, targets }],
+            },
+            label:
+              targets.length === 0
+                ? `${trg.sourceName}: 0 targets`
+                : `${trg.sourceName} -> ${targets.map((t) => t.id).join(', ')}`,
+            category: 'CHOICE',
+          }));
+        }
+      }
+
+      const buildChoiceForTrigger = (triggerId: string) => {
+        const trg = state.pendingTriggers.find((t) => t.id === triggerId);
+        if (!trg || trg.targetSpecs.length === 0) {
+          return { triggerId };
+        }
+        const opts = buildTargetSelections(state, trg.targetSpecs, trg.sourceId, trg.controllerId);
+        return { triggerId, targets: opts[0] ?? [] };
+      };
+
+      const forward = choice.triggerIds.map(buildChoiceForTrigger);
       const actions: LegalAction[] = [
         {
           action: {

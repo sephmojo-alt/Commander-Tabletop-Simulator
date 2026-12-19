@@ -409,6 +409,8 @@ export enum EffectPrimitiveKind {
   RemoveCounter = 'REMOVE_COUNTER',
   CreateToken = 'CREATE_TOKEN',
   AddMana = 'ADD_MANA',
+  GainEnergy = 'GAIN_ENERGY',
+  PayEnergyReflexive = 'PAY_ENERGY_REFLEXIVE',
   SearchLibrary = 'SEARCH_LIBRARY',
   ShuffleLibrary = 'SHUFFLE_LIBRARY',
   CounterSpell = 'COUNTER_SPELL',
@@ -513,6 +515,19 @@ export type EffectPrimitive =
       readonly kind: EffectPrimitiveKind.AddMana;
       readonly recipient: EffectRecipient;
       readonly mana: Partial<Record<ManaType, number>>;
+    }
+  | {
+      readonly kind: EffectPrimitiveKind.GainEnergy;
+      readonly recipient: EffectRecipient;
+      readonly amount: number;
+    }
+  | {
+      readonly kind: EffectPrimitiveKind.PayEnergyReflexive;
+      readonly energyCost: number;
+      readonly optional: boolean;
+      readonly reflexiveName: string;
+      readonly reflexiveTargetSpecs: readonly TargetSpec[];
+      readonly reflexiveEffects: readonly EffectPrimitive[];
     }
   | {
       readonly kind: EffectPrimitiveKind.SearchLibrary;
@@ -1114,6 +1129,8 @@ export interface GameState {
   readonly nextStackSeq: number;
   readonly nextTriggerSeq: number;
   readonly nextChoiceSeq: number;
+  /** Event IDs already scanned by the trigger collector (prevents double-firing across priority loops). */
+  readonly processedTriggerEventIds?: readonly EventId[];
   readonly eventLog: readonly GameEvent[];
   readonly winnerId: PlayerId | null;
   readonly isDraw: boolean;
@@ -1349,6 +1366,7 @@ export enum EventType {
   CommanderDamageDealt = 'COMMANDER_DAMAGE_DEALT',
   LifeChanged = 'LIFE_CHANGED',
   AttackersDeclared = 'ATTACKERS_DECLARED',
+  CreatureAttacked = 'CREATURE_ATTACKED',
   BlockersDeclared = 'BLOCKERS_DECLARED',
   DamageAssigned = 'DAMAGE_ASSIGNED',
   SbaApplied = 'SBA_APPLIED',
@@ -1420,17 +1438,17 @@ export interface EngineResult {
 // 16. Deck Initialization Input Contract (Bridge from /src/data to /src/engine)
 // ============================================================================
 
+export interface DeckCardEntry {
+  readonly cardDefId: CardDefId;
+  readonly base: CardCharacteristics;
+  readonly backFace?: CardCharacteristics;
+}
+
 export interface PlayerDeckInput {
   readonly playerId: PlayerId;
   readonly name: string;
-  readonly commanders: readonly {
-    readonly cardDefId: CardDefId;
-    readonly base: CardCharacteristics;
-    readonly backFace?: CardCharacteristics;
-  }[];
-  readonly library: readonly {
-    readonly cardDefId: CardDefId;
-    readonly base: CardCharacteristics;
-    readonly backFace?: CardCharacteristics;
-  }[];
+  readonly commanders: readonly DeckCardEntry[];
+  readonly library: readonly DeckCardEntry[];
+  /** Optional 60-card format sideboard (Rule 400.11: outside the game; NEVER shuffled into library). */
+  readonly sideboard?: readonly DeckCardEntry[];
 }
