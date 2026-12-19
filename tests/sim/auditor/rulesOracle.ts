@@ -19,6 +19,7 @@ import {
 import { assertSbaQuiescence } from '../invariants';
 import type { AuditViolation } from './checks';
 import type { LedgerEntry, RulesAuditLedger } from './ledger';
+import { getComprehensiveRule, getOracleCard, getRulings } from './mtgDataLookup';
 import {
   createOracleWatcherState,
   onLedgerEvent,
@@ -312,7 +313,7 @@ export function auditWithRulesOracle(
     }
   }
 
-  const combined: RulesOracleViolation[] = [
+  const rawCombined: RulesOracleViolation[] = [
     ...oracle.violations,
     ...oracle.triggerWatcher.violations.map((v) => ({
       ...v,
@@ -320,6 +321,24 @@ export function auditWithRulesOracle(
       oracleClause: v.summary,
     })),
   ];
+
+  // Enrich with local cached Comprehensive Rule snippet & official card rulings if synced
+  const combined = rawCombined.map((v) => {
+    const crMatch = /\b(\d{3}(?:\.\d+[a-z]?)?)\b/.exec(v.cardNameOrRule);
+    const crSnippet = crMatch ? getComprehensiveRule(crMatch[1]!) : undefined;
+    const cardName = v.cardNameOrRule.split(' (')[0]?.trim() ?? '';
+    const cachedCard = cardName ? getOracleCard(cardName) : undefined;
+    const rulings = cachedCard ? getRulings(cachedCard.oracle_id).slice(0, 2).map((r) => r.comment) : [];
+    if (!crSnippet && rulings.length === 0) return v;
+    return {
+      ...v,
+      details: {
+        ...(v.details ?? {}),
+        ...(crSnippet ? { crSnippet: crSnippet.slice(0, 220) } : {}),
+        ...(rulings.length > 0 ? { officialRulings: rulings } : {}),
+      },
+    };
+  });
 
   return {
     violations: combined,
