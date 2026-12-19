@@ -202,6 +202,8 @@ export function createPheliaExuberantShepherd(): CardCharacteristics {
           {
             kind: EffectPrimitiveKind.Exile,
             recipient: { kind: 'TARGET', targetIndex: 0 },
+            returnAtNextEndStep: true,
+            putCounterOnSourceIfOwnReturn: true,
           },
         ],
       },
@@ -336,12 +338,12 @@ export function createWinotaJoinerOfForces(): CardCharacteristics {
     cardTypes: [CardType.Creature],
     subtypes: ['Human', 'Warrior'],
     oracleText:
-      'Whenever one or more non-Human creatures you control attack, look at the top six cards of your library.',
+      'Whenever one or more non-Human creatures you control attack, look at the top six cards of your library. You may put a Human creature card from among them onto the battlefield tapped and attacking. It gains indestructible until end of turn. Put the rest of the cards on the bottom of your library in a random order.',
     abilities: [
       {
         id: 'winota_nonhuman_attack',
         kind: AbilityKind.Triggered,
-        text: 'Whenever one or more non-Human creatures you control attack, look at the top six cards of your library.',
+        text: 'Whenever one or more non-Human creatures you control attack, look at the top six cards of your library. You may put a Human creature card from among them onto the battlefield tapped and attacking. It gains indestructible until end of turn. Put the rest of the cards on the bottom of your library in a random order.',
         condition: {
           eventType: EventType.AttackersDeclared,
           controllerRelation: 'SELF',
@@ -351,7 +353,20 @@ export function createWinotaJoinerOfForces(): CardCharacteristics {
           },
         },
         targetSpecs: [],
-        effects: [{ kind: EffectPrimitiveKind.NoOp }],
+        effects: [
+          {
+            kind: EffectPrimitiveKind.LookAtTopPutOntoBattlefield,
+            count: 6,
+            filter: {
+              cardTypes: [CardType.Creature],
+              subtypes: ['Human'],
+            },
+            tapped: true,
+            attacking: true,
+            grantKeywordsUntilEndOfTurn: [Keyword.Indestructible],
+            restDestination: 'BOTTOM_RANDOM',
+          },
+        ],
       },
     ],
     keywords: [],

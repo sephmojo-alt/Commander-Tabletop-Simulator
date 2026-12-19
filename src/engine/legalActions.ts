@@ -246,7 +246,8 @@ function enumeratePendingChoiceActions(
           return { triggerId };
         }
         const opts = buildTargetSelections(state, trg.targetSpecs, trg.sourceId, trg.controllerId);
-        return { triggerId, targets: opts[0] ?? [] };
+        const preferred = opts.find((o) => o.length > 0) ?? opts[0] ?? [];
+        return { triggerId, targets: preferred };
       };
 
       const forward = choice.triggerIds.map(buildChoiceForTrigger);

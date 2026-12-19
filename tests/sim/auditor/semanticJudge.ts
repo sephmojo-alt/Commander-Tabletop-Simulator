@@ -33,6 +33,7 @@ const VALID_STATUSES: ReadonlySet<string> = new Set<SemanticJudgeStatus>([
   'WRONG_STATE',
 ]);
 
+export const SEMANTIC_CACHE_VERSION = 'v3';
 export const DEFAULT_SEMANTIC_JUDGE_ENDPOINT = 'http://127.0.0.1:11434/api/generate';
 export const DEFAULT_SEMANTIC_JUDGE_MODEL = 'qwen2.5-coder:7b';
 export const DEFAULT_SEMANTIC_JUDGE_CACHE_PATH = path.join(
@@ -51,6 +52,9 @@ export interface ResolutionDeltaSummary {
   readonly tokensCreated: number;
   readonly cardsDrawn: number;
   readonly continuousEffectsAdded: number;
+  readonly triggersQueued?: number;
+  readonly delayedTriggersCreated?: number;
+  readonly librarySearches?: number;
   readonly pendingChoiceKind: string;
 }
 
@@ -130,6 +134,11 @@ export interface ResolutionTrace {
   readonly targetSelection?: TargetSelectionRecord;
   readonly diff?: CompactStateDiff;
   readonly provenance?: StepProvenance;
+  readonly controllerId?: string;
+  readonly controllerEnergyBefore?: number;
+  readonly controllerEnergyAfter?: number;
+  readonly controllerLifeGainedThisTurn?: number;
+  readonly optional?: boolean;
   readonly delta: ResolutionDeltaSummary;
   readonly turn: number;
   readonly step: string;
@@ -150,11 +159,26 @@ export interface VisibleBattlefieldCard {
   readonly hasBackFace: boolean;
 }
 
+export interface EventAttackerInfo {
+  readonly objectId: string;
+  readonly name: string;
+  readonly controllerId: string;
+  readonly subtypes: readonly string[];
+}
+
 export interface EventTransitionTrace {
   readonly eventType: string;
   readonly eventSummary: string;
+  readonly activePlayerId?: string;
+  readonly eventObjectId?: string;
   readonly eventObjectName?: string;
+  readonly eventObjectControllerId?: string;
+  readonly eventObjectTypes?: readonly string[];
+  readonly eventObjectSubtypes?: readonly string[];
   readonly eventPlayerId?: string;
+  readonly attackerCount?: number;
+  readonly attackers?: readonly EventAttackerInfo[];
+  readonly lifeGainedThisTurnByPlayer?: Readonly<Record<string, number>>;
   readonly turn: number;
   readonly step: string;
   readonly seq: number;
@@ -193,6 +217,9 @@ export function formatDeltaSignature(d: ResolutionDeltaSummary): string {
     `T=${d.tokensCreated}`,
     `W=${d.cardsDrawn}`,
     `CE=${d.continuousEffectsAdded}`,
+    ...(d.triggersQueued ? [`TQ=${d.triggersQueued}`] : []),
+    ...(d.delayedTriggersCreated ? [`DT=${d.delayedTriggersCreated}`] : []),
+    ...(d.librarySearches ? [`LS=${d.librarySearches}`] : []),
     `P=${d.pendingChoiceKind}`,
   ].join('|');
 }
@@ -200,8 +227,12 @@ export function formatDeltaSignature(d: ResolutionDeltaSummary): string {
 export function buildDeltaFingerprint(
   delta?: ResolutionDeltaSummary,
   diff?: CompactStateDiff,
+  contextTag?: string,
 ): string {
   const parts: string[] = [];
+  if (contextTag) {
+    parts.push(`CTX=[${contextTag}]`);
+  }
   if (delta) {
     parts.push(formatDeltaSignature(delta));
   }
@@ -219,17 +250,35 @@ export function buildDeltaFingerprint(
       .map((t) => `${t.isTransformed ? 'BACK' : 'FRONT'}`)
       .join(',');
     const trigs = diff.triggersPushed.length;
+    const tq = diff.triggersQueued?.length ?? 0;
+    const dt = diff.delayedTriggersCreated?.length ?? 0;
+    const ls = diff.librarySearches?.length ?? 0;
     parts.push(
-      `ZT=[${zones}]|CD=[${ctrs}]|XF=[${xforms}]|TR=${trigs}|PC=${diff.pendingChoiceBefore}->${diff.pendingChoiceAfter}`,
+      `ZT=[${zones}]|CD=[${ctrs}]|XF=[${xforms}]|TR=${trigs}|TQ=${tq}|DT=${dt}|LS=${ls}|PC=${diff.pendingChoiceBefore}->${diff.pendingChoiceAfter}`,
     );
   }
   return createHash('sha1').update(parts.join('||')).digest('hex').slice(0, 12);
 }
 
+function canonicalCardKey(nameOrId: string): string {
+  return nameOrId
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '') || 'unknown';
+}
+
+function normalizeAbilityOrFaceKey(key: string): string {
+  return key
+    .replace(/delayed_trg_\d+/g, 'delayed_trigger')
+    .replace(/reflexive_trg_\d+/g, 'reflexive_trigger');
+}
+
 export function makeSemanticCacheKey(parts: SemanticCacheKeyParts): string {
   return [
-    parts.cardDefId || 'unknown',
-    parts.abilityOrFaceKey || 'default',
+    SEMANTIC_CACHE_VERSION,
+    canonicalCardKey(parts.cardDefId || 'unknown'),
+    normalizeAbilityOrFaceKey(parts.abilityOrFaceKey || 'default'),
     parts.oracleTextHash,
     parts.eventType,
     parts.deltaFingerprint,
@@ -246,6 +295,9 @@ export function isZeroDelta(d: ResolutionDeltaSummary): boolean {
     d.tokensCreated === 0 &&
     d.cardsDrawn === 0 &&
     d.continuousEffectsAdded === 0 &&
+    (d.triggersQueued ?? 0) === 0 &&
+    (d.delayedTriggersCreated ?? 0) === 0 &&
+    (d.librarySearches ?? 0) === 0 &&
     d.pendingChoiceKind === 'none'
   );
 }
@@ -374,7 +426,7 @@ export function defaultOllamaTransport(req: OllamaGenerateRequest): string | nul
     stream: false,
     options: {
       temperature: 0.0,
-      num_predict: 180,
+      num_predict: 260,
       num_ctx: 4096,
     },
   });
@@ -394,40 +446,81 @@ export function defaultOllamaTransport(req: OllamaGenerateRequest): string | nul
   }
 }
 
+function formatObservedEffects(diff?: CompactStateDiff, delta?: ResolutionDeltaSummary): string {
+  const lines: string[] = [];
+  if (diff) {
+    for (const [pid, pd] of Object.entries(diff.players)) {
+      const pChanges: string[] = [];
+      if (pd.lifeDelta !== 0) pChanges.push(`life ${pd.lifeDelta > 0 ? '+' : ''}${pd.lifeDelta}`);
+      if (pd.energyDelta !== 0) pChanges.push(`energy ${pd.energyDelta > 0 ? '+' : ''}${pd.energyDelta}`);
+      if (pd.poisonDelta !== 0) pChanges.push(`poison ${pd.poisonDelta > 0 ? '+' : ''}${pd.poisonDelta}`);
+      if (pd.handSizeDelta !== 0) pChanges.push(`hand ${pd.handSizeDelta > 0 ? '+' : ''}${pd.handSizeDelta}`);
+      if (pChanges.length > 0) lines.push(`- PLAYER ${pid}: ${pChanges.join(', ')}`);
+    }
+    for (const z of diff.zoneTransitions) {
+      if (z.fromZone === 'STACK') continue;
+      const ctrlInfo = z.controllerId ? ` (owner=${z.ownerId ?? '?'}, controller=${z.controllerId})` : '';
+      lines.push(`- ZONE MOVE: ${z.cardName} moved ${z.fromZone} -> ${z.toZone}${ctrlInfo}`);
+    }
+    for (const t of diff.tokensCreated) {
+      lines.push(`- CREATED TOKEN: ${t}`);
+    }
+    for (const c of diff.counterDeltas) {
+      lines.push(`- COUNTER: ${c.target} ${c.delta > 0 ? '+' : ''}${c.delta} ${c.counterType}`);
+    }
+    for (const d of diff.damageDealt) {
+      lines.push(`- DAMAGE: ${d.amount} dealt to ${d.target}`);
+    }
+    for (const tq of diff.triggersQueued ?? []) {
+      lines.push(
+        `- QUEUED TRIGGER: ${tq.sourceName}${tq.reflexive ? ' (reflexive)' : ''}${tq.delayed ? ' (delayed)' : ''}`,
+      );
+    }
+    for (const dt of diff.delayedTriggersCreated ?? []) {
+      lines.push(`- SCHEDULED DELAYED TRIGGER: ${dt}`);
+    }
+    for (const ls of diff.librarySearches ?? []) {
+      lines.push(
+        `- LIBRARY LOOK/SEARCH: lookedAt=${ls.lookedAtCount ?? 0}, found=${ls.foundCardName ?? 'none'}, putOntoBattlefield=${Boolean(ls.putOntoBattlefield)}, movedToBottom=${ls.movedToBottomCount ?? 0}`,
+      );
+    }
+    for (const xf of diff.transformedObjects) {
+      lines.push(`- TRANSFORMED: ${xf.name} -> ${xf.activeFaceName} (back=${xf.isTransformed})`);
+    }
+    if (diff.continuousEffectsAdded > 0) {
+      lines.push(`- CONTINUOUS EFFECTS ADDED: ${diff.continuousEffectsAdded}`);
+    }
+    if (diff.pendingChoiceAfter !== 'none') {
+      lines.push(`- PENDING CHOICE PROMPT: ${diff.pendingChoiceAfter}`);
+    }
+  } else if (delta) {
+    lines.push(`- DELTA: ${formatDeltaSignature(delta)}`);
+  }
+  return lines.length > 0 ? lines.join('\n') : '- NONE (zero state changes and no pending choice)';
+}
+
 function buildResolutionPrompt(trace: ResolutionTrace): string {
-  const diffSummary = trace.diff
-    ? JSON.stringify({
-        players: trace.diff.players,
-        zoneTransitions: trace.diff.zoneTransitions,
-        battlefieldAdded: trace.diff.battlefieldAdded,
-        battlefieldRemoved: trace.diff.battlefieldRemoved,
-        transformedObjects: trace.diff.transformedObjects,
-        counterDeltas: trace.diff.counterDeltas,
-        damageDealt: trace.diff.damageDealt,
-        tokensCreated: trace.diff.tokensCreated,
-        continuousEffectsAdded: trace.diff.continuousEffectsAdded,
-        pendingChoice: `${trace.diff.pendingChoiceBefore} -> ${trace.diff.pendingChoiceAfter}`,
-        eventTypes: trace.diff.eventTypes,
-      })
-    : formatDeltaSignature(trace.delta);
+  const observed = formatObservedEffects(trace.diff, trace.delta);
 
   return [
     'You are an authoritative Magic: The Gathering Comprehensive Rules judge auditing a headless rules engine.',
-    'Evaluate whether the resolving spell, triggered ability, Saga chapter, or DFC ability executed ALL mandatory clauses of its Oracle text.',
+    'Compare the resolving OracleText against ObservedEffects below and determine whether ALL mandatory clauses executed.',
     'Rules to respect:',
-    '- Optional clauses ("you may ...") may legally do nothing if declined or resources are unavailable; however, if an optional choice prompt was expected and never offered when resources/targets existed, mark PARTIAL or NOOP.',
-    '- Compound effects (e.g., "gain 1 life and get {E}", or "create a token and exile...") must execute EVERY mandatory part; if one part happened and another was dropped, status is PARTIAL.',
-    '- If a mandatory effect produced zero state changes and no pendingChoice prompt, status is NOOP.',
-    '- If the state changed in a way contradicting the Oracle text, status is WRONG_STATE.',
-    '- Only reply with a single strict JSON object: {"status":"OK"|"NOOP"|"PARTIAL"|"WRONG_STATE","missingEffect":"<exact dropped/broken clause or empty string>","confidence":0.0-1.0}',
+    '- If ObservedEffects matches the OracleText (e.g., exiled the targeted permanent and scheduled the delayed trigger; created the specified token; gained life and energy; added counters & continuous effects), status MUST be "OK".',
+    '- Optional costs ("you may pay {E}{E}{E}"): if energyBefore < 3, the controller CANNOT pay, so doing nothing is "OK". If the controller paid energy (-3) and queued a reflexive trigger, the outer trigger executed completely ("OK").',
+    '- Conditional bonuses ("If it entered under your control, ..."): ONLY apply if the OracleText itself contains that clause AND the ZONE MOVE controller equals ControllerState.controller. If the card entered under an opponent\'s control, NOT applying the bonus is "OK".',
+    '- "up to one target" with Targets=[] legally resolves doing nothing ("OK").',
+    '- "look at the top N cards ... put the rest on the bottom" executed properly ("OK") when LIBRARY LOOK/SEARCH shows lookedAt > 0.',
+    '- Only mark NOOP if a mandatory effect produced NONE. Only mark PARTIAL if one mandatory clause ran and another mandatory clause was dropped. Only mark WRONG_STATE if ObservedEffects actually contradicts OracleText.',
+    '- Reply ONLY with a single JSON object with "reasoning" FIRST: {"reasoning":"1 short sentence comparing OracleText to ObservedEffects","status":"OK"|"NOOP"|"PARTIAL"|"WRONG_STATE","missingEffect":"<dropped clause or empty string>","confidence":0.0-1.0}',
     '',
     `Card: ${trace.cardName} (${trace.kind}, face/ability=${trace.abilityOrFaceKey})`,
     `Turn/Step: T${trace.turn} ${trace.step}`,
+    `ControllerState: controller=${trace.controllerId ?? 'unknown'}, energyBefore=${trace.controllerEnergyBefore ?? 'unknown'}, energyAfter=${trace.controllerEnergyAfter ?? 'unknown'}, lifeGainedThisTurn=${trace.controllerLifeGainedThisTurn ?? 'unknown'}, optional=${Boolean(trace.optional)}`,
     `Targets: ${trace.targetSelection ? JSON.stringify(trace.targetSelection.targetIds) : '[]'}`,
     ...(trace.provenance ? [`Provenance (5W1H): ${formatProvenance(trace.provenance)}`] : []),
     `OracleText: ${trace.oracleText}`,
-    `DeltaSummary: ${formatDeltaSignature(trace.delta)}`,
-    `StateDiff: ${diffSummary}`,
+    `ObservedEffects:\n${observed}`,
   ].join('\n');
 }
 
@@ -435,18 +528,38 @@ function buildEventTriggerPrompt(
   eventTrace: EventTransitionTrace,
   card: VisibleBattlefieldCard,
 ): string {
+  const isControllersTurn =
+    eventTrace.activePlayerId !== undefined ? eventTrace.activePlayerId === card.controllerId : 'unknown';
+  const sameObject =
+    eventTrace.eventObjectId !== undefined ? eventTrace.eventObjectId === card.objectId : 'unknown';
+  const sameController =
+    eventTrace.eventObjectControllerId !== undefined
+      ? eventTrace.eventObjectControllerId === card.controllerId
+      : 'unknown';
+  const ctrlLifeGained =
+    eventTrace.lifeGainedThisTurnByPlayer !== undefined
+      ? (eventTrace.lifeGainedThisTurnByPlayer[card.controllerId] ?? 0)
+      : 'unknown';
+
   return [
     'You are an authoritative Magic: The Gathering Comprehensive Rules judge auditing a headless rules engine.',
     'An event just occurred while the permanent below was on the battlefield, and NO trigger or transformation from this permanent occurred.',
-    'Determine whether this permanent\'s active-face Oracle text required a triggered ability (CR 603), Saga chapter trigger (CR 714), or DFC transform to fire for this event.',
+    'Determine whether this permanent\'s active-face Oracle text required a triggered ability (CR 603), Saga chapter trigger (CR 714), or DFC transform to fire for this exact event.',
     'Rules to respect:',
-    '- Check exact trigger condition (e.g. "another creature you control" does not trigger for itself; "your end step" does not trigger on opponent\'s turn; intervening-if clauses must be true).',
+    '- Check the EXACT event type and step: "At the beginning of your end step" ONLY fires when Event=STEP_CHANGED, step=END_STEP, AND isWatcherControllersTurn=true.',
+    '- Check intervening-if conditions (CR 603.4): "if you gained life this turn" requires watcherControllerLifeGainedThisTurn > 0; if 0, the trigger MUST NOT fire ("OK").',
+    '- Check self/other/controller filters: "another creature you control" NEVER triggers when sameObjectAsWatcher=true or sameControllerAsWatcher=false or non-creature.',
+    '- Check attackers: "Whenever ~ attacks" ONLY fires when this permanent is in Attackers; "Whenever one or more non-Human creatures you control attack" ONLY fires when Attackers includes a non-Human controlled by this permanent\'s controller.',
     '- If the permanent should NOT trigger on this event, return status "OK".',
     '- If the permanent SHOULD have triggered or transformed and did not, return status "MISSING_TRIGGER" with the exact missing clause.',
-    '- Only reply with a single strict JSON object: {"status":"OK"|"MISSING_TRIGGER"|"WRONG_STATE","missingEffect":"<exact missed trigger/transform clause or empty string>","confidence":0.0-1.0}',
+    '- Only reply with a single strict JSON object with "reasoning" FIRST: {"reasoning":"1 short sentence checking event/step/condition against ActiveOracleText","status":"OK"|"MISSING_TRIGGER"|"WRONG_STATE","missingEffect":"<exact missed trigger/transform clause or empty string>","confidence":0.0-1.0}',
     '',
     `Event: ${eventTrace.eventType} (${eventTrace.eventSummary}) on T${eventTrace.turn} ${eventTrace.step}`,
-    `EventObject: ${eventTrace.eventObjectName ?? 'none'}, EventPlayer: ${eventTrace.eventPlayerId ?? 'none'}`,
+    `TurnContext: activePlayer=${eventTrace.activePlayerId ?? 'unknown'}, step=${eventTrace.step}, isWatcherControllersTurn=${String(isControllersTurn)}, watcherControllerLifeGainedThisTurn=${String(ctrlLifeGained)}`,
+    `EventObject: name=${eventTrace.eventObjectName ?? 'none'}, sameObjectAsWatcher=${String(sameObject)}, sameControllerAsWatcher=${String(sameController)}, types=${JSON.stringify(eventTrace.eventObjectTypes ?? [])}, subtypes=${JSON.stringify(eventTrace.eventObjectSubtypes ?? [])}, eventPlayer=${eventTrace.eventPlayerId ?? 'none'}`,
+    ...(eventTrace.eventType === 'ATTACKERS_DECLARED'
+      ? [`CombatAttackers (count=${eventTrace.attackerCount ?? 0}): ${JSON.stringify(eventTrace.attackers ?? [])}`]
+      : []),
     ...(eventTrace.provenance ? [`Provenance (5W1H): ${formatProvenance(eventTrace.provenance)}`] : []),
     `StateDiff: ${JSON.stringify({
       zoneTransitions: eventTrace.diff.zoneTransitions,
@@ -454,9 +567,10 @@ function buildEventTriggerPrompt(
       battlefieldRemoved: eventTrace.diff.battlefieldRemoved,
       transformedObjects: eventTrace.diff.transformedObjects,
       counterDeltas: eventTrace.diff.counterDeltas,
+      triggersQueued: eventTrace.diff.triggersQueued,
       triggersPushed: eventTrace.diff.triggersPushed,
     })}`,
-    `PermanentOnBattlefield: ${card.activeFaceName} (base=${card.cardName}, face=${card.faceKey}, controller=${card.controllerId}, subtypes=[${card.subtypes.join(',')}])`,
+    `PermanentOnBattlefield: ${card.activeFaceName} (base=${card.cardName}, objectId=${card.objectId}, face=${card.faceKey}, controller=${card.controllerId}, subtypes=[${card.subtypes.join(',')}])`,
     `ActiveOracleText: ${card.oracleText}`,
   ].join('\n');
 }
@@ -481,9 +595,16 @@ export function judgeResolution(
   options?: SemanticJudgeOptions,
 ): SemanticJudgeCallResult {
   const oracleTextHash = hashOracleText(trace.oracleText);
-  const deltaFingerprint = buildDeltaFingerprint(trace.delta, trace.diff);
+  const resContextTag = [
+    `tgt=${trace.targetSelection?.targetIds.length ?? 0}`,
+    `ePre=${trace.controllerEnergyBefore !== undefined ? (trace.controllerEnergyBefore >= 3 ? '3+' : String(trace.controllerEnergyBefore)) : '?'}`,
+    `gl=${trace.controllerLifeGainedThisTurn !== undefined ? (trace.controllerLifeGainedThisTurn > 0 ? '1' : '0') : '?'}`,
+    `opt=${trace.optional ? '1' : '0'}`,
+    `retOwn=${trace.diff?.zoneTransitions.some((z) => z.toZone === 'BATTLEFIELD' && z.controllerId === trace.controllerId) ? '1' : '0'}`,
+  ].join(',');
+  const deltaFingerprint = buildDeltaFingerprint(trace.delta, trace.diff, resContextTag);
   const cacheKey = makeSemanticCacheKey({
-    cardDefId: trace.cardDefId,
+    cardDefId: trace.cardName || trace.cardDefId,
     abilityOrFaceKey: trace.abilityOrFaceKey,
     oracleTextHash,
     eventType: trace.eventType || 'STACK_RESOLVE',
@@ -533,38 +654,157 @@ export function judgeResolution(
   return { verdict, cacheHit: false, cacheKey, oracleTextHash, deltaFingerprint };
 }
 
-function isCardPotentiallyRelevantToEvent(eventType: string, card: VisibleBattlefieldCard): boolean {
+function extractTriggerConditionClauses(oracleText: string): readonly string[] {
+  const clauses: string[] = [];
+  // Match each triggered-ability condition header up to its first comma/period/newline
+  // (excluding delayed triggers embedded inside effect sentences like "At the beginning of the next end step")
+  const regex = /(?:^|[\n.])\s*(?:when|whenever|at the beginning of)\s+[^,.\n]+/gi;
+  for (const m of oracleText.matchAll(regex)) {
+    const clause = m[0].replace(/^[\n.\s]+/, '').trim().toLowerCase();
+    // Skip delayed-trigger clauses like "at the beginning of the next end step" (these are created by resolving effects, not static battlefield triggers)
+    if (/^at the beginning of (?:the |your )?next\b/.test(clause)) {
+      continue;
+    }
+    clauses.push(clause);
+  }
+  return clauses;
+}
+
+function isCardPotentiallyRelevantToEvent(
+  eventTrace: EventTransitionTrace,
+  card: VisibleBattlefieldCard,
+): boolean {
   const text = card.oracleText.trim();
   if (!text) return false;
   const lower = text.toLowerCase();
-  const hasTriggerOrChapterOrTransform =
-    /\b(?:when|whenever|at the beginning of)\b/.test(lower) ||
-    /(?:^|\n)\s*(?:i|ii|iii|iv)\s*[—–-]/.test(lower) ||
-    /\btransform(?:s|ed)?\b/.test(lower);
-  if (!hasTriggerOrChapterOrTransform) return false;
+  const condClauses = extractTriggerConditionClauses(text);
+  const isSaga =
+    card.subtypes.some((s) => s.toLowerCase() === 'saga') ||
+    /(?:^|\n)\s*(?:i|ii|iii|iv)\s*[—–-]/.test(lower);
+  const hasTransform = /\btransform(?:s|ed)?\b/.test(lower);
+  if (condClauses.length === 0 && !isSaga && !hasTransform) return false;
 
-  switch (eventType) {
-    case 'ENTERS_BATTLEFIELD':
-      return /\benters?\b/.test(lower);
+  const matchesAnyCond = (re: RegExp) => condClauses.some((c) => re.test(c));
+
+  switch (eventTrace.eventType) {
+    case 'ENTERS_BATTLEFIELD': {
+      if (!matchesAnyCond(/\benters?\b/)) return false;
+      // If all ETB conditions specify "another" and the entering object IS this permanent, CR 603.2 cannot trigger
+      const etbConds = condClauses.filter((c) => /\benters?\b/.test(c));
+      if (
+        eventTrace.eventObjectId === card.objectId &&
+        etbConds.length > 0 &&
+        etbConds.every((c) => /\banother\b/.test(c))
+      ) {
+        return false;
+      }
+      // If all ETB conditions specify "you control" and event object has a different controller, cannot trigger
+      if (
+        eventTrace.eventObjectControllerId !== undefined &&
+        eventTrace.eventObjectControllerId !== card.controllerId &&
+        etbConds.length > 0 &&
+        etbConds.every((c) => /\byou control\b/.test(c))
+      ) {
+        return false;
+      }
+      return true;
+    }
     case 'LEAVES_BATTLEFIELD':
-      return /\bleaves?\b/.test(lower);
-    case 'DIED':
-      return /\b(?:die(?:s)?|put into a graveyard|graveyard from the battlefield)\b/.test(lower);
-    case 'ATTACKERS_DECLARED':
-      return /\battack/.test(lower);
-    case 'STEP_CHANGED':
-      return /\b(?:beginning of|upkeep|draw step|combat|end step|lore counter)\b/.test(lower) ||
-        card.subtypes.some((s) => s.toLowerCase() === 'saga');
+      return matchesAnyCond(/\bleaves?\b/);
+    case 'DIED': {
+      if (!matchesAnyCond(/\b(?:die(?:s)?|put into a graveyard|graveyard from the battlefield)\b/)) {
+        return false;
+      }
+      const dieConds = condClauses.filter((c) => /\b(?:die(?:s)?|graveyard)\b/.test(c));
+      if (
+        eventTrace.eventObjectId === card.objectId &&
+        dieConds.length > 0 &&
+        dieConds.every((c) => /\b(?:other|another)\b/.test(c))
+      ) {
+        return false;
+      }
+      return true;
+    }
+    case 'ATTACKERS_DECLARED': {
+      // CR 508.3: declaring 0 attackers never triggers any "attacks" ability
+      if (eventTrace.attackerCount !== undefined && eventTrace.attackerCount < 1) {
+        return false;
+      }
+      const atkConds = condClauses.filter((c) => /\battack/.test(c));
+      if (atkConds.length === 0) return false;
+      // If all attack triggers belong to "you" / "you control" / self and opponent is attacking, cannot trigger
+      if (
+        eventTrace.eventPlayerId !== undefined &&
+        eventTrace.eventPlayerId !== card.controllerId &&
+        atkConds.every(
+          (c) =>
+            /\byou(?:r)?\b|\byou control\b/.test(c) ||
+            c.includes(card.activeFaceName.toLowerCase()) ||
+            c.includes(card.cardName.split(',')[0]!.toLowerCase()),
+        )
+      ) {
+        return false;
+      }
+      // CR 508.3a: If all attack triggers on this card are strictly self-only ("Whenever <self> attacks"),
+      // it cannot trigger when this permanent was NOT declared among the attackers.
+      const shortName = card.cardName.split(',')[0]!.trim().toLowerCase();
+      const allSelfOnly = atkConds.every(
+        (c) =>
+          (c.includes(card.activeFaceName.toLowerCase()) ||
+            c.includes(shortName) ||
+            /\bthis creature\b|\b~\b/.test(c)) &&
+          !/\b(?:another|a creature|one or more|creatures|you attack)\b/.test(c),
+      );
+      if (
+        allSelfOnly &&
+        eventTrace.attackers !== undefined &&
+        !eventTrace.attackers.some((a) => a.objectId === card.objectId)
+      ) {
+        return false;
+      }
+      return true;
+    }
+    case 'STEP_CHANGED': {
+      if (isSaga && eventTrace.step === 'MAIN_1') return true;
+      const stepReByStep: Readonly<Record<string, RegExp>> = {
+        UPKEEP: /\bupkeep\b/,
+        DRAW: /\bdraw step\b/,
+        MAIN_1: /\b(?:precombat main|first main)\b/,
+        BEGINNING_OF_COMBAT: /\bcombat\b/,
+        END_STEP: /\bend step\b/,
+      };
+      const stepRe = stepReByStep[eventTrace.step];
+      if (!stepRe) return false;
+      const stepConds = condClauses.filter((c) => /^at the beginning of\b/.test(c) && stepRe.test(c));
+      if (stepConds.length === 0) return false;
+      // If all matching step triggers say "your <step>" and it's not this controller's turn, cannot trigger
+      if (
+        eventTrace.activePlayerId !== undefined &&
+        eventTrace.activePlayerId !== card.controllerId &&
+        stepConds.every((c) => /\byour\b/.test(c) && !/\beach\b/.test(c))
+      ) {
+        return false;
+      }
+      // CR 603.4: Intervening-if "if you gained life this turn" cannot trigger when lifeGainedThisTurn === 0
+      if (
+        eventTrace.lifeGainedThisTurnByPlayer !== undefined &&
+        (eventTrace.lifeGainedThisTurnByPlayer[card.controllerId] ?? 0) <= 0 &&
+        /at the beginning of[^.\n]+,\s*if you gained life this turn\b/i.test(text) &&
+        stepConds.length === 1
+      ) {
+        return false;
+      }
+      return true;
+    }
     case 'SPELL_CAST':
-      return /\b(?:cast|spell)\b/.test(lower);
+      return matchesAnyCond(/\b(?:cast|spell)\b/);
     case 'COUNTER_ADDED':
-      return /\b(?:counter|lore)\b/.test(lower) ||
-        /(?:^|\n)\s*(?:i|ii|iii|iv)\s*[—–-]/.test(lower) ||
-        card.subtypes.some((s) => s.toLowerCase() === 'saga');
+      return isSaga || matchesAnyCond(/\b(?:counter|lore)\b/);
     case 'LIFE_CHANGED':
-      return /\blife\b/.test(lower);
+      // Only genuine life-change triggers ("Whenever you gain/lose life"), not end-step intervening-if clauses
+      return matchesAnyCond(/^when(?:ever)?\b.*\b(?:gain|lose)\s+life\b/);
     case 'DAMAGE_DEALT':
-      return /\bdamage\b/.test(lower);
+      return matchesAnyCond(/\bdamage\b/);
     default:
       return false;
   }
@@ -583,27 +823,65 @@ export function judgeEventTriggers(
   const minConfidence = options?.minConfidence ?? 0.6;
   const { cache, cachePath, persistToDisk } = resolveCache(options);
   const findings: EventTriggerJudgeFinding[] = [];
-  const pushedSourceNames = new Set(eventTrace.diff.triggersPushed.map((t) => t.sourceName));
+  const firedSourceNames = new Set([
+    ...eventTrace.diff.triggersPushed.map((t) => t.sourceName),
+    ...(eventTrace.diff.triggersQueued ?? []).map((t) => t.sourceName),
+  ]);
   const transformedNames = new Set(eventTrace.diff.transformedObjects.map((t) => t.name));
 
   let cacheDirty = false;
-  const deltaFingerprint = buildDeltaFingerprint(undefined, eventTrace.diff);
 
   for (const card of battlefieldCards) {
-    if (!isCardPotentiallyRelevantToEvent(eventTrace.eventType, card)) {
+    if (!isCardPotentiallyRelevantToEvent(eventTrace, card)) {
       continue;
     }
-    if (pushedSourceNames.has(card.activeFaceName) || pushedSourceNames.has(card.cardName)) {
+    if (firedSourceNames.has(card.activeFaceName) || firedSourceNames.has(card.cardName)) {
       continue;
     }
     if (transformedNames.has(card.cardName) && /\btransform\b/i.test(card.oracleText)) {
       continue;
     }
 
+    const ctrlLifeGained =
+      eventTrace.lifeGainedThisTurnByPlayer !== undefined
+        ? (eventTrace.lifeGainedThisTurnByPlayer[card.controllerId] ?? 0) > 0
+          ? '1'
+          : '0'
+        : '?';
+    const selfAttacked =
+      eventTrace.attackers !== undefined
+        ? eventTrace.attackers.some((a) => a.objectId === card.objectId)
+          ? '1'
+          : '0'
+        : '?';
+    const nonHumanAllyAttacked =
+      eventTrace.attackers !== undefined
+        ? eventTrace.attackers.some(
+            (a) =>
+              a.controllerId === card.controllerId &&
+              !a.subtypes.some((s) => s.toLowerCase() === 'human'),
+          )
+          ? '1'
+          : '0'
+        : '?';
+    const eventCtxTag = [
+      `step=${eventTrace.step}`,
+      `myTurn=${eventTrace.activePlayerId !== undefined ? (eventTrace.activePlayerId === card.controllerId ? '1' : '0') : '?'}`,
+      `self=${eventTrace.eventObjectId !== undefined ? (eventTrace.eventObjectId === card.objectId ? '1' : '0') : '?'}`,
+      `sameCtrl=${eventTrace.eventObjectControllerId !== undefined ? (eventTrace.eventObjectControllerId === card.controllerId ? '1' : '0') : '?'}`,
+      `objTypes=${(eventTrace.eventObjectTypes ?? []).join(',')}`,
+      `objSubs=${(eventTrace.eventObjectSubtypes ?? []).join(',')}`,
+      `gl=${ctrlLifeGained}`,
+      ...(eventTrace.eventType === 'ATTACKERS_DECLARED'
+        ? [`atk=${(eventTrace.attackerCount ?? 0) > 0 ? '1+' : '0'}`, `selfAtk=${selfAttacked}`, `nhAlly=${nonHumanAllyAttacked}`]
+        : []),
+    ].join(',');
+    const deltaFingerprint = buildDeltaFingerprint(undefined, eventTrace.diff, eventCtxTag);
+
     const oracleTextHash = hashOracleText(card.oracleText);
     const abilityOrFaceKey = `${card.faceKey}:${card.subtypes.join(',') || 'PERM'}`;
     const cacheKey = makeSemanticCacheKey({
-      cardDefId: card.cardDefId,
+      cardDefId: card.activeFaceName || card.cardName || card.cardDefId,
       abilityOrFaceKey,
       oracleTextHash,
       eventType: eventTrace.eventType,

@@ -199,6 +199,7 @@ export function collectTriggersForEvents(
   let current = state;
   const emitted: GameEvent[] = [];
   const newTriggers: Trigger[] = [];
+  const firedDelayedIds = new Set<string>();
 
   for (const evt of events) {
     if (processed.has(evt.id)) {
@@ -206,6 +207,52 @@ export function collectTriggersForEvents(
     }
     processed.add(evt.id);
     newlyProcessed.push(evt.id);
+
+    // Fire one-shot delayed triggers (CR 603.7) matching StepChanged
+    if (evt.type === EventType.StepChanged && (current.delayedTriggers?.length ?? 0) > 0) {
+      for (const dt of current.delayedTriggers ?? []) {
+        if (firedDelayedIds.has(dt.id)) continue;
+        if (dt.triggerStep !== evt.step) continue;
+        if (dt.controllerRelation === 'SELF' && evt.playerId !== dt.controllerId) continue;
+        if (dt.controllerRelation === 'OPPONENT' && evt.playerId === dt.controllerId) continue;
+
+        firedDelayedIds.add(dt.id);
+        const trgAlloc = allocateTriggerId(current);
+        current = trgAlloc.nextState;
+        const tsAlloc = allocateTimestamp(current);
+        current = tsAlloc.nextState;
+
+        const delayedTrigger: Trigger = {
+          id: trgAlloc.id,
+          abilityId: `delayed_${dt.id}`,
+          sourceId: dt.sourceId,
+          sourceName: dt.sourceName,
+          sourceZone: current.objects[dt.sourceId]?.zone ?? Zone.Battlefield,
+          controllerId: dt.controllerId,
+          triggerEventId: evt.id,
+          condition: { eventType: EventType.StepChanged, step: dt.triggerStep },
+          targetSpecs: [],
+          effects: dt.effects,
+          ...(dt.oracleText !== undefined ? { oracleText: dt.oracleText } : {}),
+          createdAtTimestamp: tsAlloc.timestamp,
+        };
+
+        newTriggers.push(delayedTrigger);
+        const qEvt = appendEvent(current, {
+          type: EventType.TriggerQueued,
+          playerId: dt.controllerId,
+          sourceId: dt.sourceId,
+          details: {
+            triggerId: delayedTrigger.id,
+            abilityId: delayedTrigger.abilityId,
+            triggerEventId: evt.id,
+            delayed: true,
+          },
+        });
+        current = qEvt.nextState;
+        emitted.push(qEvt.event);
+      }
+    }
 
     // Scan permanents on the battlefield in deterministic order
     for (const permId of current.battlefield) {
@@ -282,9 +329,15 @@ export function collectTriggersForEvents(
     return { nextState: state, events: [] };
   }
 
+  const remainingDelayed =
+    firedDelayedIds.size > 0
+      ? (current.delayedTriggers ?? []).filter((dt) => !firedDelayedIds.has(dt.id))
+      : current.delayedTriggers;
+
   const nextState: GameState = {
     ...current,
     pendingTriggers: [...current.pendingTriggers, ...newTriggers],
+    ...(remainingDelayed !== undefined ? { delayedTriggers: remainingDelayed } : {}),
     processedTriggerEventIds: [...(current.processedTriggerEventIds ?? []), ...newlyProcessed],
     cleanupRetryNeeded:
       current.cleanupRetryNeeded || (current.step === TurnStep.Cleanup && newTriggers.length > 0),
@@ -389,6 +442,7 @@ export function flushTriggersToStack(state: GameState): {
       targets: [],
       targetSpecs: trg.targetSpecs,
       effects: trg.effects,
+      ...(trg.oracleText !== undefined ? { oracleText: trg.oracleText } : {}),
       isCopy: false,
       ...(trg.condition.interveningIf !== undefined
         ? { interveningIf: trg.condition.interveningIf }
@@ -506,6 +560,7 @@ export function resolveTriggerOrderChoice(
       targetSpecs: trg.targetSpecs,
       ...(placement.divisions !== undefined ? { divisions: placement.divisions } : {}),
       effects: trg.effects,
+      ...(trg.oracleText !== undefined ? { oracleText: trg.oracleText } : {}),
       isCopy: false,
       ...(trg.condition.interveningIf !== undefined
         ? { interveningIf: trg.condition.interveningIf }

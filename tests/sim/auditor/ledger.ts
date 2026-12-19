@@ -85,6 +85,8 @@ export interface CompactStateDiff {
     readonly cardDefId?: string;
     readonly fromZone: string;
     readonly toZone: string;
+    readonly ownerId?: string;
+    readonly controllerId?: string;
   }[];
   readonly battlefieldAdded: readonly string[];
   readonly battlefieldRemoved: readonly string[];
@@ -100,7 +102,20 @@ export interface CompactStateDiff {
   }[];
   readonly damageDealt: readonly { readonly target: string; readonly amount: number }[];
   readonly tokensCreated: readonly string[];
+  readonly triggersQueued: readonly {
+    readonly sourceName: string;
+    readonly abilityId?: string;
+    readonly reflexive?: boolean;
+    readonly delayed?: boolean;
+  }[];
   readonly triggersPushed: readonly { readonly sourceName: string; readonly abilityId?: string }[];
+  readonly delayedTriggersCreated: readonly string[];
+  readonly librarySearches: readonly {
+    readonly lookedAtCount?: number;
+    readonly foundCardName?: string;
+    readonly putOntoBattlefield?: boolean;
+    readonly movedToBottomCount?: number;
+  }[];
   readonly continuousEffectsAdded: number;
   readonly pendingChoiceBefore: string;
   readonly pendingChoiceAfter: string;
@@ -177,11 +192,25 @@ export function computeCompactStateDiff(
     readonly cardDefId?: string;
     readonly fromZone: string;
     readonly toZone: string;
+    readonly ownerId?: string;
+    readonly controllerId?: string;
   }[] = [];
   const counterDeltas: { readonly target: string; readonly counterType: string; readonly delta: number }[] = [];
   const damageDealt: { readonly target: string; readonly amount: number }[] = [];
   const tokensCreated: string[] = [];
+  const triggersQueued: {
+    readonly sourceName: string;
+    readonly abilityId?: string;
+    readonly reflexive?: boolean;
+    readonly delayed?: boolean;
+  }[] = [];
   const triggersPushed: { readonly sourceName: string; readonly abilityId?: string }[] = [];
+  const librarySearches: {
+    readonly lookedAtCount?: number;
+    readonly foundCardName?: string;
+    readonly putOntoBattlefield?: boolean;
+    readonly movedToBottomCount?: number;
+  }[] = [];
   let continuousEffectsAdded = 0;
 
   for (const evt of events) {
@@ -196,6 +225,8 @@ export function computeCompactStateDiff(
         ...(obj?.cardDefId ? { cardDefId: obj.cardDefId } : {}),
         fromZone: String(evt.fromZone ?? '?'),
         toZone: String(evt.toZone ?? '?'),
+        ...(obj?.ownerId ? { ownerId: obj.ownerId } : {}),
+        ...(obj?.controllerId ? { controllerId: obj.controllerId } : {}),
       });
     } else if (evt.type === EventType.CounterAdded || evt.type === EventType.CounterRemoved) {
       const sign = evt.type === EventType.CounterAdded ? 1 : -1;
@@ -213,7 +244,26 @@ export function computeCompactStateDiff(
       });
     } else if (evt.type === EventType.TokenCreated) {
       const obj = evt.objectId ? stateAfter.objects[evt.objectId] : undefined;
-      tokensCreated.push(obj ? (obj.computed?.effective ?? obj.base).name : String(evt.details?.name ?? 'Token'));
+      if (obj) {
+        const eff = obj.computed?.effective ?? obj.base;
+        const pt =
+          eff.power !== null && eff.toughness !== null ? `${eff.power}/${eff.toughness} ` : '';
+        const colors = eff.colors.length > 0 ? `${eff.colors.join('/')} ` : '';
+        const types = eff.cardTypes.join(' ');
+        const subs = eff.subtypes.length > 0 ? ` — ${eff.subtypes.join(' ')}` : '';
+        tokensCreated.push(`${pt}${colors}${types}${subs} (${eff.name})`.trim());
+      } else {
+        tokensCreated.push(String(evt.details?.name ?? 'Token'));
+      }
+    } else if (evt.type === EventType.TriggerQueued) {
+      const obj = evt.sourceId ? stateAfter.objects[evt.sourceId] : undefined;
+      const abId = typeof evt.details?.abilityId === 'string' ? evt.details.abilityId : undefined;
+      triggersQueued.push({
+        sourceName: obj ? (obj.computed?.effective ?? obj.base).name : (evt.sourceId ?? '?'),
+        ...(abId !== undefined ? { abilityId: abId } : {}),
+        ...(evt.details?.reflexive === true ? { reflexive: true } : {}),
+        ...(evt.details?.delayed === true ? { delayed: true } : {}),
+      });
     } else if (evt.type === EventType.TriggerPutOnStack) {
       const obj = evt.sourceId ? stateAfter.objects[evt.sourceId] : undefined;
       const abId = typeof evt.details?.abilityId === 'string' ? evt.details.abilityId : undefined;
@@ -225,6 +275,21 @@ export function computeCompactStateDiff(
               ? (obj.computed?.effective ?? obj.base).name
               : (evt.sourceId ?? '?'),
         ...(abId !== undefined ? { abilityId: abId } : {}),
+      });
+    } else if (evt.type === EventType.SearchExecuted) {
+      librarySearches.push({
+        ...(typeof evt.details?.lookedAtCount === 'number'
+          ? { lookedAtCount: evt.details.lookedAtCount }
+          : {}),
+        ...(typeof evt.details?.foundCardName === 'string'
+          ? { foundCardName: evt.details.foundCardName }
+          : {}),
+        ...(typeof evt.details?.putOntoBattlefield === 'boolean'
+          ? { putOntoBattlefield: evt.details.putOntoBattlefield }
+          : {}),
+        ...(typeof evt.details?.movedToBottomCount === 'number'
+          ? { movedToBottomCount: evt.details.movedToBottomCount }
+          : {}),
       });
     } else if (evt.type === EventType.ContinuousEffectAdded) {
       continuousEffectsAdded += 1;
@@ -244,6 +309,11 @@ export function computeCompactStateDiff(
     }
   }
 
+  const prevDelayedIds = new Set((stateBefore?.delayedTriggers ?? []).map((dt) => dt.id));
+  const delayedTriggersCreated = (stateAfter.delayedTriggers ?? [])
+    .filter((dt) => !prevDelayedIds.has(dt.id))
+    .map((dt) => dt.oracleText ?? `${dt.sourceName}@${dt.triggerStep}`);
+
   return {
     players,
     zoneTransitions,
@@ -253,7 +323,10 @@ export function computeCompactStateDiff(
     counterDeltas,
     damageDealt,
     tokensCreated,
+    triggersQueued,
     triggersPushed,
+    delayedTriggersCreated,
+    librarySearches,
     continuousEffectsAdded,
     pendingChoiceBefore: stateBefore?.pendingChoice?.kind ?? 'none',
     pendingChoiceAfter: stateAfter.pendingChoice?.kind ?? 'none',

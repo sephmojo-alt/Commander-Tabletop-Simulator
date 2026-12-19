@@ -19,10 +19,16 @@ import {
   createOcelotPride,
   createPheliaExuberantShepherd,
   createRestInPeace,
+  createSimicGrowthChamber,
   createWinotaJoinerOfForces,
 } from '../../../src/data/cardPrimitives';
-import { buildPlayerDeckInput, parseDecklistText } from '../../../src/data/deckParser';
+import {
+  buildPlayerDeckInput,
+  parseDecklistText,
+  type DeckCatalogEntry,
+} from '../../../src/data/deckParser';
 import type { ConfiguredFormatId } from '../../../src/data/formats';
+import { mapScryfallCardToDeckEntry } from '../../../src/data/scryfallMapper';
 import type { CardCharacteristics, PlayerDeckInput } from '../../../src/engine/types';
 import {
   DEFAULT_OLLAMA_MODEL,
@@ -42,6 +48,7 @@ import {
   type BugHistoryFile,
 } from './bugHistory';
 import { loadCardContracts, type CardContractsCache } from './cardContracts';
+import { getOracleCard } from './mtgDataLookup';
 import {
   formatAuditCheckSelection,
   parseAuditCheckSelection,
@@ -137,6 +144,7 @@ export interface AutoLoopDeps {
     readonly contracts: CardContractsCache;
     readonly reportOnly: boolean;
     readonly failureOutputDir: string;
+    readonly decks?: readonly PlayerDeckInput[];
     readonly semanticJudge?: boolean;
     readonly semanticJudgeOptions?: import('./semanticJudge').SemanticJudgeOptions;
   }) => AuditedGameResult;
@@ -375,9 +383,9 @@ async function defaultCallOllamaGenerate(
         model,
         stream: false,
         format: 'json',
-        options: { num_predict: 1024, num_ctx: 8192, temperature: 0.1 },
+        options: { num_predict: 2048, num_ctx: 8192, temperature: 0.1 },
         system:
-          'You are a strict TypeScript MTG rules engine debugger. Respond ONLY with valid JSON: {"patches":[{"filePath":"src/engine/<file>.ts","content":"<full updated file>"}]}. Never modify files outside src/engine/.',
+          'You are a strict TypeScript MTG rules engine debugger. Respond ONLY with compact valid JSON search-and-replace edits: {"edits":[{"filePath":"src/engine/<file>.ts","search":"<exact verbatim lines from snippet>","replace":"<updated lines>"}]}. Never rewrite whole files and never modify files outside src/engine/.',
         prompt,
       }),
     });
@@ -563,10 +571,7 @@ function extractRelevantCodeWindow(
   const center = hitIdx === -1 ? 0 : hitIdx;
   const start = Math.max(0, center - 10);
   const end = Math.min(lines.length, start + windowLines);
-  return lines
-    .slice(start, end)
-    .map((l, idx) => `${start + idx + 1}: ${l}`)
-    .join('\n');
+  return lines.slice(start, end).join('\n');
 }
 
 function readCompactLedgerTail(
@@ -613,8 +618,8 @@ function buildAuditFixPrompt(
     `Actual: ${JSON.stringify(bug.actual)}`,
     ledgerTailText ? `Last ~15 ledger entries:\n${ledgerTailText}` : '',
     previousFeedback ? `Previous attempt feedback:\n${previousFeedback}` : '',
-    `Relevant ~40-line code window:\n${sourceContext}`,
-    `Return ONLY valid JSON: {"patches":[{"filePath":"src/engine/<file>.ts","content":"<full updated content>"}]}`,
+    `Relevant ~40-line code window (copy exact lines for "search"):\n${sourceContext}`,
+    `Return ONLY valid JSON: {"edits":[{"filePath":"src/engine/<file>.ts","search":"<exact lines>","replace":"<updated lines>"}]}`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -780,11 +785,26 @@ export function loadDecksFromFile(
     createWinotaJoinerOfForces(),
     createBloodMoon(),
     createGalvanicDischarge(),
+    createSimicGrowthChamber(),
   ];
-  const catalog: Record<string, CardCharacteristics> = {};
+  const catalog: Record<string, DeckCatalogEntry> = {};
   for (const card of knownCards) {
     catalog[card.name] = card;
     catalog[card.name.toLowerCase()] = card;
+  }
+
+  // Hydrate all remaining decklist cards from the local Scryfall oracle-cards cache
+  // so custom/chaos decks carry real mana costs, types, stats, DFC faces, and full oracleText.
+  const allLines = [...parsed.commanders, ...parsed.mainboard, ...parsed.sideboard];
+  for (const line of allLines) {
+    const key = line.name.toLowerCase();
+    if (catalog[line.name] || catalog[key]) continue;
+    const scryfallCard = getOracleCard(line.name);
+    if (scryfallCard) {
+      const mapped = mapScryfallCardToDeckEntry(scryfallCard);
+      catalog[line.name] = mapped;
+      catalog[key] = mapped;
+    }
   }
 
   const baseName = parsed.deckName ?? path.basename(deckFile, path.extname(deckFile));
@@ -833,6 +853,18 @@ export async function runAuditAutoLoop(
   deps.log(
     `[AUDIT:AUTO] Loaded ${loadedDecks.length} deck(s) for format=${args.format}: ${loadedDecks.map((d) => d.name).join(', ')}`,
   );
+  if (args.deckFile && loadedDecks[0]) {
+    const primaryCards = [
+      ...loadedDecks[0].commanders,
+      ...loadedDecks[0].library,
+      ...(loadedDecks[0].sideboard ?? []),
+    ];
+    const nonBasic = primaryCards.filter((c) => !c.base.supertypes.includes('BASIC' as never));
+    const hydrated = nonBasic.filter((c) => c.base.oracleText.trim().length > 0 || c.base.abilities.length > 0).length;
+    deps.log(
+      `[AUDIT:AUTO] Hydrated --deck="${args.deckFile}": ${hydrated}/${nonBasic.length} non-basic card(s) loaded with real Oracle text/abilities`,
+    );
+  }
   deps.log(
     `[AUDIT:AUTO] Running ${args.seed !== undefined ? `seed=${args.seed}` : `${args.games} game(s)`} (format=${args.format}, check=${formatAuditCheckSelection(args.check)}, maxTurns=${args.maxTurns}, push=${args.push}, semanticJudge=${args.semanticJudge})`,
   );
@@ -1054,7 +1086,7 @@ export async function runAuditAutoLoop(
           `[AUDIT:AUTO] ${bugTag} attempt ${attempts}/${maxRetries} calling ollama (${model}, ${prompt.length} chars)...`,
         );
         const raw = await deps.callOllamaGenerate(prompt, model, ollamaUrl);
-        const patches = parseOllamaPatches(raw);
+        const patches = parseOllamaPatches(raw, deps.readFile);
         deps.log(
           `[AUDIT:AUTO] ${bugTag} attempt ${attempts}/${maxRetries} ollama responded (${raw.length} chars, ${patches.length} patch(es))`,
         );
@@ -1094,6 +1126,7 @@ export async function runAuditAutoLoop(
           contracts,
           reportOnly: true,
           failureOutputDir: args.failureOutputDir,
+          ...(args.deckFile !== undefined ? { decks: loadedDecks } : {}),
           ...(args.semanticJudge ? { semanticJudge: true } : {}),
           ...(semanticJudgeOpts !== undefined ? { semanticJudgeOptions: semanticJudgeOpts } : {}),
         });

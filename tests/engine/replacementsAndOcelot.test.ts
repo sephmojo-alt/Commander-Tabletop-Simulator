@@ -7,7 +7,7 @@ import {
 } from '../../src/data/cardPrimitives';
 import { evaluateAllCharacteristics } from '../../src/engine/layers';
 import { dispatchAction, passPriority } from '../../src/engine/priority';
-import { createInitialGameState } from '../../src/engine/state';
+import { createCardObject, createInitialGameState } from '../../src/engine/state';
 import { advanceStep, advanceTurn } from '../../src/engine/turn';
 import {
   ActionType,
@@ -237,5 +237,42 @@ describe('CR 614 Replacement Effects & Ocelot Pride / Blood Moon / Winota', () =
     expect(dogAttack.errors).toEqual([]);
     expect(dogAttack.nextState.stack).toHaveLength(1);
     expect(dogAttack.nextState.stack[0]?.abilityId).toBe('winota_nonhuman_attack');
+
+    // Place a Human creature on top of p1's library, then resolve Winota's trigger
+    const humanInLibEntry = makeBasicCreature('Recruiter Human', ['Human']);
+    const topHumanId = 'obj_winota_test_human';
+    const preResolve: GameState = {
+      ...dogAttack.nextState,
+      objects: {
+        ...dogAttack.nextState.objects,
+        [topHumanId]: createCardObject({
+          id: topHumanId,
+          cardInstanceKey: 'winota_top_human',
+          cardDefId: 'def_recruiter_human',
+          ownerId: 'p1',
+          zone: Zone.Library,
+          base: humanInLibEntry,
+          timestamp: 999,
+        }),
+      },
+      players: {
+        ...dogAttack.nextState.players,
+        p1: {
+          ...dogAttack.nextState.players.p1!,
+          library: [topHumanId, ...dogAttack.nextState.players.p1!.library],
+        },
+      },
+    };
+    const p1Pass = dispatchAction(preResolve, { type: ActionType.PassPriority, playerId: 'p1' });
+    const p2Pass = dispatchAction(p1Pass.nextState, { type: ActionType.PassPriority, playerId: 'p2' });
+    expect(p2Pass.errors).toEqual([]);
+    const finalState = evaluateAllCharacteristics(p2Pass.nextState);
+    const putHumanId = finalState.battlefield.find(
+      (id) => finalState.objects[id]?.base.name === 'Recruiter Human',
+    );
+    expect(putHumanId).toBeDefined();
+    expect(finalState.objects[putHumanId!]?.tapped).toBe(true);
+    expect(finalState.combat?.attackers.some((a) => a.attackerId === putHumanId)).toBe(true);
+    expect(finalState.objects[putHumanId!]?.computed?.effective.keywords).toContain('INDESTRUCTIBLE');
   });
 });

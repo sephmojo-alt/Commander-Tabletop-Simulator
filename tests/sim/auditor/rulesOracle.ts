@@ -442,6 +442,8 @@ export function evaluateStep(
       let tokensCreated = 0;
       let cardsDrawn = 0;
       let continuousEffectsAdded = 0;
+      let triggersQueuedCount = 0;
+      let librarySearchesCount = 0;
       let sawEnergyGain = snapEnergyDelta > 0;
       let promptedForPayment = state.pendingChoice?.kind === PendingChoiceKind.OptionalPayment;
       let promptedForBounce = state.pendingChoice?.kind === PendingChoiceKind.ChoosePermanentToBounce;
@@ -497,6 +499,12 @@ export function evaluateStep(
         if (rel.event?.type === EventType.CardDrawn) {
           sawDraw = true;
           cardsDrawn += rel.event.amount ?? 1;
+        }
+        if (rel.event?.type === EventType.TriggerQueued) {
+          triggersQueuedCount += 1;
+        }
+        if (rel.event?.type === EventType.SearchExecuted) {
+          librarySearchesCount += 1;
         }
       };
 
@@ -656,6 +664,7 @@ export function evaluateStep(
         }
 
         // Generic zero-delta no-op check + deduplicated Semantic Oracle Judge (`judgeResolution`)
+        const delayedCreatedCount = entry.stateDiff?.delayedTriggersCreated?.length ?? 0;
         const deltaSummary: ResolutionDeltaSummary = {
           lifeDelta: effectiveLifeDelta,
           energyDelta: effectiveEnergyDelta,
@@ -665,11 +674,19 @@ export function evaluateStep(
           tokensCreated,
           cardsDrawn,
           continuousEffectsAdded,
+          triggersQueued: Math.max(triggersQueuedCount, entry.stateDiff?.triggersQueued?.length ?? 0),
+          delayedTriggersCreated: delayedCreatedCount,
+          librarySearches: Math.max(librarySearchesCount, entry.stateDiff?.librarySearches?.length ?? 0),
           pendingChoiceKind: state.pendingChoice?.kind ?? 'none',
         };
+        const chosenZeroUpToTargets =
+          /\bup to (?:one|two|three|\d+)\b/i.test(oracleText) &&
+          entry.targetSelection !== undefined &&
+          entry.targetSelection.targetIds.length === 0;
         const isOptionalOrLookOnly =
           /\byou may\b/i.test(oracleText) ||
           /\blook at the top\b/i.test(oracleText) ||
+          chosenZeroUpToTargets ||
           entry.payload.optional === true;
         if (isZeroDelta(deltaSummary) && !isOptionalOrLookOnly) {
           oracle.violations.push({
@@ -715,6 +732,8 @@ export function evaluateStep(
               : {}),
           };
           const minConfidence = mergedOpts.minConfidence ?? 0.6;
+          const ctrlEnergyBefore = prevSnapshot?.players[controllerId]?.energyCounters ?? controllerEnergy;
+          const ctrlLifeGained = state.players[controllerId]?.lifeGainedThisTurn ?? 0;
           const judged = judgeResolution(
             {
               cardDefId,
@@ -727,6 +746,11 @@ export function evaluateStep(
               ...(entry.targetSelection !== undefined ? { targetSelection: entry.targetSelection } : {}),
               ...(entry.stateDiff !== undefined ? { diff: entry.stateDiff } : {}),
               provenance: entry.provenance,
+              controllerId,
+              controllerEnergyBefore: ctrlEnergyBefore,
+              controllerEnergyAfter: controllerEnergy,
+              controllerLifeGainedThisTurn: ctrlLifeGained,
+              optional: Boolean(entry.payload.optional === true || /\byou may\b/i.test(oracleText)),
               delta: deltaSummary,
               turn: entry.turn,
               step: entry.step,
@@ -782,10 +806,35 @@ export function evaluateStep(
     const diff = entry.stateDiff ?? computeCompactStateDiff(prevState, [evt], state);
     const battlefieldCards = extractVisibleBattlefieldCards(state);
     if (battlefieldCards.length > 0) {
-      const evtObj = evt.objectId ? state.objects[evt.objectId] : undefined;
-      const evtObjName = evtObj
-        ? (evtObj.computed?.effective ?? (evtObj.isTransformed && evtObj.backFace ? evtObj.backFace : evtObj.base)).name
+      const evtObjId = evt.objectId ?? evt.sourceId;
+      const evtObj = evtObjId ? (state.objects[evtObjId] ?? prevState?.objects[evtObjId]) : undefined;
+      const evtObjEff = evtObj
+        ? (evtObj.computed?.effective ?? (evtObj.isTransformed && evtObj.backFace ? evtObj.backFace : evtObj.base))
         : undefined;
+      const evtObjName = evtObjEff?.name;
+      const lifeGainedByPlayer: Record<string, number> = {};
+      for (const pid of state.turnOrder) {
+        lifeGainedByPlayer[pid] = state.players[pid]?.lifeGainedThisTurn ?? 0;
+      }
+      const attackers =
+        evt.type === EventType.AttackersDeclared
+          ? (Array.isArray(evt.details?.attackerIds)
+              ? (evt.details.attackerIds as readonly string[])
+              : (state.combat?.attackers.map((a) => a.attackerId) ?? [])
+            ).map((attId) => {
+              const attObj = state.objects[attId];
+              const attEff = attObj
+                ? (attObj.computed?.effective ??
+                  (attObj.isTransformed && attObj.backFace ? attObj.backFace : attObj.base))
+                : undefined;
+              return {
+                objectId: attId,
+                name: attEff?.name ?? attId,
+                controllerId: attObj?.computed?.controllerId ?? attObj?.controllerId ?? state.activePlayerId,
+                subtypes: attEff?.subtypes ?? [],
+              };
+            })
+          : undefined;
       const mergedOpts: SemanticJudgeOptions = {
         ...(options?.semanticJudgeOptions ?? {}),
         ...(options?.semanticJudge !== undefined ? { customJudge: options.semanticJudge } : {}),
@@ -797,8 +846,23 @@ export function evaluateStep(
         {
           eventType: evt.type,
           eventSummary: entry.summary,
+          activePlayerId: state.activePlayerId,
+          ...(evtObjId !== undefined ? { eventObjectId: evtObjId } : {}),
           ...(evtObjName !== undefined ? { eventObjectName: evtObjName } : {}),
+          ...(evtObj !== undefined
+            ? { eventObjectControllerId: evtObj.computed?.controllerId ?? evtObj.controllerId }
+            : {}),
+          ...(evtObjEff !== undefined
+            ? {
+                eventObjectTypes: evtObjEff.cardTypes,
+                eventObjectSubtypes: evtObjEff.subtypes,
+              }
+            : {}),
           ...(evt.playerId !== undefined ? { eventPlayerId: evt.playerId } : {}),
+          ...(attackers !== undefined
+            ? { attackerCount: attackers.length, attackers }
+            : {}),
+          lifeGainedThisTurnByPlayer: lifeGainedByPlayer,
           turn: entry.turn,
           step: entry.step,
           seq: entry.seq,

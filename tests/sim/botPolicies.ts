@@ -78,6 +78,13 @@ function scoreHeuristicAction(state: GameState, playerId: PlayerId, item: LegalA
     if (action.type === ActionType.ResolveOptionalPayment) {
       return action.amount > 0 ? 960 + Math.min(action.amount, 10) : 940;
     }
+    if (action.type === ActionType.OrderTriggers) {
+      const targetCount = action.orderedChoices.reduce(
+        (sum, c) => sum + (c.targets?.length ?? 0),
+        0,
+      );
+      return 950 + Math.min(targetCount, 4) * 5;
+    }
     return 950;
   }
 

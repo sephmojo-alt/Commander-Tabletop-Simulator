@@ -376,11 +376,13 @@ export function buildStackItemDetails(
     ? eff.cardTypes.includes(CardType.Instant) || eff.cardTypes.includes(CardType.Sorcery)
     : false;
   const isSaga = eff?.subtypes.some((s) => s.toLowerCase() === 'saga') ?? false;
-  const oracleText = isTriggeredOrActivated
-    ? (matchedAb?.text ?? (isSaga ? eff?.oracleText : undefined))
-    : isInstantOrSorcery
-      ? eff?.oracleText
-      : undefined;
+  const oracleText =
+    item.oracleText ??
+    (isTriggeredOrActivated
+      ? (matchedAb?.text ?? (isSaga ? eff?.oracleText : undefined))
+      : isInstantOrSorcery
+        ? eff?.oracleText
+        : undefined);
   const faceKey = srcObj?.isTransformed ? 'BACK' : 'FRONT';
   const isOptional =
     matchedAb !== undefined && 'optional' in matchedAb

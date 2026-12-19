@@ -138,7 +138,10 @@ export function sanitizePatchPath(rawPath: string): string | null {
   return normalized;
 }
 
-export function parseOllamaPatches(rawResponse: string): readonly ProposedPatch[] {
+export function parseOllamaPatches(
+  rawResponse: string,
+  readFileFn: (filePath: string) => string = (p) => fs.readFileSync(p, 'utf8'),
+): readonly ProposedPatch[] {
   const trimmed = rawResponse.trim();
   const jsonText = trimmed.startsWith('```')
     ? trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
@@ -146,9 +149,44 @@ export function parseOllamaPatches(rawResponse: string): readonly ProposedPatch[
 
   const parsed = JSON.parse(jsonText) as {
     readonly patches?: readonly { readonly filePath?: unknown; readonly content?: unknown }[];
+    readonly edits?: readonly {
+      readonly filePath?: unknown;
+      readonly search?: unknown;
+      readonly replace?: unknown;
+    }[];
   };
+
+  if (parsed && Array.isArray(parsed.edits)) {
+    const fileContents = new Map<string, string>();
+    for (const e of parsed.edits) {
+      if (
+        typeof e.filePath !== 'string' ||
+        typeof e.search !== 'string' ||
+        typeof e.replace !== 'string'
+      ) {
+        throw new Error('Invalid edit entry shape (expected {filePath, search, replace})');
+      }
+      const safePath = sanitizePatchPath(e.filePath);
+      if (safePath === null) {
+        throw new Error(
+          `Rejected disallowed patch path "${e.filePath}" (only src/engine/*.ts may be modified)`,
+        );
+      }
+      const current = fileContents.get(safePath) ?? readFileFn(safePath);
+      const normCurrent = current.replace(/\r\n/g, '\n');
+      const normSearch = e.search.replace(/\r\n/g, '\n');
+      const normReplace = e.replace.replace(/\r\n/g, '\n');
+      if (!normSearch || !normCurrent.includes(normSearch)) {
+        throw new Error(`Edit search snippet not found in "${safePath}"`);
+      }
+      const updated = normCurrent.replace(normSearch, normReplace);
+      fileContents.set(safePath, updated);
+    }
+    return [...fileContents.entries()].map(([filePath, content]) => ({ filePath, content }));
+  }
+
   if (!parsed || !Array.isArray(parsed.patches)) {
-    throw new Error('Ollama response missing "patches" array');
+    throw new Error('Ollama response missing "edits" or "patches" array');
   }
 
   const sanitized: ProposedPatch[] = [];

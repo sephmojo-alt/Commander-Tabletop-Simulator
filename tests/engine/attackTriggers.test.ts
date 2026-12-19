@@ -454,4 +454,63 @@ describe('Attack Triggers & Targeting Regression Suite (Guide of Souls & Phelia)
     expect(p2Pass.errors).toEqual([]);
     expect(p2Pass.nextState.exile).toHaveLength(0);
   });
+
+  it('Phelia exiles target permanent, creates a one-shot delayed end-step trigger, returns it under owner control, and puts +1/+1 counter on Phelia if returned under your control', () => {
+    const { state, p1Ids } = setupDeclareAttackersState(
+      [createPheliaExuberantShepherd(), makeVanillaCreature('Own Bear', 2, 2)],
+      [],
+    );
+    const pheliaId = p1Ids['Phelia, Exuberant Shepherd']!;
+    const bearId = p1Ids['Own Bear']!;
+
+    const attacked = dispatchAction(state, {
+      type: ActionType.DeclareAttackers,
+      playerId: 'p1',
+      declarations: [{ attackerId: pheliaId, defender: { kind: 'PLAYER', id: 'p2' } }],
+    });
+    expect(attacked.errors).toEqual([]);
+    expect(attacked.nextState.pendingChoice?.kind).toBe(PendingChoiceKind.OrderTriggers);
+    const triggerId =
+      attacked.nextState.pendingChoice?.kind === PendingChoiceKind.OrderTriggers
+        ? attacked.nextState.pendingChoice.triggerIds[0]!
+        : '';
+
+    const targeted = dispatchAction(attacked.nextState, {
+      type: ActionType.OrderTriggers,
+      playerId: 'p1',
+      orderedChoices: [{ triggerId, targets: [{ kind: 'OBJECT', id: bearId }] }],
+    });
+    expect(targeted.errors).toEqual([]);
+
+    // Resolve Phelia's attack trigger -> Own Bear moves to Exile and 1 delayed trigger is registered
+    let cur = dispatchAction(targeted.nextState, { type: ActionType.PassPriority, playerId: 'p1' }).nextState;
+    cur = dispatchAction(cur, { type: ActionType.PassPriority, playerId: 'p2' }).nextState;
+    expect(cur.exile).toHaveLength(1);
+    expect(cur.delayedTriggers?.length).toBe(1);
+    expect(cur.delayedTriggers?.[0]?.triggerStep).toBe(TurnStep.EndStep);
+
+    // Advance cleanly to EndStep -> delayed trigger fires ONCE and expires from delayedTriggers
+    while (cur.step !== TurnStep.EndStep) {
+      if (cur.step === TurnStep.DeclareBlockers) {
+        cur = dispatchAction(cur, { type: ActionType.DeclareBlockers, playerId: 'p2', declarations: [] }).nextState;
+      }
+      const actor = cur.priorityPlayerId;
+      if (actor) {
+        cur = dispatchAction(cur, { type: ActionType.PassPriority, playerId: actor }).nextState;
+      } else {
+        cur = advanceStep(cur).nextState;
+      }
+    }
+    expect(cur.delayedTriggers?.length ?? 0).toBe(0);
+    expect(cur.stack.length).toBe(1);
+
+    // Resolve delayed return trigger -> Own Bear returns to battlefield under p1 and Phelia gets +1/+1 counter
+    cur = dispatchAction(cur, { type: ActionType.PassPriority, playerId: 'p1' }).nextState;
+    cur = dispatchAction(cur, { type: ActionType.PassPriority, playerId: 'p2' }).nextState;
+    expect(cur.exile).toHaveLength(0);
+    expect(
+      cur.battlefield.some((id) => cur.objects[id]?.base.name === 'Own Bear' && cur.objects[id]?.controllerId === 'p1'),
+    ).toBe(true);
+    expect(cur.objects[pheliaId]?.counters['+1/+1']).toBe(1);
+  });
 });

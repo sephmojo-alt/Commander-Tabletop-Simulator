@@ -13,6 +13,7 @@ import {
   allocateStackItemId,
   allocateTimestamp,
   allocateTriggerId,
+  shuffleArray,
 } from './rng';
 import { matchesObjectFilter } from './search';
 import { buildStackItemDetails, createCardObject } from './state';
@@ -22,6 +23,8 @@ import { checkInterveningIf } from './triggers';
 import {
   ActionType,
   CardType,
+  CounterType,
+  EffectDuration,
   EffectPrimitiveKind,
   EngineErrorCode,
   EventType,
@@ -29,10 +32,12 @@ import {
   Layer,
   PendingChoiceKind,
   StackItemKind,
+  TurnStep,
   Zone,
   type Action,
   type CardObject,
   type ContinuousEffect,
+  type DelayedTrigger,
   type EffectPrimitive,
   type EffectRecipient,
   type EngineResult,
@@ -167,6 +172,7 @@ export function copyStackItem(
 
 interface EffectContext {
   readonly sourceId: ObjectId;
+  readonly sourceName?: string;
   readonly controllerId: PlayerId;
   readonly ownerId: PlayerId;
   readonly targets: readonly TargetRef[];
@@ -459,13 +465,229 @@ export function executeEffectPrimitive(
 
     case EffectPrimitiveKind.Exile: {
       for (const id of resolveObjectRecipients(current, effect.recipient, context)) {
-        if (!current.objects[id]) continue;
+        const origObj = current.objects[id];
+        if (!origObj) continue;
+        const origOwnerId = origObj.ownerId;
         const moved = moveObjectToZone(current, id, Zone.Exile, {
           ...(effect.faceDown !== undefined ? { faceDown: effect.faceDown } : {}),
         });
         current = moved.nextState;
         emitted.push(...moved.events);
+
+        if (effect.returnAtNextEndStep && moved.newObjectId && current.objects[moved.newObjectId]?.zone === Zone.Exile) {
+          const trgAlloc = allocateTriggerId(current);
+          current = trgAlloc.nextState;
+          const tsAlloc = allocateTimestamp(current);
+          current = tsAlloc.nextState;
+          const srcName =
+            current.objects[context.sourceId]?.base.name ??
+            context.sourceName?.replace(/\s+trigger$/i, '') ??
+            'Exile source';
+          const delayed: DelayedTrigger = {
+            id: trgAlloc.id,
+            sourceId: context.sourceId,
+            sourceName: srcName,
+            controllerId: context.controllerId,
+            triggerStep: TurnStep.EndStep,
+            controllerRelation: 'ANY',
+            effects: [
+              {
+                kind: EffectPrimitiveKind.ReturnExiledCard,
+                exiledObjectId: moved.newObjectId,
+                ownerId: origOwnerId,
+                ...(effect.putCounterOnSourceIfOwnReturn ? { putCounterOnSourceIfOwnReturn: true } : {}),
+              },
+            ],
+            oracleText: effect.putCounterOnSourceIfOwnReturn
+              ? `At the beginning of the next end step, return that card to the battlefield under its owner's control. If it entered under your control, put a +1/+1 counter on ${srcName}.`
+              : "At the beginning of the next end step, return that card to the battlefield under its owner's control.",
+            createdAtTimestamp: tsAlloc.timestamp,
+          };
+          current = {
+            ...current,
+            delayedTriggers: [...(current.delayedTriggers ?? []), delayed],
+          };
+        }
       }
+      break;
+    }
+
+    case EffectPrimitiveKind.ReturnExiledCard: {
+      const exiledObj = current.objects[effect.exiledObjectId];
+      if (!exiledObj || exiledObj.zone !== Zone.Exile) {
+        break;
+      }
+      const moved = moveObjectToZone(current, effect.exiledObjectId, Zone.Battlefield, {
+        controllerId: effect.ownerId,
+      });
+      current = moved.nextState;
+      emitted.push(...moved.events);
+
+      if (
+        effect.putCounterOnSourceIfOwnReturn &&
+        effect.ownerId === context.controllerId
+      ) {
+        const srcObj = current.objects[context.sourceId];
+        if (srcObj && srcObj.zone === Zone.Battlefield) {
+          const prevCount = srcObj.counters[CounterType.PlusOnePlusOne] ?? 0;
+          current = {
+            ...current,
+            objects: {
+              ...current.objects,
+              [context.sourceId]: {
+                ...srcObj,
+                counters: {
+                  ...srcObj.counters,
+                  [CounterType.PlusOnePlusOne]: prevCount + 1,
+                },
+              },
+            },
+          };
+          const ctrEvt = appendEvent(current, {
+            type: EventType.CounterAdded,
+            objectId: context.sourceId,
+            amount: 1,
+            details: { counterType: CounterType.PlusOnePlusOne },
+          });
+          current = ctrEvt.nextState;
+          emitted.push(ctrEvt.event);
+        }
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.LookAtTopPutOntoBattlefield: {
+      const ctrl = current.players[context.controllerId];
+      if (!ctrl) break;
+      const topIds = ctrl.library.slice(0, Math.max(0, effect.count));
+      if (topIds.length === 0) break;
+
+      const chosenId = topIds.find((id) => {
+        const obj = current.objects[id];
+        return obj !== undefined && matchesObjectFilter(current, obj, effect.filter, context.controllerId, context.sourceId);
+      });
+
+      const restIds = topIds.filter((id) => id !== chosenId);
+      const untouchedLib = ctrl.library.slice(topIds.length);
+      let orderedRest: readonly ObjectId[] = restIds;
+      if (effect.restDestination === 'BOTTOM_RANDOM' && restIds.length > 1) {
+        const shuf = shuffleArray(restIds, current.rng);
+        current = { ...current, rng: shuf.nextRng };
+        orderedRest = shuf.items;
+      }
+
+      let foundCardName: string | undefined;
+      let newBfId: ObjectId | undefined;
+      if (chosenId !== undefined) {
+        foundCardName = current.objects[chosenId]?.base.name;
+        const moved = moveObjectToZone(current, chosenId, Zone.Battlefield, {
+          controllerId: context.controllerId,
+          ...(effect.tapped !== undefined ? { tapped: effect.tapped } : {}),
+        });
+        current = moved.nextState;
+        emitted.push(...moved.events);
+        newBfId = moved.newObjectId;
+
+        if (newBfId && current.objects[newBfId]?.zone === Zone.Battlefield) {
+          if (effect.attacking && current.combat) {
+            const defaultDefender =
+              current.combat.attackers[0]?.defender ??
+              (() => {
+                const oppId = current.turnOrder.find(
+                  (pid) => pid !== context.controllerId && !current.players[pid]?.hasLost,
+                );
+                return oppId ? { kind: 'PLAYER' as const, id: oppId } : undefined;
+              })();
+            if (defaultDefender) {
+              current = {
+                ...current,
+                combat: {
+                  ...current.combat,
+                  attackers: [
+                    ...current.combat.attackers,
+                    {
+                      attackerId: newBfId,
+                      controllerId: context.controllerId,
+                      defender: defaultDefender,
+                      blockedBy: [],
+                      damageAssignmentOrder: [],
+                      hasDealtFirstStrikeDamage: false,
+                      hasDealtRegularDamage: false,
+                    },
+                  ],
+                },
+              };
+            }
+          }
+
+          if (effect.grantKeywordsUntilEndOfTurn && effect.grantKeywordsUntilEndOfTurn.length > 0) {
+            const effAlloc = allocateEffectId(current);
+            current = effAlloc.nextState;
+            const tsAlloc = allocateTimestamp(current);
+            current = tsAlloc.nextState;
+            const kwEffect: ContinuousEffect = {
+              id: effAlloc.id,
+              sourceId: context.sourceId,
+              controllerId: context.controllerId,
+              layer: Layer.L6_Ability,
+              timestamp: tsAlloc.timestamp,
+              duration: EffectDuration.UntilEndOfTurn,
+              filter: { objectIds: [newBfId] },
+              operation: {
+                layer: Layer.L6_Ability,
+                addKeywords: effect.grantKeywordsUntilEndOfTurn,
+              },
+            };
+            current = {
+              ...current,
+              continuousEffects: [...current.continuousEffects, kwEffect],
+            };
+            const ceEvt = appendEvent(current, {
+              type: EventType.ContinuousEffectAdded,
+              playerId: context.controllerId,
+              sourceId: context.sourceId,
+              details: { effectId: kwEffect.id, layer: kwEffect.layer },
+            });
+            current = ceEvt.nextState;
+            emitted.push(ceEvt.event);
+          }
+        }
+      }
+
+      // Move remaining looked-at cards from top of library to bottom cleanly
+      const updatedCtrl = current.players[context.controllerId];
+      if (updatedCtrl) {
+        const restSet = new Set(orderedRest);
+        const remainingTopRemoved = updatedCtrl.library.filter((id) => !restSet.has(id));
+        const validRest = orderedRest.filter((id) => current.objects[id]?.zone === Zone.Library);
+        current = {
+          ...current,
+          players: {
+            ...current.players,
+            [context.controllerId]: {
+              ...updatedCtrl,
+              library:
+                chosenId !== undefined
+                  ? [...remainingTopRemoved, ...validRest]
+                  : [...untouchedLib, ...validRest],
+            },
+          },
+        };
+      }
+
+      const lookEvt = appendEvent(current, {
+        type: EventType.SearchExecuted,
+        playerId: context.controllerId,
+        sourceId: context.sourceId,
+        details: {
+          lookedAtCount: topIds.length,
+          ...(foundCardName !== undefined ? { foundCardName } : {}),
+          putOntoBattlefield: newBfId !== undefined,
+          movedToBottomCount: orderedRest.length,
+        },
+      });
+      current = lookEvt.nextState;
+      emitted.push(lookEvt.event);
       break;
     }
 
@@ -745,6 +967,7 @@ export function executeEffectPrimitive(
         condition: { eventType: EventType.CounterRemoved },
         targetSpecs: effect.reflexiveTargetSpecs,
         effects: effect.reflexiveEffects,
+        oracleText: `When you do (${effect.reflexiveName}), apply reflexive trigger effects to target.`,
         createdAtTimestamp: tsAlloc.timestamp,
       };
       current = {
@@ -1039,6 +1262,7 @@ export function resolveTopOfStack(state: GameState): {
   for (const effect of item.effects) {
     const res = executeEffectPrimitive(current, effect, {
       sourceId: item.sourceId,
+      sourceName: current.objects[item.sourceId]?.base.name ?? item.name.replace(/\s+trigger$/i, ''),
       controllerId: item.controllerId,
       ownerId: item.ownerId,
       targets: item.targets,

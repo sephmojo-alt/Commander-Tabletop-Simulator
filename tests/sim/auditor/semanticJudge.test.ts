@@ -22,7 +22,9 @@ import {
   type PlayerDeckInput,
 } from '../../../src/engine/types';
 import { moveObjectToZone } from '../../../src/engine/zones';
-import { parseAutoLoopCliArgs } from './autoLoop';
+import { mapScryfallCardToDeckEntry } from '../../../src/data/scryfallMapper';
+import { parseOllamaPatches } from '../autofix';
+import { loadDecksFromFile, parseAutoLoopCliArgs } from './autoLoop';
 import { parseAuditorCliArgs } from './cli';
 import {
   createAuditLedger,
@@ -33,6 +35,7 @@ import { saveAuditFailureDump, type AuditFailureDump } from './report';
 import { auditWithRulesOracle } from './rulesOracle';
 import {
   clearSemanticJudgeCache,
+  judgeEventTriggers,
   loadSemanticJudgeCache,
   type OllamaGenerateRequest,
   type SemanticJudgeVerdict,
@@ -699,5 +702,235 @@ describe('Generic Cached Semantic Oracle Judge (Mocked Ollama)', () => {
 
     const cliArgs = parseAuditorCliArgs(['--format=modern', '--semantic-judge']);
     expect(cliArgs.semanticJudge).toBe(true);
+  });
+
+  it('hydrates Scryfall card JSON (including DFCs and replacement cards) instead of vanilla placeholders', () => {
+    const mappedDoubling = mapScryfallCardToDeckEntry({
+      name: 'Doubling Season',
+      mana_cost: '{4}{G}',
+      cmc: 5,
+      type_line: 'Enchantment',
+      oracle_text:
+        'If an effect would create one or more tokens under your control, it creates twice that many of those tokens instead.',
+      colors: ['G'],
+      color_identity: ['G'],
+    });
+    expect(mappedDoubling.base.cardTypes).toEqual([CardType.Enchantment]);
+    expect(mappedDoubling.base.manaValue).toBe(5);
+    expect(mappedDoubling.base.oracleText).toContain('twice that many');
+
+    const mappedDfc = mapScryfallCardToDeckEntry({
+      name: 'Delver of Secrets // Insectile Aberration',
+      cmc: 1,
+      color_identity: ['U'],
+      keywords: ['Flying', 'Transform'],
+      card_faces: [
+        {
+          name: 'Delver of Secrets',
+          mana_cost: '{U}',
+          type_line: 'Creature — Human Wizard',
+          oracle_text: 'At the beginning of your upkeep, look at the top card of your library.',
+          power: '1',
+          toughness: '1',
+          colors: ['U'],
+        },
+        {
+          name: 'Insectile Aberration',
+          mana_cost: '',
+          type_line: 'Creature — Human Insect',
+          oracle_text: 'Flying',
+          power: '3',
+          toughness: '2',
+          colors: ['U'],
+        },
+      ],
+    });
+    expect(mappedDfc.base.name).toBe('Delver of Secrets');
+    expect(mappedDfc.backFace?.name).toBe('Insectile Aberration');
+    expect(mappedDfc.backFace?.power).toBe(3);
+
+    // Verify loadDecksFromFile hydrates real Scryfall text when local cache exists
+    const chaosPath = path.join('tests', 'sim', '.cache', 'chaos-decks', 'replacement-effects-60.txt');
+    if (fs.existsSync(chaosPath) && fs.existsSync(path.join('tests', 'sim', '.cache', 'oracle-cards.jsonl.gz'))) {
+      const decks = loadDecksFromFile(chaosPath, 'modern');
+      const doublingEntry = decks[0]?.library.find((c) => c.base.name === 'Doubling Season');
+      expect(doublingEntry).toBeDefined();
+      expect(doublingEntry?.base.cardTypes).toEqual([CardType.Enchantment]);
+      expect(doublingEntry?.base.oracleText).toContain('twice that many');
+    }
+  });
+
+  it('prevents semantic-judge event false positives on wrong step, 0 attackers, self-ETB, and non-matching events while still catching genuine misses', () => {
+    const emptyDiff = {
+      players: {},
+      zoneTransitions: [],
+      battlefieldAdded: [],
+      battlefieldRemoved: [],
+      transformedObjects: [],
+      counterDeltas: [],
+      damageDealt: [],
+      tokensCreated: [],
+      triggersQueued: [],
+      triggersPushed: [],
+      delayedTriggersCreated: [],
+      librarySearches: [],
+      continuousEffectsAdded: 0,
+      pendingChoiceBefore: 'none',
+      pendingChoiceAfter: 'none',
+      eventTypes: [],
+    };
+    const ocelotCard = {
+      objectId: 'obj_ocelot',
+      cardDefId: 'def_ocelot',
+      cardName: 'Ocelot Pride',
+      activeFaceName: 'Ocelot Pride',
+      faceKey: 'FRONT' as const,
+      controllerId: 'p1',
+      oracleText:
+        'First strike, lifelink. At the beginning of your end step, if you gained life this turn, create a 1/1 white Cat creature token.',
+      subtypes: ['Cat'],
+      isTransformed: false,
+      hasBackFace: false,
+    };
+    const guideCard = {
+      objectId: 'obj_guide',
+      cardDefId: 'def_guide',
+      cardName: 'Guide of Souls',
+      activeFaceName: 'Guide of Souls',
+      faceKey: 'FRONT' as const,
+      controllerId: 'p1',
+      oracleText:
+        'Whenever another creature you control enters, you gain 1 life and get {E}. Whenever you attack, you may pay {E}{E}{E}. When you do, put two +1/+1 counters on target attacking creature.',
+      subtypes: ['Human', 'Cleric'],
+      isTransformed: false,
+      hasBackFace: false,
+    };
+
+    const seenPrompts: string[] = [];
+    const spyTransport = (req: OllamaGenerateRequest) => {
+      seenPrompts.push(req.prompt);
+      return JSON.stringify({
+        response: JSON.stringify({
+          status: 'MISSING_TRIGGER',
+          missingEffect: 'test miss',
+          confidence: 0.95,
+        }),
+      });
+    };
+    const localCache = new Map<string, SemanticJudgeVerdict>();
+
+    // 1. Ocelot Pride on BEGINNING_OF_COMBAT -> MUST NOT query Ollama
+    const f1 = judgeEventTriggers(
+      {
+        eventType: 'STEP_CHANGED',
+        eventSummary: 'STEP_CHANGED',
+        activePlayerId: 'p1',
+        lifeGainedThisTurnByPlayer: { p1: 2 },
+        turn: 3,
+        step: 'BEGINNING_OF_COMBAT',
+        seq: 10,
+        seed: 1,
+        diff: emptyDiff,
+      },
+      [ocelotCard],
+      { cache: localCache, persistToDisk: false, transport: spyTransport },
+    );
+    expect(f1).toHaveLength(0);
+    expect(seenPrompts).toHaveLength(0);
+
+    // 2. Guide of Souls on 0 attackers, self-ETB, and COUNTER_ADDED -> MUST NOT query Ollama
+    const f2 = judgeEventTriggers(
+      {
+        eventType: 'ATTACKERS_DECLARED',
+        eventSummary: 'ATTACKERS_DECLARED (0 attacker(s))',
+        activePlayerId: 'p1',
+        eventPlayerId: 'p1',
+        attackerCount: 0,
+        attackers: [],
+        turn: 3,
+        step: 'DECLARE_ATTACKERS',
+        seq: 11,
+        seed: 1,
+        diff: emptyDiff,
+      },
+      [guideCard],
+      { cache: localCache, persistToDisk: false, transport: spyTransport },
+    );
+    const f3 = judgeEventTriggers(
+      {
+        eventType: 'ENTERS_BATTLEFIELD',
+        eventSummary: 'ENTERS_BATTLEFIELD',
+        activePlayerId: 'p1',
+        eventObjectId: 'obj_guide',
+        eventObjectName: 'Guide of Souls',
+        eventObjectControllerId: 'p1',
+        turn: 3,
+        step: 'MAIN_1',
+        seq: 12,
+        seed: 1,
+        diff: emptyDiff,
+      },
+      [guideCard],
+      { cache: localCache, persistToDisk: false, transport: spyTransport },
+    );
+    const f4 = judgeEventTriggers(
+      {
+        eventType: 'COUNTER_ADDED',
+        eventSummary: 'COUNTER_ADDED',
+        activePlayerId: 'p1',
+        turn: 3,
+        step: 'MAIN_1',
+        seq: 13,
+        seed: 1,
+        diff: emptyDiff,
+      },
+      [guideCard],
+      { cache: localCache, persistToDisk: false, transport: spyTransport },
+    );
+    expect(f2).toHaveLength(0);
+    expect(f3).toHaveLength(0);
+    expect(f4).toHaveLength(0);
+    expect(seenPrompts).toHaveLength(0);
+
+    // 3. Genuine END_STEP on controller's turn when life was gained -> MUST query Ollama with full context!
+    const f5 = judgeEventTriggers(
+      {
+        eventType: 'STEP_CHANGED',
+        eventSummary: 'STEP_CHANGED',
+        activePlayerId: 'p1',
+        lifeGainedThisTurnByPlayer: { p1: 2 },
+        turn: 3,
+        step: 'END_STEP',
+        seq: 14,
+        seed: 1,
+        diff: emptyDiff,
+      },
+      [ocelotCard],
+      { cache: localCache, persistToDisk: false, transport: spyTransport },
+    );
+    expect(f5).toHaveLength(1);
+    expect(seenPrompts).toHaveLength(1);
+    expect(seenPrompts[0]).toContain('isWatcherControllersTurn=true');
+    expect(seenPrompts[0]).toContain('watcherControllerLifeGainedThisTurn=2');
+  });
+
+  it('supports compact search-and-replace edits in parseOllamaPatches without full-file truncation', () => {
+    const fakeFiles: Record<string, string> = {
+      'src/engine/stack.ts': 'const x = 1;\nconst y = 2;\nexport { x, y };\n',
+    };
+    const patches = parseOllamaPatches(
+      JSON.stringify({
+        edits: [
+          {
+            filePath: 'src/engine/stack.ts',
+            search: 'const y = 2;',
+            replace: 'const y = 42;',
+          },
+        ],
+      }),
+      (p) => fakeFiles[p]!,
+    );
+    expect(patches).toHaveLength(1);
+    expect(patches[0]?.content).toBe('const x = 1;\nconst y = 42;\nexport { x, y };\n');
   });
 });

@@ -435,19 +435,44 @@ function makeDefaultPlaceholderCard(name: string): CardCharacteristics {
   };
 }
 
+export type DeckCatalogEntry =
+  | CardCharacteristics
+  | {
+      readonly base: CardCharacteristics;
+      readonly backFace?: CardCharacteristics;
+    };
+
+function resolveCatalogEntry(
+  name: string,
+  catalog?: Readonly<Record<string, DeckCatalogEntry>>,
+): { readonly base: CardCharacteristics; readonly backFace?: CardCharacteristics } {
+  const hit = catalog?.[name] ?? catalog?.[name.toLowerCase()];
+  if (!hit) {
+    return { base: makeDefaultPlaceholderCard(name) };
+  }
+  if ('base' in hit && hit.base && typeof hit.base === 'object') {
+    return {
+      base: hit.base,
+      ...(hit.backFace !== undefined ? { backFace: hit.backFace } : {}),
+    };
+  }
+  return { base: hit as CardCharacteristics };
+}
+
 function expandEntries(
   lines: readonly ParsedCardLine[],
-  catalog?: Readonly<Record<string, CardCharacteristics>>,
+  catalog?: Readonly<Record<string, DeckCatalogEntry>>,
 ): DeckCardEntry[] {
   const entries: DeckCardEntry[] = [];
   for (const line of lines) {
-    const base =
-      catalog?.[line.name] ??
-      catalog?.[line.name.toLowerCase()] ??
-      makeDefaultPlaceholderCard(line.name);
+    const resolved = resolveCatalogEntry(line.name, catalog);
     const cardDefId = `def_${line.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
     for (let i = 0; i < line.qty; i += 1) {
-      entries.push({ cardDefId, base });
+      entries.push({
+        cardDefId,
+        base: resolved.base,
+        ...(resolved.backFace !== undefined ? { backFace: resolved.backFace } : {}),
+      });
     }
   }
   return entries;
@@ -462,7 +487,7 @@ export function buildPlayerDeckInput(
   parsed: ParsedDeck,
   playerId: PlayerId,
   name: string,
-  catalog?: Readonly<Record<string, CardCharacteristics>>,
+  catalog?: Readonly<Record<string, DeckCatalogEntry>>,
 ): PlayerDeckInput {
   return {
     playerId,

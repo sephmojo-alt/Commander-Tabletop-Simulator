@@ -403,6 +403,8 @@ export enum EffectPrimitiveKind {
   Exile = 'EXILE',
   ReturnToHand = 'RETURN_TO_HAND',
   ChooseAndReturnToHand = 'CHOOSE_AND_RETURN_TO_HAND',
+  ReturnExiledCard = 'RETURN_EXILED_CARD',
+  LookAtTopPutOntoBattlefield = 'LOOK_AT_TOP_PUT_ONTO_BATTLEFIELD',
   PutOntoBattlefield = 'PUT_ONTO_BATTLEFIELD',
   MoveZone = 'MOVE_ZONE',
   Tap = 'TAP',
@@ -479,9 +481,30 @@ export type EffectPrimitive =
       readonly useXValue?: boolean;
     }
   | {
+      readonly kind: EffectPrimitiveKind.Exile;
+      readonly recipient: EffectRecipient;
+      readonly faceDown?: boolean;
+      readonly returnAtNextEndStep?: boolean;
+      readonly putCounterOnSourceIfOwnReturn?: boolean;
+    }
+  | {
+      readonly kind: EffectPrimitiveKind.ReturnExiledCard;
+      readonly exiledObjectId: ObjectId;
+      readonly ownerId: PlayerId;
+      readonly putCounterOnSourceIfOwnReturn?: boolean;
+    }
+  | {
+      readonly kind: EffectPrimitiveKind.LookAtTopPutOntoBattlefield;
+      readonly count: number;
+      readonly filter: ObjectFilter;
+      readonly tapped?: boolean;
+      readonly attacking?: boolean;
+      readonly grantKeywordsUntilEndOfTurn?: readonly Keyword[];
+      readonly restDestination?: 'BOTTOM' | 'BOTTOM_RANDOM';
+    }
+  | {
       readonly kind:
         | EffectPrimitiveKind.Destroy
-        | EffectPrimitiveKind.Exile
         | EffectPrimitiveKind.ReturnToHand
         | EffectPrimitiveKind.Tap
         | EffectPrimitiveKind.Untap
@@ -702,8 +725,22 @@ export interface Trigger {
   readonly maxModes?: number;
   readonly effects: readonly EffectPrimitive[];
   readonly optional?: boolean;
+  readonly oracleText?: string;
   /** True for Untap step triggers queued until Upkeep (Rule 502.4). */
   readonly delayedUntilUpkeep?: boolean;
+  readonly createdAtTimestamp: Timestamp;
+}
+
+/** One-shot delayed triggered ability created by a resolving spell or ability (Rule 603.7). */
+export interface DelayedTrigger {
+  readonly id: TriggerId;
+  readonly sourceId: ObjectId;
+  readonly sourceName: string;
+  readonly controllerId: PlayerId;
+  readonly triggerStep: TurnStep;
+  readonly controllerRelation?: 'SELF' | 'OPPONENT' | 'ANY';
+  readonly effects: readonly EffectPrimitive[];
+  readonly oracleText?: string;
   readonly createdAtTimestamp: Timestamp;
 }
 
@@ -850,6 +887,7 @@ export interface StackItem {
   readonly targetSpecs: readonly TargetSpec[];
   readonly divisions?: readonly TargetDivision[];
   readonly effects: readonly EffectPrimitive[];
+  readonly oracleText?: string;
   readonly paidCost?: CalculatedCost;
   readonly isCopy: boolean;
   readonly castFromZone?: Zone;
@@ -1157,6 +1195,7 @@ export interface GameState {
   /** Shared LIFO Stack: stack[stack.length - 1] is the TOP object. */
   readonly stack: readonly StackItem[];
   readonly pendingTriggers: readonly Trigger[];
+  readonly delayedTriggers?: readonly DelayedTrigger[];
   readonly continuousEffects: readonly ContinuousEffect[];
   readonly replacementEffects: readonly ReplacementEffect[];
   readonly combat: CombatState | null;

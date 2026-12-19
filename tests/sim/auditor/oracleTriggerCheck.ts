@@ -273,7 +273,7 @@ export function onLedgerEvent(
     }
   }
 
-  // Track delayed triggers created on STACK_RESOLVE (skip permanent spells entering the battlefield)
+  // Track delayed triggers created on STACK_RESOLVE (skip permanent spells, delayed triggers resolving themselves, and 0-target "up to one" resolutions)
   if (entry.kind === 'STACK_RESOLVE') {
     const srcObj = event?.sourceId ? state?.objects[event.sourceId] : undefined;
     const isPermanentSpell =
@@ -282,9 +282,15 @@ export function onLedgerEvent(
       !(srcObj.computed?.effective ?? srcObj.base).cardTypes.some(
         (t) => t === CardType.Instant || t === CardType.Sorcery,
       );
-    const delayedText = isPermanentSpell
+    const isDelayedSelf = String(entry.payload.abilityId ?? '').startsWith('delayed_');
+    const rawDelayedText = isPermanentSpell || isDelayedSelf
       ? ''
       : String(entry.payload.oracleText ?? entry.payload.delayedText ?? '');
+    const zeroUpToTargets =
+      /\bup to (?:one|two|three|\d+)\b/i.test(rawDelayedText) &&
+      entry.targetSelection !== undefined &&
+      entry.targetSelection.targetIds.length === 0;
+    const delayedText = zeroUpToTargets ? '' : rawDelayedText;
     const m = DELAYED_STEP_RE.exec(delayedText);
     const sourceId = String(entry.payload.sourceId ?? event?.sourceId ?? '');
     const controllerId = String(entry.payload.controllerId ?? event?.playerId ?? '');

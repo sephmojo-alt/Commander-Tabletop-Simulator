@@ -770,6 +770,22 @@ export function runAuditedGame(params: {
     cur[field] += 1;
     cardActivity[name] = cur;
   };
+  const isKeywordOnlyOracleText = (text: string): boolean => {
+    const cleaned = text
+      .replace(/\([^)]*\)/g, '')
+      .replace(/\b(?:flying|first strike|double strike|deathtouch|haste|hexproof|indestructible|lifelink|menace|reach|trample|vigilance|flash|defender|shroud|ward|prowess)\b/gi, '')
+      .replace(/[,;.\s]+/g, '');
+    return cleaned.length === 0;
+  };
+  const checkUnhandledObj = (obj: GameState['objects'][string] | undefined): void => {
+    if (!obj || obj.isToken) return;
+    const text = obj.base.oracleText?.trim();
+    if (!text || isKeywordOnlyOracleText(text)) return;
+    if (obj.base.abilities.length === 0) {
+      bumpCard(obj.base.name, 'unhandledClause');
+      unhandledClausesSet.add(`${obj.base.name}: ${text.slice(0, 80)}`);
+    }
+  };
   for (const entry of ledger.getEntries()) {
     const ev = entry.event;
     if (!ev) continue;
@@ -777,24 +793,21 @@ export function runAuditedGame(params: {
     if (ev.type === EventType.CardDrawn && ev.objectId) {
       bumpCard(snap.objects[ev.objectId]?.base.name, 'drawn');
     } else if (ev.type === EventType.SpellCast && ev.objectId) {
-      bumpCard(snap.objects[ev.objectId]?.base.name, 'cast');
+      const obj = snap.objects[ev.objectId];
+      bumpCard(obj?.base.name, 'cast');
+      checkUnhandledObj(obj);
+    } else if (ev.type === EventType.EntersBattlefield && ev.objectId) {
+      checkUnhandledObj(snap.objects[ev.objectId]);
     } else if (ev.type === EventType.TriggerPutOnStack && ev.sourceId) {
       bumpCard(snap.objects[ev.sourceId]?.base.name, 'triggered');
     } else if (ev.type === EventType.StackItemResolved) {
+      const obj = ev.sourceId ? snap.objects[ev.sourceId] : undefined;
       const name =
         typeof ev.details?.sourceName === 'string'
           ? ev.details.sourceName
-          : ev.sourceId
-            ? snap.objects[ev.sourceId]?.base.name
-            : undefined;
+          : obj?.base.name;
       bumpCard(name, 'resolved');
-    } else if (ev.type === EventType.TriggerQueued && ev.sourceId) {
-      const obj = snap.objects[ev.sourceId];
-      const text = obj?.base.oracleText?.trim();
-      if (obj && text && obj.base.abilities.length === 0) {
-        bumpCard(obj.base.name, 'unhandledClause');
-        unhandledClausesSet.add(`${obj.base.name}: ${text.slice(0, 80)}`);
-      }
+      checkUnhandledObj(obj);
     }
   }
 

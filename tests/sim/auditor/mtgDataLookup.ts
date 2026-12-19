@@ -12,12 +12,33 @@ import * as zlib from 'node:zlib';
 
 const CACHE_DIR = path.join('tests', 'sim', '.cache');
 
+export interface CachedOracleFace {
+  readonly name?: string;
+  readonly mana_cost?: string;
+  readonly type_line?: string;
+  readonly oracle_text?: string;
+  readonly colors?: readonly string[];
+  readonly power?: string;
+  readonly toughness?: string;
+  readonly loyalty?: string;
+  readonly defense?: string;
+}
+
 export interface CachedOracleCard {
   readonly oracle_id: string;
   readonly name: string;
   readonly oracle_text?: string;
   readonly type_line?: string;
   readonly mana_cost?: string;
+  readonly cmc?: number;
+  readonly colors?: readonly string[];
+  readonly color_identity?: readonly string[];
+  readonly power?: string;
+  readonly toughness?: string;
+  readonly loyalty?: string;
+  readonly defense?: string;
+  readonly keywords?: readonly string[];
+  readonly card_faces?: readonly CachedOracleFace[];
 }
 
 export interface CachedRuling {
@@ -50,7 +71,20 @@ function ensureOracleLoaded(): void {
   for (const line of readJsonlGz(path.join(CACHE_DIR, 'oracle-cards.jsonl.gz'))) {
     try {
       const card = JSON.parse(line) as CachedOracleCard;
-      if (card.name) oracleByName.set(card.name.toLowerCase(), card);
+      // Skip non-playable Scryfall art-series cards ("Card" / "Card // Card")
+      if (card.type_line === 'Card' || card.type_line === 'Card // Card') continue;
+      if (card.name) {
+        const lowerName = card.name.toLowerCase();
+        if (!oracleByName.has(lowerName)) {
+          oracleByName.set(lowerName, card);
+        }
+      }
+      if (Array.isArray(card.card_faces) && card.card_faces[0]?.name) {
+        const frontKey = card.card_faces[0].name.toLowerCase();
+        if (!oracleByName.has(frontKey)) {
+          oracleByName.set(frontKey, card);
+        }
+      }
       if (card.oracle_id) oracleById.set(card.oracle_id, card);
     } catch {
       // skip malformed line
