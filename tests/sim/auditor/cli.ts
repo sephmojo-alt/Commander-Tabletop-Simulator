@@ -386,12 +386,76 @@ export function buildAuditorDecks(format: AuditFormatMode): readonly PlayerDeckI
     ];
   }
 
+  if (format === 'pioneer') {
+    const makePioneerDeck = (
+      id: PlayerId,
+      name: string,
+      threat: CardCharacteristics,
+    ): PlayerDeckInput => {
+      const lib: DeckCardEntry[] = [];
+      for (let i = 0; i < 24; i += 1) lib.push({ cardDefId: `${id}_plains_${i}`, base: plains });
+      for (let i = 0; i < 12; i += 1) lib.push({ cardDefId: `${id}_scout_${i}`, base: scout });
+      for (let i = 0; i < 10; i += 1) lib.push({ cardDefId: `${id}_bear_${i}`, base: bear });
+      for (let i = 0; i < 8; i += 1) lib.push({ cardDefId: `${id}_threat_${i}`, base: threat });
+      for (let i = 0; i < 6; i += 1) lib.push({ cardDefId: `${id}_spark_${i}`, base: spark });
+      const sb: DeckCardEntry[] = Array.from({ length: 15 }, (_, i) => ({
+        cardDefId: `${id}_sb_${i}`,
+        base: makeCreature(`Pioneer Sideboard ${i}`, '{1}{W}', Color.White, 2, 2, []),
+      }));
+      return { playerId: id, name, commanders: [], library: lib, sideboard: sb };
+    };
+
+    return [
+      makePioneerDeck('p1', 'Pioneer Mono-White Humans', flyer),
+      makePioneerDeck(
+        'p2',
+        'Pioneer Boros Convoke',
+        makeCreature('Venerated Loxodon', '{4}{W}', Color.White, 4, 4, [Keyword.Vigilance]),
+      ),
+      makePioneerDeck(
+        'p3',
+        'Pioneer Azorius Spirits',
+        makeCreature('Spell Queller', '{1}{W}', Color.White, 2, 3, [Keyword.Flying, Keyword.Flash]),
+      ),
+    ];
+  }
+
+  if (format === 'legacy') {
+    const makeLegacyDeck = (
+      id: PlayerId,
+      name: string,
+      threat: CardCharacteristics,
+    ): PlayerDeckInput => {
+      const lib: DeckCardEntry[] = [];
+      for (let i = 0; i < 22; i += 1) lib.push({ cardDefId: `${id}_plains_${i}`, base: plains });
+      for (let i = 0; i < 2; i += 1) lib.push({ cardDefId: `${id}_arbor_${i}`, base: dryadArbor });
+      for (let i = 0; i < 12; i += 1) lib.push({ cardDefId: `${id}_scout_${i}`, base: scout });
+      for (let i = 0; i < 10; i += 1) lib.push({ cardDefId: `${id}_bear_${i}`, base: bear });
+      for (let i = 0; i < 8; i += 1) lib.push({ cardDefId: `${id}_threat_${i}`, base: threat });
+      for (let i = 0; i < 6; i += 1) lib.push({ cardDefId: `${id}_spark_${i}`, base: spark });
+      const sb: DeckCardEntry[] = Array.from({ length: 15 }, (_, i) => ({
+        cardDefId: `${id}_sb_${i}`,
+        base: makeCreature(`Legacy Sideboard ${i}`, '{1}{W}', Color.White, 2, 2, []),
+      }));
+      return { playerId: id, name, commanders: [], library: lib, sideboard: sb };
+    };
+
+    return [
+      makeLegacyDeck('p1', 'Legacy Death & Taxes', phelia),
+      makeLegacyDeck(
+        'p2',
+        'Legacy White Stompy',
+        makeCreature('Solitude', '{3}{W}{W}', Color.White, 3, 2, [Keyword.Flash, Keyword.Lifelink]),
+      ),
+    ];
+  }
+
   if (format === 'modern' || format === '60card') {
     return [make60Deck('p1', 'Boros Energy P1'), make60Deck('p2', 'Boros Energy P2')];
   }
 
   throw new Error(
-    `No decks registered for format "${format}". Valid formats with decks: commander, standard, modern, 60card.`,
+    `No decks registered for format "${format}". Valid formats with decks: commander, standard, modern, pioneer, legacy, 60card.`,
   );
 }
 
