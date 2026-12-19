@@ -1,3 +1,6 @@
 
 tests/sim/.cache/
 tests/sim/.logs/
+.aider*
+
+node_modules/
