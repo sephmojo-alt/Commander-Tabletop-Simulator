@@ -56,7 +56,33 @@ import {
   groupViolations,
   saveAuditFailureDump,
   type AuditBatchSummary,
+  type DeckCoverageEntry,
 } from './report';
+
+export function normalizeAuditFormat(raw: string): AuditFormatMode | null {
+  const val = raw.trim().toLowerCase();
+  if (
+    val === 'commander' ||
+    val === 'edh4' ||
+    val === 'cali' ||
+    val === 'commander_4p' ||
+    val === 'commander_2p'
+  ) {
+    return 'commander';
+  }
+  if (
+    val === '60card' ||
+    val === 'duel60' ||
+    val === 'standard' ||
+    val === 'standard_2p' ||
+    val === 'modern' ||
+    val === 'pioneer' ||
+    val === 'legacy'
+  ) {
+    return '60card';
+  }
+  return null;
+}
 
 export interface ParsedAuditorCliArgs {
   readonly format: AuditFormatMode;
@@ -92,8 +118,8 @@ export function parseAuditorCliArgs(argv: readonly string[]): ParsedAuditorCliAr
     if (arg === '--report') {
       reportOnly = true;
     } else if (arg.startsWith('--format=')) {
-      const val = arg.slice('--format='.length);
-      if (val === 'commander' || val === '60card') format = val;
+      const normalized = normalizeAuditFormat(arg.slice('--format='.length));
+      if (normalized !== null) format = normalized;
     } else if (arg.startsWith('--games=')) {
       const n = Number.parseInt(arg.slice('--games='.length), 10);
       if (Number.isInteger(n) && n > 0) games = n;
@@ -347,6 +373,49 @@ function getActingPlayerId(state: GameState): PlayerId | null {
   return state.priorityPlayerId;
 }
 
+function cloneDeckForSeat(deck: PlayerDeckInput, seatId: PlayerId): PlayerDeckInput {
+  return {
+    ...deck,
+    playerId: seatId,
+  };
+}
+
+/**
+ * Builds a deterministic round-robin matchup schedule across all registered decks
+ * so every deck gets balanced representation across `--games`.
+ */
+export function buildRoundRobinMatchupSchedule(
+  decks: readonly PlayerDeckInput[],
+  playersPerGame: 2 | 4,
+): readonly (readonly PlayerDeckInput[])[] {
+  if (decks.length === 0) return [];
+  if (playersPerGame === 2) {
+    if (decks.length === 1) {
+      const d = decks[0]!;
+      return [[cloneDeckForSeat(d, 'p1'), cloneDeckForSeat(d, 'p2')]];
+    }
+    const pairs: (readonly PlayerDeckInput[])[] = [];
+    for (let i = 0; i < decks.length; i += 1) {
+      for (let j = 0; j < decks.length; j += 1) {
+        if (i === j) continue;
+        pairs.push([cloneDeckForSeat(decks[i]!, 'p1'), cloneDeckForSeat(decks[j]!, 'p2')]);
+      }
+    }
+    return pairs;
+  }
+
+  // 4-player pods: rotate seatings deterministically so every deck appears in every seat evenly
+  const seatIds: readonly PlayerId[] = ['p1', 'p2', 'p3', 'p4'];
+  const pods: (readonly PlayerDeckInput[])[] = [];
+  for (let offset = 0; offset < decks.length; offset += 1) {
+    const pod = seatIds.map((seatId, seatIdx) =>
+      cloneDeckForSeat(decks[(offset + seatIdx) % decks.length]!, seatId),
+    );
+    pods.push(pod);
+  }
+  return pods;
+}
+
 export function runAuditedGame(params: {
   readonly format: AuditFormatMode;
   readonly seed: number;
@@ -356,8 +425,9 @@ export function runAuditedGame(params: {
   readonly contracts: CardContractsCache;
   readonly reportOnly: boolean;
   readonly failureOutputDir: string;
+  readonly decks?: readonly PlayerDeckInput[];
 }): AuditedGameResult {
-  const decks = buildAuditorDecks(params.format);
+  const decks = params.decks ?? buildAuditorDecks(params.format);
   const configOverrides = getEngineConfigOverridesForFormat(
     params.format === 'commander' ? 'EDH4' : 'DUEL60',
   );
@@ -462,6 +532,20 @@ export function runAuditedGame(params: {
 
 export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
   const contracts = loadCardContracts();
+  const registeredDecks = buildAuditorDecks(args.format);
+  const playersPerGame: 2 | 4 = args.format === 'commander' ? 4 : 2;
+  const schedule = buildRoundRobinMatchupSchedule(registeredDecks, playersPerGame);
+
+  const coverageWarning =
+    args.seed === undefined && args.games < registeredDecks.length
+      ? `Warning: --games=${args.games} is smaller than ${registeredDecks.length} registered decks; not all decks will be covered in this run.`
+      : undefined;
+
+  const coverageMap = new Map<string, { gamesPlayed: number; violationsFound: number }>();
+  for (const d of registeredDecks) {
+    coverageMap.set(d.name, { gamesPlayed: 0, violationsFound: 0 });
+  }
+
   const seeds =
     args.seed !== undefined
       ? [args.seed]
@@ -471,7 +555,9 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
   const dumpPaths: string[] = [];
   let cleanGames = 0;
 
-  for (const seed of seeds) {
+  for (let i = 0; i < seeds.length; i += 1) {
+    const seed = seeds[i]!;
+    const matchupDecks = schedule.length > 0 ? schedule[i % schedule.length] : undefined;
     const res = runAuditedGame({
       format: args.format,
       seed,
@@ -481,7 +567,17 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
       contracts,
       reportOnly: args.reportOnly,
       failureOutputDir: args.failureOutputDir,
+      ...(matchupDecks !== undefined ? { decks: matchupDecks } : {}),
     });
+
+    if (matchupDecks) {
+      for (const deck of matchupDecks) {
+        const cur = coverageMap.get(deck.name) ?? { gamesPlayed: 0, violationsFound: 0 };
+        cur.gamesPlayed += 1;
+        cur.violationsFound += res.violations.length;
+        coverageMap.set(deck.name, cur);
+      }
+    }
 
     if (res.violations.length === 0) {
       cleanGames += 1;
@@ -490,6 +586,12 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
       if (res.dumpPath) dumpPaths.push(res.dumpPath);
     }
   }
+
+  const deckCoverage: DeckCoverageEntry[] = [...coverageMap.entries()].map(([deckName, stats]) => ({
+    deckName,
+    gamesPlayed: stats.gamesPlayed,
+    violationsFound: stats.violationsFound,
+  }));
 
   return {
     format: args.format,
@@ -500,6 +602,8 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
     totalViolations: allViolations.length,
     grouped: groupViolations(allViolations),
     dumpPaths,
+    deckCoverage,
+    ...(coverageWarning !== undefined ? { coverageWarning } : {}),
   };
 }
 

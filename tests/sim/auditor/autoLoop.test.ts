@@ -11,6 +11,7 @@ import {
   DEFAULT_AGY_COMPLEX_MODEL,
   DEFAULT_AGY_SIMPLE_MODEL,
   DEFAULT_GENERATE_OLLAMA_URL,
+  formatAutoLoopSummaryTable,
   formatTailLines,
   parseAutoLoopCliArgs,
   resolveAgyBinary,
@@ -21,6 +22,7 @@ import {
   sortEscalationBugs,
   type AutoLoopDeps,
 } from './autoLoop';
+import { buildAuditorDecks, buildRoundRobinMatchupSchedule, normalizeAuditFormat } from './cli';
 import type { AuditViolation } from './checks';
 import { groupViolations } from './report';
 
@@ -569,5 +571,39 @@ describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
     expect(stdoutLog).not.toContain('out-line-3\n');
     expect(stdoutLog).toContain('out-line-4');
     expect(stdoutLog).toContain('out-line-18');
+  });
+
+  it('supports format aliases like --format=modern, round-robin matchup scheduling, and Deck Coverage table', () => {
+    expect(normalizeAuditFormat('modern')).toBe('60card');
+    expect(normalizeAuditFormat('edh4')).toBe('commander');
+    expect(parseAutoLoopCliArgs(['--format=modern', '--games=20']).format).toBe('60card');
+
+    const decks60 = buildAuditorDecks('60card');
+    const schedule2p = buildRoundRobinMatchupSchedule(decks60, 2);
+    expect(schedule2p).toHaveLength(2);
+    expect(schedule2p[0]?.[0]?.name).not.toBe(schedule2p[0]?.[1]?.name);
+    expect(schedule2p[1]?.[0]?.name).toBe(decks60[1]?.name);
+    expect(schedule2p[1]?.[1]?.name).toBe(decks60[0]?.name);
+
+    const table = formatAutoLoopSummaryTable({
+      format: '60card',
+      check: 'all',
+      gamesRun: 20,
+      cleanGames: 20,
+      uniqueBugsFound: 0,
+      totalViolations: 0,
+      autoFixed: 0,
+      escalated: 0,
+      skippedAlreadyEscalated: 0,
+      regressionsDetected: 0,
+      outcomes: [],
+      deckCoverage: [
+        { deckName: 'Boros Energy P1', gamesPlayed: 20, violationsFound: 0 },
+        { deckName: 'Boros Energy P2', gamesPlayed: 20, violationsFound: 0 },
+      ],
+    });
+    expect(table).toContain('=== DECK COVERAGE ===');
+    expect(table).toContain('Boros Energy P1 | 20    | 0');
+    expect(table).toContain('Boros Energy P2 | 20    | 0');
   });
 });

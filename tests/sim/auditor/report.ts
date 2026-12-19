@@ -49,6 +49,12 @@ export interface AuditFailureDump {
   };
 }
 
+export interface DeckCoverageEntry {
+  readonly deckName: string;
+  readonly gamesPlayed: number;
+  readonly violationsFound: number;
+}
+
 export interface AuditBatchSummary {
   readonly format: AuditFormatMode;
   readonly check: AuditCheckSelection;
@@ -58,6 +64,8 @@ export interface AuditBatchSummary {
   readonly totalViolations: number;
   readonly grouped: readonly GroupedAuditViolation[];
   readonly dumpPaths: readonly string[];
+  readonly deckCoverage?: readonly DeckCoverageEntry[];
+  readonly coverageWarning?: string;
 }
 
 export function violationSignature(v: AuditViolation): string {

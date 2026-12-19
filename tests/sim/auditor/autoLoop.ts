@@ -38,12 +38,17 @@ import {
   type AuditFormatMode,
 } from './checks';
 import {
+  normalizeAuditFormat,
   runAuditedGame,
   runAuditorBatch,
   type AuditedGameResult,
   type ParsedAuditorCliArgs,
 } from './cli';
-import type { AuditBatchSummary, GroupedAuditViolation } from './report';
+import type {
+  AuditBatchSummary,
+  DeckCoverageEntry,
+  GroupedAuditViolation,
+} from './report';
 
 export const DEFAULT_GENERATE_OLLAMA_URL = 'http://127.0.0.1:11434/api/generate';
 export const DEFAULT_AGY_COMPLEX_MODEL = 'gemini-4-neon-high';
@@ -154,6 +159,7 @@ export interface AutoLoopSummary {
   readonly skippedAlreadyEscalated: number;
   readonly regressionsDetected: number;
   readonly outcomes: readonly UniqueBugFixOutcome[];
+  readonly deckCoverage?: readonly DeckCoverageEntry[];
 }
 
 export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArgs {
@@ -193,8 +199,8 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
       const n = Number.parseInt(arg.slice('--max-escalations='.length), 10);
       if (Number.isInteger(n) && n > 0) maxEscalations = n;
     } else if (arg.startsWith('--format=')) {
-      const val = arg.slice('--format='.length);
-      if (val === 'commander' || val === '60card') format = val;
+      const normalized = normalizeAuditFormat(arg.slice('--format='.length));
+      if (normalized !== null) format = normalized;
     } else if (arg.startsWith('--games=')) {
       const n = Number.parseInt(arg.slice('--games='.length), 10);
       if (Number.isInteger(n) && n > 0) games = n;
@@ -599,6 +605,21 @@ export function formatAutoLoopSummaryTable(summary: AutoLoopSummary): string {
       );
     }
   }
+
+  if (summary.deckCoverage && summary.deckCoverage.length > 0) {
+    lines.push('=== DECK COVERAGE ===');
+    const nameWidth = Math.max(
+      4,
+      ...summary.deckCoverage.map((d) => d.deckName.length),
+    );
+    lines.push(`${'Deck'.padEnd(nameWidth)} | Games | Violations`);
+    lines.push(`${'-'.repeat(nameWidth)}-|-------|-----------`);
+    for (const d of summary.deckCoverage) {
+      lines.push(
+        `${d.deckName.padEnd(nameWidth)} | ${String(d.gamesPlayed).padEnd(5)} | ${d.violationsFound}`,
+      );
+    }
+  }
   return lines.join('\n');
 }
 
@@ -669,6 +690,10 @@ export async function runAuditAutoLoop(
     failureOutputDir: args.failureOutputDir,
   });
 
+  if (batch.coverageWarning) {
+    deps.log(`[AUDIT:AUTO] ${batch.coverageWarning}`);
+  }
+
   if (batch.grouped.length === 0) {
     const cleanSummary: AutoLoopSummary = {
       format: args.format,
@@ -682,6 +707,7 @@ export async function runAuditAutoLoop(
       skippedAlreadyEscalated: 0,
       regressionsDetected: 0,
       outcomes: [],
+      ...(batch.deckCoverage !== undefined ? { deckCoverage: batch.deckCoverage } : {}),
     };
     deps.log(formatAutoLoopSummaryTable(cleanSummary));
     return cleanSummary;
@@ -1177,6 +1203,7 @@ export async function runAuditAutoLoop(
     skippedAlreadyEscalated,
     regressionsDetected,
     outcomes,
+    ...(batch.deckCoverage !== undefined ? { deckCoverage: batch.deckCoverage } : {}),
   };
   deps.log(formatAutoLoopSummaryTable(finalSummary));
   return finalSummary;
