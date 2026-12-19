@@ -12,8 +12,13 @@
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  createBloodMoon,
+  createGalvanicDischarge,
   createGuideOfSouls,
+  createOcelotPride,
   createPheliaExuberantShepherd,
+  createRestInPeace,
+  createWinotaJoinerOfForces,
 } from '../../../src/data/cardPrimitives';
 import { applyAiSideboardToSession } from '../../../src/engine/ai/sideboard';
 import { getEngineConfigOverridesForFormat } from '../../../src/data/formats';
@@ -417,17 +422,29 @@ export function buildAuditorDecks(format: AuditFormatMode): readonly PlayerDeckI
     ];
   }
 
-  // 60-card + 15-card sideboard format
+  // 60-card + 15-card sideboard format (Boros Energy Modern pool with Ocelot Pride, Rest in Peace, Blood Moon, Winota, Galvanic Discharge)
+  const mountain = makeBasicLand('Mountain', Color.Red, ManaType.Red);
+  const ocelotPride = createOcelotPride();
+  const restInPeace = createRestInPeace();
+  const winota = createWinotaJoinerOfForces();
+  const bloodMoon = createBloodMoon();
+  const galvanicDischarge = createGalvanicDischarge();
+
   const make60Deck = (id: PlayerId, name: string): PlayerDeckInput => {
     const lib: DeckCardEntry[] = [];
-    for (let i = 0; i < 22; i += 1) lib.push({ cardDefId: `${id}_plains_${i}`, base: plains });
+    for (let i = 0; i < 14; i += 1) lib.push({ cardDefId: `${id}_plains_${i}`, base: plains });
+    for (let i = 0; i < 8; i += 1) lib.push({ cardDefId: `${id}_mountain_${i}`, base: mountain });
     for (let i = 0; i < 2; i += 1) lib.push({ cardDefId: `${id}_arbor_${i}`, base: dryadArbor });
     for (let i = 0; i < 4; i += 1) lib.push({ cardDefId: `${id}_guide_${i}`, base: guide });
     for (let i = 0; i < 4; i += 1) lib.push({ cardDefId: `${id}_phelia_${i}`, base: phelia });
-    for (let i = 0; i < 10; i += 1) lib.push({ cardDefId: `${id}_scout_${i}`, base: scout });
-    for (let i = 0; i < 8; i += 1) lib.push({ cardDefId: `${id}_bear_${i}`, base: bear });
-    for (let i = 0; i < 6; i += 1) lib.push({ cardDefId: `${id}_flyer_${i}`, base: flyer });
-    for (let i = 0; i < 4; i += 1) lib.push({ cardDefId: `${id}_spark_${i}`, base: spark });
+    for (let i = 0; i < 4; i += 1) lib.push({ cardDefId: `${id}_ocelot_${i}`, base: ocelotPride });
+    for (let i = 0; i < 4; i += 1) lib.push({ cardDefId: `${id}_galvanic_${i}`, base: galvanicDischarge });
+    for (let i = 0; i < 6; i += 1) lib.push({ cardDefId: `${id}_scout_${i}`, base: scout });
+    for (let i = 0; i < 4; i += 1) lib.push({ cardDefId: `${id}_bear_${i}`, base: bear });
+    for (let i = 0; i < 4; i += 1) lib.push({ cardDefId: `${id}_flyer_${i}`, base: flyer });
+    for (let i = 0; i < 2; i += 1) lib.push({ cardDefId: `${id}_rip_${i}`, base: restInPeace });
+    for (let i = 0; i < 2; i += 1) lib.push({ cardDefId: `${id}_bm_${i}`, base: bloodMoon });
+    for (let i = 0; i < 2; i += 1) lib.push({ cardDefId: `${id}_winota_${i}`, base: winota });
 
     const sb: DeckCardEntry[] = [];
     for (let i = 0; i < 15; i += 1) {

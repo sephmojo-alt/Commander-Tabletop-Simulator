@@ -1,0 +1,4116 @@
+{
+  "seed": 12,
+  "format": "60card",
+  "check": "all",
+  "turnsPlayed": 11,
+  "actionsExecuted": 371,
+  "violationCount": 20,
+  "groupedViolations": [
+    {
+      "signature": "triggers :: Ocelot Pride (MISSED_TRIGGER) :: MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "count": 20,
+      "sampleSeed": 12,
+      "sampleSeq": 600,
+      "sampleTurn": 4,
+      "sampleStep": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    }
+  ],
+  "violations": [
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 600,
+      "turn": 4,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 600,
+      "turn": 4,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 1061,
+      "turn": 6,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 1061,
+      "turn": 6,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 600,
+      "turn": 4,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 600,
+      "turn": 4,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 1061,
+      "turn": 6,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 1061,
+      "turn": 6,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 600,
+      "turn": 4,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 600,
+      "turn": 4,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 1061,
+      "turn": 6,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 1061,
+      "turn": 6,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 600,
+      "turn": 4,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 600,
+      "turn": 4,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 1061,
+      "turn": 6,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 1061,
+      "turn": 6,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 600,
+      "turn": 4,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 600,
+      "turn": 4,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 1061,
+      "turn": 6,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    },
+    {
+      "checkName": "triggers",
+      "cardNameOrRule": "Ocelot Pride (MISSED_TRIGGER)",
+      "summary": "MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
+      "seed": 12,
+      "seq": 1061,
+      "turn": 6,
+      "step": "END_STEP",
+      "expected": "trigger on stack",
+      "actual": "MISSED_TRIGGER"
+    }
+  ],
+  "ledgerTail": [
+    {
+      "seq": 1904,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1465,
+      "kind": "ACTION",
+      "summary": "p1 -> CAST_SPELL",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "CAST_SPELL"
+      },
+      "action": {
+        "type": "CAST_SPELL",
+        "playerId": "p1",
+        "objectId": "obj_167",
+        "fromZone": "HAND"
+      }
+    },
+    {
+      "seq": 1905,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1466,
+      "kind": "EVENT",
+      "summary": "MANA_SPENT",
+      "payload": {},
+      "event": {
+        "id": "evt_1214",
+        "timestamp": 1466,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "MANA_SPENT",
+        "playerId": "p1",
+        "sourceId": "obj_167",
+        "amount": 1
+      }
+    },
+    {
+      "seq": 1906,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1468,
+      "kind": "EVENT",
+      "summary": "ZONE_CHANGED obj_168: HAND -> STACK",
+      "payload": {
+        "previousObjectId": "obj_167",
+        "cardInstanceKey": "card_p1_41"
+      },
+      "event": {
+        "id": "evt_1215",
+        "timestamp": 1468,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "ZONE_CHANGED",
+        "playerId": "p1",
+        "objectId": "obj_168",
+        "fromZone": "HAND",
+        "toZone": "STACK",
+        "details": {
+          "previousObjectId": "obj_167",
+          "cardInstanceKey": "card_p1_41"
+        }
+      },
+      "zoneChange": {
+        "objectId": "obj_168",
+        "previousObjectId": "obj_167",
+        "fromZone": "HAND",
+        "toZone": "STACK",
+        "ownerId": "p1"
+      }
+    },
+    {
+      "seq": 1907,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1470,
+      "kind": "EVENT",
+      "summary": "SPELL_CAST",
+      "payload": {},
+      "event": {
+        "id": "evt_1216",
+        "timestamp": 1470,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "SPELL_CAST",
+        "playerId": "p1",
+        "objectId": "obj_168",
+        "stackItemId": "stk_39",
+        "fromZone": "HAND",
+        "toZone": "STACK"
+      }
+    },
+    {
+      "seq": 1908,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1471,
+      "kind": "STACK_PUSH",
+      "summary": "STACK_ITEM_PUSHED Swift Scout",
+      "payload": {
+        "stackItemKind": "SPELL",
+        "controllerId": "p1"
+      },
+      "event": {
+        "id": "evt_1217",
+        "timestamp": 1471,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "STACK_ITEM_PUSHED",
+        "playerId": "p1",
+        "objectId": "obj_168",
+        "stackItemId": "stk_39"
+      },
+      "targetSelection": {
+        "sourceId": "obj_168",
+        "sourceName": "Swift Scout",
+        "stackItemId": "stk_39",
+        "controllerId": "p1",
+        "targetIds": [],
+        "targetKinds": []
+      }
+    },
+    {
+      "seq": 1909,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1472,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1218",
+        "timestamp": 1472,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1910,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1472,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1911,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1472,
+      "kind": "ACTION",
+      "summary": "p1 -> ACTIVATE_MANA_ABILITY",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "ACTIVATE_MANA_ABILITY"
+      },
+      "action": {
+        "type": "ACTIVATE_MANA_ABILITY",
+        "playerId": "p1",
+        "sourceId": "obj_133",
+        "abilityId": "tap_w"
+      }
+    },
+    {
+      "seq": 1912,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1473,
+      "kind": "EVENT",
+      "summary": "PERMANENT_TAPPED",
+      "payload": {},
+      "event": {
+        "id": "evt_1219",
+        "timestamp": 1473,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PERMANENT_TAPPED",
+        "playerId": "p1",
+        "objectId": "obj_133"
+      }
+    },
+    {
+      "seq": 1913,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1474,
+      "kind": "EVENT",
+      "summary": "MANA_ABILITY_ACTIVATED",
+      "payload": {
+        "abilityId": "tap_w"
+      },
+      "event": {
+        "id": "evt_1220",
+        "timestamp": 1474,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "MANA_ABILITY_ACTIVATED",
+        "playerId": "p1",
+        "sourceId": "obj_133",
+        "details": {
+          "abilityId": "tap_w"
+        }
+      }
+    },
+    {
+      "seq": 1914,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1475,
+      "kind": "EVENT",
+      "summary": "MANA_ADDED",
+      "payload": {
+        "mana": {
+          "W": 1
+        }
+      },
+      "event": {
+        "id": "evt_1221",
+        "timestamp": 1475,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "MANA_ADDED",
+        "playerId": "p1",
+        "sourceId": "obj_133",
+        "details": {
+          "mana": {
+            "W": 1
+          }
+        }
+      }
+    },
+    {
+      "seq": 1915,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1476,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1222",
+        "timestamp": 1476,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1916,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1476,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1917,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1476,
+      "kind": "ACTION",
+      "summary": "p1 -> ACTIVATE_MANA_ABILITY",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "ACTIVATE_MANA_ABILITY"
+      },
+      "action": {
+        "type": "ACTIVATE_MANA_ABILITY",
+        "playerId": "p1",
+        "sourceId": "obj_153",
+        "abilityId": "tap_w"
+      }
+    },
+    {
+      "seq": 1918,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1477,
+      "kind": "EVENT",
+      "summary": "PERMANENT_TAPPED",
+      "payload": {},
+      "event": {
+        "id": "evt_1223",
+        "timestamp": 1477,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PERMANENT_TAPPED",
+        "playerId": "p1",
+        "objectId": "obj_153"
+      }
+    },
+    {
+      "seq": 1919,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1478,
+      "kind": "EVENT",
+      "summary": "MANA_ABILITY_ACTIVATED",
+      "payload": {
+        "abilityId": "tap_w"
+      },
+      "event": {
+        "id": "evt_1224",
+        "timestamp": 1478,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "MANA_ABILITY_ACTIVATED",
+        "playerId": "p1",
+        "sourceId": "obj_153",
+        "details": {
+          "abilityId": "tap_w"
+        }
+      }
+    },
+    {
+      "seq": 1920,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1479,
+      "kind": "EVENT",
+      "summary": "MANA_ADDED",
+      "payload": {
+        "mana": {
+          "W": 1
+        }
+      },
+      "event": {
+        "id": "evt_1225",
+        "timestamp": 1479,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "MANA_ADDED",
+        "playerId": "p1",
+        "sourceId": "obj_153",
+        "details": {
+          "mana": {
+            "W": 1
+          }
+        }
+      }
+    },
+    {
+      "seq": 1921,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1480,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1226",
+        "timestamp": 1480,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1922,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1480,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1923,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1480,
+      "kind": "ACTION",
+      "summary": "p1 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1924,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1481,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1227",
+        "timestamp": 1481,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1925,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1482,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1228",
+        "timestamp": 1482,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 1926,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1482,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1927,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1482,
+      "kind": "ACTION",
+      "summary": "p2 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p2",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 1928,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1483,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1229",
+        "timestamp": 1483,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 1929,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1485,
+      "kind": "EVENT",
+      "summary": "ZONE_CHANGED obj_169: STACK -> BATTLEFIELD",
+      "payload": {
+        "previousObjectId": "obj_168",
+        "cardInstanceKey": "card_p1_41"
+      },
+      "event": {
+        "id": "evt_1230",
+        "timestamp": 1485,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "ZONE_CHANGED",
+        "playerId": "p1",
+        "objectId": "obj_169",
+        "fromZone": "STACK",
+        "toZone": "BATTLEFIELD",
+        "details": {
+          "previousObjectId": "obj_168",
+          "cardInstanceKey": "card_p1_41"
+        }
+      },
+      "zoneChange": {
+        "objectId": "obj_169",
+        "previousObjectId": "obj_168",
+        "fromZone": "STACK",
+        "toZone": "BATTLEFIELD",
+        "ownerId": "p1"
+      }
+    },
+    {
+      "seq": 1930,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1486,
+      "kind": "EVENT",
+      "summary": "ENTERS_BATTLEFIELD",
+      "payload": {},
+      "event": {
+        "id": "evt_1231",
+        "timestamp": 1486,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "ENTERS_BATTLEFIELD",
+        "playerId": "p1",
+        "objectId": "obj_169",
+        "fromZone": "STACK",
+        "toZone": "BATTLEFIELD"
+      }
+    },
+    {
+      "seq": 1931,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1487,
+      "kind": "STACK_RESOLVE",
+      "summary": "STACK_ITEM_RESOLVED stackItem=stk_39",
+      "payload": {},
+      "event": {
+        "id": "evt_1232",
+        "timestamp": 1487,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "STACK_ITEM_RESOLVED",
+        "playerId": "p1",
+        "sourceId": "obj_168",
+        "stackItemId": "stk_39"
+      }
+    },
+    {
+      "seq": 1932,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1489,
+      "kind": "TRIGGER_QUEUE",
+      "summary": "TRIGGER_QUEUED source=obj_127 ability=guide_etb_energy",
+      "payload": {
+        "triggerId": "trg_28",
+        "abilityId": "guide_etb_energy",
+        "triggerEventId": "evt_1231"
+      },
+      "event": {
+        "id": "evt_1233",
+        "timestamp": 1489,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "TRIGGER_QUEUED",
+        "playerId": "p1",
+        "sourceId": "obj_127",
+        "details": {
+          "triggerId": "trg_28",
+          "abilityId": "guide_etb_energy",
+          "triggerEventId": "evt_1231"
+        }
+      }
+    },
+    {
+      "seq": 1933,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1491,
+      "kind": "TRIGGER_QUEUE",
+      "summary": "TRIGGER_QUEUED source=obj_135 ability=guide_etb_energy",
+      "payload": {
+        "triggerId": "trg_29",
+        "abilityId": "guide_etb_energy",
+        "triggerEventId": "evt_1231"
+      },
+      "event": {
+        "id": "evt_1234",
+        "timestamp": 1491,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "TRIGGER_QUEUED",
+        "playerId": "p1",
+        "sourceId": "obj_135",
+        "details": {
+          "triggerId": "trg_29",
+          "abilityId": "guide_etb_energy",
+          "triggerEventId": "evt_1231"
+        }
+      }
+    },
+    {
+      "seq": 1934,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1491,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1935,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1491,
+      "kind": "ACTION",
+      "summary": "p1 -> ORDER_TRIGGERS",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "ORDER_TRIGGERS"
+      },
+      "action": {
+        "type": "ORDER_TRIGGERS",
+        "playerId": "p1",
+        "orderedChoices": [
+          {
+            "triggerId": "trg_28"
+          },
+          {
+            "triggerId": "trg_29"
+          }
+        ]
+      }
+    },
+    {
+      "seq": 1936,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1493,
+      "kind": "STACK_PUSH",
+      "summary": "TRIGGER_PUT_ON_STACK Guide of Souls trigger",
+      "payload": {
+        "triggerId": "trg_28",
+        "abilityId": "guide_etb_energy",
+        "stackItemKind": "TRIGGERED_ABILITY",
+        "controllerId": "p1"
+      },
+      "event": {
+        "id": "evt_1235",
+        "timestamp": 1493,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "TRIGGER_PUT_ON_STACK",
+        "playerId": "p1",
+        "sourceId": "obj_127",
+        "stackItemId": "stk_40",
+        "details": {
+          "triggerId": "trg_28",
+          "abilityId": "guide_etb_energy"
+        }
+      },
+      "targetSelection": {
+        "sourceId": "obj_127",
+        "sourceName": "Guide of Souls",
+        "abilityId": "guide_etb_energy",
+        "stackItemId": "stk_40",
+        "controllerId": "p1",
+        "targetIds": [],
+        "targetKinds": []
+      }
+    },
+    {
+      "seq": 1937,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1495,
+      "kind": "STACK_PUSH",
+      "summary": "TRIGGER_PUT_ON_STACK Guide of Souls trigger",
+      "payload": {
+        "triggerId": "trg_29",
+        "abilityId": "guide_etb_energy",
+        "stackItemKind": "TRIGGERED_ABILITY",
+        "controllerId": "p1"
+      },
+      "event": {
+        "id": "evt_1236",
+        "timestamp": 1495,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "TRIGGER_PUT_ON_STACK",
+        "playerId": "p1",
+        "sourceId": "obj_135",
+        "stackItemId": "stk_41",
+        "details": {
+          "triggerId": "trg_29",
+          "abilityId": "guide_etb_energy"
+        }
+      },
+      "targetSelection": {
+        "sourceId": "obj_135",
+        "sourceName": "Guide of Souls",
+        "abilityId": "guide_etb_energy",
+        "stackItemId": "stk_41",
+        "controllerId": "p1",
+        "targetIds": [],
+        "targetKinds": []
+      }
+    },
+    {
+      "seq": 1938,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1496,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1237",
+        "timestamp": 1496,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1939,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1496,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1940,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1496,
+      "kind": "ACTION",
+      "summary": "p1 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1941,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1497,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1238",
+        "timestamp": 1497,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1942,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1498,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1239",
+        "timestamp": 1498,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 1943,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1498,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1944,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1498,
+      "kind": "ACTION",
+      "summary": "p2 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p2",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 1945,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1499,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1240",
+        "timestamp": 1499,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 1946,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1500,
+      "kind": "EVENT",
+      "summary": "LIFE_CHANGED",
+      "payload": {},
+      "event": {
+        "id": "evt_1241",
+        "timestamp": 1500,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "LIFE_CHANGED",
+        "playerId": "p1",
+        "sourceId": "obj_135",
+        "amount": 1
+      }
+    },
+    {
+      "seq": 1947,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1501,
+      "kind": "EVENT",
+      "summary": "COUNTER_ADDED",
+      "payload": {
+        "counterType": "ENERGY"
+      },
+      "event": {
+        "id": "evt_1242",
+        "timestamp": 1501,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "COUNTER_ADDED",
+        "playerId": "p1",
+        "sourceId": "obj_135",
+        "amount": 1,
+        "details": {
+          "counterType": "ENERGY"
+        }
+      }
+    },
+    {
+      "seq": 1948,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1502,
+      "kind": "STACK_RESOLVE",
+      "summary": "STACK_ITEM_RESOLVED stackItem=stk_41",
+      "payload": {},
+      "event": {
+        "id": "evt_1243",
+        "timestamp": 1502,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "STACK_ITEM_RESOLVED",
+        "playerId": "p1",
+        "sourceId": "obj_135",
+        "stackItemId": "stk_41"
+      }
+    },
+    {
+      "seq": 1949,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1503,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1244",
+        "timestamp": 1503,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1950,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1503,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1951,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1503,
+      "kind": "ACTION",
+      "summary": "p1 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1952,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1504,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1245",
+        "timestamp": 1504,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1953,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1505,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1246",
+        "timestamp": 1505,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 1954,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1505,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1955,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1505,
+      "kind": "ACTION",
+      "summary": "p2 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p2",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 1956,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1506,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1247",
+        "timestamp": 1506,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 1957,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1507,
+      "kind": "EVENT",
+      "summary": "LIFE_CHANGED",
+      "payload": {},
+      "event": {
+        "id": "evt_1248",
+        "timestamp": 1507,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "LIFE_CHANGED",
+        "playerId": "p1",
+        "sourceId": "obj_127",
+        "amount": 1
+      }
+    },
+    {
+      "seq": 1958,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1508,
+      "kind": "EVENT",
+      "summary": "COUNTER_ADDED",
+      "payload": {
+        "counterType": "ENERGY"
+      },
+      "event": {
+        "id": "evt_1249",
+        "timestamp": 1508,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "COUNTER_ADDED",
+        "playerId": "p1",
+        "sourceId": "obj_127",
+        "amount": 1,
+        "details": {
+          "counterType": "ENERGY"
+        }
+      }
+    },
+    {
+      "seq": 1959,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1509,
+      "kind": "STACK_RESOLVE",
+      "summary": "STACK_ITEM_RESOLVED stackItem=stk_40",
+      "payload": {},
+      "event": {
+        "id": "evt_1250",
+        "timestamp": 1509,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "STACK_ITEM_RESOLVED",
+        "playerId": "p1",
+        "sourceId": "obj_127",
+        "stackItemId": "stk_40"
+      }
+    },
+    {
+      "seq": 1960,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1510,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1251",
+        "timestamp": 1510,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1961,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1510,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1962,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1510,
+      "kind": "ACTION",
+      "summary": "p1 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1963,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1511,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1252",
+        "timestamp": 1511,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1964,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1512,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1253",
+        "timestamp": 1512,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 1965,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1512,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1966,
+      "turn": 11,
+      "phase": "PRECOMBAT_MAIN",
+      "step": "MAIN_1",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1512,
+      "kind": "ACTION",
+      "summary": "p2 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p2",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 1967,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "BEGINNING_OF_COMBAT",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1513,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1254",
+        "timestamp": 1513,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 1968,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "BEGINNING_OF_COMBAT",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1514,
+      "kind": "EVENT",
+      "summary": "MANA_EMPTIED",
+      "payload": {},
+      "event": {
+        "id": "evt_1255",
+        "timestamp": 1514,
+        "turnNumber": 11,
+        "step": "MAIN_1",
+        "type": "MANA_EMPTIED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1969,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "BEGINNING_OF_COMBAT",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1515,
+      "kind": "EVENT",
+      "summary": "PHASE_CHANGED",
+      "payload": {
+        "from": "PRECOMBAT_MAIN",
+        "to": "COMBAT"
+      },
+      "event": {
+        "id": "evt_1256",
+        "timestamp": 1515,
+        "turnNumber": 11,
+        "step": "BEGINNING_OF_COMBAT",
+        "type": "PHASE_CHANGED",
+        "playerId": "p1",
+        "details": {
+          "from": "PRECOMBAT_MAIN",
+          "to": "COMBAT"
+        }
+      }
+    },
+    {
+      "seq": 1970,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "BEGINNING_OF_COMBAT",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1516,
+      "kind": "EVENT",
+      "summary": "STEP_CHANGED",
+      "payload": {
+        "from": "MAIN_1",
+        "to": "BEGINNING_OF_COMBAT"
+      },
+      "event": {
+        "id": "evt_1257",
+        "timestamp": 1516,
+        "turnNumber": 11,
+        "step": "BEGINNING_OF_COMBAT",
+        "type": "STEP_CHANGED",
+        "playerId": "p1",
+        "details": {
+          "from": "MAIN_1",
+          "to": "BEGINNING_OF_COMBAT"
+        }
+      }
+    },
+    {
+      "seq": 1971,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "BEGINNING_OF_COMBAT",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1517,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1258",
+        "timestamp": 1517,
+        "turnNumber": 11,
+        "step": "BEGINNING_OF_COMBAT",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1972,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "BEGINNING_OF_COMBAT",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1517,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1973,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "BEGINNING_OF_COMBAT",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1517,
+      "kind": "ACTION",
+      "summary": "p1 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1974,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "BEGINNING_OF_COMBAT",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1518,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1259",
+        "timestamp": 1518,
+        "turnNumber": 11,
+        "step": "BEGINNING_OF_COMBAT",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1975,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "BEGINNING_OF_COMBAT",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1519,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1260",
+        "timestamp": 1519,
+        "turnNumber": 11,
+        "step": "BEGINNING_OF_COMBAT",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 1976,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "BEGINNING_OF_COMBAT",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1519,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1977,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "BEGINNING_OF_COMBAT",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1519,
+      "kind": "ACTION",
+      "summary": "p2 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p2",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 1978,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1520,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1261",
+        "timestamp": 1520,
+        "turnNumber": 11,
+        "step": "BEGINNING_OF_COMBAT",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 1979,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1521,
+      "kind": "EVENT",
+      "summary": "STEP_CHANGED",
+      "payload": {
+        "from": "BEGINNING_OF_COMBAT",
+        "to": "DECLARE_ATTACKERS"
+      },
+      "event": {
+        "id": "evt_1262",
+        "timestamp": 1521,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "STEP_CHANGED",
+        "playerId": "p1",
+        "details": {
+          "from": "BEGINNING_OF_COMBAT",
+          "to": "DECLARE_ATTACKERS"
+        }
+      }
+    },
+    {
+      "seq": 1980,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1522,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1263",
+        "timestamp": 1522,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1981,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1522,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1982,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1522,
+      "kind": "ACTION",
+      "summary": "p1 -> DECLARE_ATTACKERS",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "DECLARE_ATTACKERS"
+      },
+      "action": {
+        "type": "DECLARE_ATTACKERS",
+        "playerId": "p1",
+        "declarations": [
+          {
+            "attackerId": "obj_127",
+            "defender": {
+              "kind": "PLAYER",
+              "id": "p2"
+            }
+          },
+          {
+            "attackerId": "obj_135",
+            "defender": {
+              "kind": "PLAYER",
+              "id": "p2"
+            }
+          },
+          {
+            "attackerId": "obj_144",
+            "defender": {
+              "kind": "PLAYER",
+              "id": "p2"
+            }
+          },
+          {
+            "attackerId": "obj_155",
+            "defender": {
+              "kind": "PLAYER",
+              "id": "p2"
+            }
+          },
+          {
+            "attackerId": "obj_169",
+            "defender": {
+              "kind": "PLAYER",
+              "id": "p2"
+            }
+          }
+        ]
+      },
+      "combatDeclaration": {
+        "attackingPlayerId": "p1",
+        "attackerIds": [
+          "obj_127",
+          "obj_135",
+          "obj_144",
+          "obj_155",
+          "obj_169"
+        ],
+        "defenderId": "p2",
+        "defendersByAttacker": {
+          "obj_127": "PLAYER:p2",
+          "obj_135": "PLAYER:p2",
+          "obj_144": "PLAYER:p2",
+          "obj_155": "PLAYER:p2",
+          "obj_169": "PLAYER:p2"
+        }
+      }
+    },
+    {
+      "seq": 1983,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1523,
+      "kind": "EVENT",
+      "summary": "ATTACKERS_DECLARED (5 attacker(s))",
+      "payload": {
+        "count": 5,
+        "attackerIds": [
+          "obj_127",
+          "obj_135",
+          "obj_144",
+          "obj_155",
+          "obj_169"
+        ]
+      },
+      "event": {
+        "id": "evt_1264",
+        "timestamp": 1523,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "ATTACKERS_DECLARED",
+        "playerId": "p1",
+        "details": {
+          "count": 5,
+          "attackerIds": [
+            "obj_127",
+            "obj_135",
+            "obj_144",
+            "obj_155",
+            "obj_169"
+          ]
+        }
+      },
+      "combatDeclaration": {
+        "attackingPlayerId": "p1",
+        "attackerIds": [
+          "obj_127",
+          "obj_135",
+          "obj_144",
+          "obj_155",
+          "obj_169"
+        ],
+        "defenderId": "p2",
+        "defendersByAttacker": {
+          "obj_127": "PLAYER:p2",
+          "obj_135": "PLAYER:p2",
+          "obj_144": "PLAYER:p2",
+          "obj_155": "PLAYER:p2",
+          "obj_169": "PLAYER:p2"
+        }
+      }
+    },
+    {
+      "seq": 1984,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1524,
+      "kind": "EVENT",
+      "summary": "CREATURE_ATTACKED",
+      "payload": {
+        "defender": {
+          "kind": "PLAYER",
+          "id": "p2"
+        }
+      },
+      "event": {
+        "id": "evt_1265",
+        "timestamp": 1524,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "CREATURE_ATTACKED",
+        "playerId": "p1",
+        "sourceId": "obj_127",
+        "objectId": "obj_127",
+        "details": {
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p2"
+          }
+        }
+      }
+    },
+    {
+      "seq": 1985,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1525,
+      "kind": "EVENT",
+      "summary": "CREATURE_ATTACKED",
+      "payload": {
+        "defender": {
+          "kind": "PLAYER",
+          "id": "p2"
+        }
+      },
+      "event": {
+        "id": "evt_1266",
+        "timestamp": 1525,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "CREATURE_ATTACKED",
+        "playerId": "p1",
+        "sourceId": "obj_135",
+        "objectId": "obj_135",
+        "details": {
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p2"
+          }
+        }
+      }
+    },
+    {
+      "seq": 1986,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1526,
+      "kind": "EVENT",
+      "summary": "CREATURE_ATTACKED",
+      "payload": {
+        "defender": {
+          "kind": "PLAYER",
+          "id": "p2"
+        }
+      },
+      "event": {
+        "id": "evt_1267",
+        "timestamp": 1526,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "CREATURE_ATTACKED",
+        "playerId": "p1",
+        "sourceId": "obj_144",
+        "objectId": "obj_144",
+        "details": {
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p2"
+          }
+        }
+      }
+    },
+    {
+      "seq": 1987,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1527,
+      "kind": "EVENT",
+      "summary": "CREATURE_ATTACKED",
+      "payload": {
+        "defender": {
+          "kind": "PLAYER",
+          "id": "p2"
+        }
+      },
+      "event": {
+        "id": "evt_1268",
+        "timestamp": 1527,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "CREATURE_ATTACKED",
+        "playerId": "p1",
+        "sourceId": "obj_155",
+        "objectId": "obj_155",
+        "details": {
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p2"
+          }
+        }
+      }
+    },
+    {
+      "seq": 1988,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1528,
+      "kind": "EVENT",
+      "summary": "CREATURE_ATTACKED",
+      "payload": {
+        "defender": {
+          "kind": "PLAYER",
+          "id": "p2"
+        }
+      },
+      "event": {
+        "id": "evt_1269",
+        "timestamp": 1528,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "CREATURE_ATTACKED",
+        "playerId": "p1",
+        "sourceId": "obj_169",
+        "objectId": "obj_169",
+        "details": {
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p2"
+          }
+        }
+      }
+    },
+    {
+      "seq": 1989,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1530,
+      "kind": "TRIGGER_QUEUE",
+      "summary": "TRIGGER_QUEUED source=obj_127 ability=guide_attack_trigger",
+      "payload": {
+        "triggerId": "trg_30",
+        "abilityId": "guide_attack_trigger",
+        "triggerEventId": "evt_1264"
+      },
+      "event": {
+        "id": "evt_1270",
+        "timestamp": 1530,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "TRIGGER_QUEUED",
+        "playerId": "p1",
+        "sourceId": "obj_127",
+        "details": {
+          "triggerId": "trg_30",
+          "abilityId": "guide_attack_trigger",
+          "triggerEventId": "evt_1264"
+        }
+      }
+    },
+    {
+      "seq": 1990,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1532,
+      "kind": "TRIGGER_QUEUE",
+      "summary": "TRIGGER_QUEUED source=obj_135 ability=guide_attack_trigger",
+      "payload": {
+        "triggerId": "trg_31",
+        "abilityId": "guide_attack_trigger",
+        "triggerEventId": "evt_1264"
+      },
+      "event": {
+        "id": "evt_1271",
+        "timestamp": 1532,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "TRIGGER_QUEUED",
+        "playerId": "p1",
+        "sourceId": "obj_135",
+        "details": {
+          "triggerId": "trg_31",
+          "abilityId": "guide_attack_trigger",
+          "triggerEventId": "evt_1264"
+        }
+      }
+    },
+    {
+      "seq": 1991,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1532,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1992,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1532,
+      "kind": "ACTION",
+      "summary": "p1 -> ORDER_TRIGGERS",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "ORDER_TRIGGERS"
+      },
+      "action": {
+        "type": "ORDER_TRIGGERS",
+        "playerId": "p1",
+        "orderedChoices": [
+          {
+            "triggerId": "trg_30"
+          },
+          {
+            "triggerId": "trg_31"
+          }
+        ]
+      }
+    },
+    {
+      "seq": 1993,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1534,
+      "kind": "STACK_PUSH",
+      "summary": "TRIGGER_PUT_ON_STACK Guide of Souls trigger",
+      "payload": {
+        "triggerId": "trg_30",
+        "abilityId": "guide_attack_trigger",
+        "stackItemKind": "TRIGGERED_ABILITY",
+        "controllerId": "p1"
+      },
+      "event": {
+        "id": "evt_1272",
+        "timestamp": 1534,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "TRIGGER_PUT_ON_STACK",
+        "playerId": "p1",
+        "sourceId": "obj_127",
+        "stackItemId": "stk_42",
+        "details": {
+          "triggerId": "trg_30",
+          "abilityId": "guide_attack_trigger"
+        }
+      },
+      "targetSelection": {
+        "sourceId": "obj_127",
+        "sourceName": "Guide of Souls",
+        "abilityId": "guide_attack_trigger",
+        "stackItemId": "stk_42",
+        "controllerId": "p1",
+        "targetIds": [],
+        "targetKinds": []
+      }
+    },
+    {
+      "seq": 1994,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1536,
+      "kind": "STACK_PUSH",
+      "summary": "TRIGGER_PUT_ON_STACK Guide of Souls trigger",
+      "payload": {
+        "triggerId": "trg_31",
+        "abilityId": "guide_attack_trigger",
+        "stackItemKind": "TRIGGERED_ABILITY",
+        "controllerId": "p1"
+      },
+      "event": {
+        "id": "evt_1273",
+        "timestamp": 1536,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "TRIGGER_PUT_ON_STACK",
+        "playerId": "p1",
+        "sourceId": "obj_135",
+        "stackItemId": "stk_43",
+        "details": {
+          "triggerId": "trg_31",
+          "abilityId": "guide_attack_trigger"
+        }
+      },
+      "targetSelection": {
+        "sourceId": "obj_135",
+        "sourceName": "Guide of Souls",
+        "abilityId": "guide_attack_trigger",
+        "stackItemId": "stk_43",
+        "controllerId": "p1",
+        "targetIds": [],
+        "targetKinds": []
+      }
+    },
+    {
+      "seq": 1995,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1537,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1274",
+        "timestamp": 1537,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1996,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1537,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 1997,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1537,
+      "kind": "ACTION",
+      "summary": "p1 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1998,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1538,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1275",
+        "timestamp": 1538,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 1999,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1539,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1276",
+        "timestamp": 1539,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 2000,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1539,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 2001,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1539,
+      "kind": "ACTION",
+      "summary": "p2 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p2",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 2002,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1540,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1277",
+        "timestamp": 1540,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 2003,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1541,
+      "kind": "EVENT",
+      "summary": "COUNTER_REMOVED",
+      "payload": {
+        "counterType": "ENERGY"
+      },
+      "event": {
+        "id": "evt_1278",
+        "timestamp": 1541,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "COUNTER_REMOVED",
+        "playerId": "p1",
+        "sourceId": "obj_135",
+        "amount": 3,
+        "details": {
+          "counterType": "ENERGY"
+        }
+      }
+    },
+    {
+      "seq": 2004,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1543,
+      "kind": "TRIGGER_QUEUE",
+      "summary": "TRIGGER_QUEUED source=obj_135 ability=?",
+      "payload": {
+        "triggerId": "trg_32",
+        "reflexive": true
+      },
+      "event": {
+        "id": "evt_1279",
+        "timestamp": 1543,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "TRIGGER_QUEUED",
+        "playerId": "p1",
+        "sourceId": "obj_135",
+        "details": {
+          "triggerId": "trg_32",
+          "reflexive": true
+        }
+      }
+    },
+    {
+      "seq": 2005,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1544,
+      "kind": "STACK_RESOLVE",
+      "summary": "STACK_ITEM_RESOLVED stackItem=stk_43",
+      "payload": {},
+      "event": {
+        "id": "evt_1280",
+        "timestamp": 1544,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "STACK_ITEM_RESOLVED",
+        "playerId": "p1",
+        "sourceId": "obj_135",
+        "stackItemId": "stk_43"
+      }
+    },
+    {
+      "seq": 2006,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1544,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 2007,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1544,
+      "kind": "ACTION",
+      "summary": "p1 -> ORDER_TRIGGERS",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "ORDER_TRIGGERS"
+      },
+      "action": {
+        "type": "ORDER_TRIGGERS",
+        "playerId": "p1",
+        "orderedChoices": [
+          {
+            "triggerId": "trg_32",
+            "targets": [
+              {
+                "kind": "OBJECT",
+                "id": "obj_127"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "seq": 2008,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1546,
+      "kind": "STACK_PUSH",
+      "summary": "TRIGGER_PUT_ON_STACK Guide of Souls reflexive buff trigger",
+      "payload": {
+        "triggerId": "trg_32",
+        "abilityId": "reflexive_trg_32",
+        "stackItemKind": "TRIGGERED_ABILITY",
+        "controllerId": "p1"
+      },
+      "event": {
+        "id": "evt_1281",
+        "timestamp": 1546,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "TRIGGER_PUT_ON_STACK",
+        "playerId": "p1",
+        "sourceId": "obj_135",
+        "stackItemId": "stk_44",
+        "details": {
+          "triggerId": "trg_32",
+          "abilityId": "reflexive_trg_32"
+        }
+      },
+      "targetSelection": {
+        "sourceId": "obj_135",
+        "sourceName": "Guide of Souls",
+        "abilityId": "reflexive_trg_32",
+        "stackItemId": "stk_44",
+        "controllerId": "p1",
+        "targetIds": [
+          "obj_127"
+        ],
+        "targetKinds": [
+          "OBJECT"
+        ]
+      }
+    },
+    {
+      "seq": 2009,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1547,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1282",
+        "timestamp": 1547,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 2010,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1547,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 2011,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1547,
+      "kind": "ACTION",
+      "summary": "p1 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 2012,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1548,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1283",
+        "timestamp": 1548,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 2013,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1549,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1284",
+        "timestamp": 1549,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 2014,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1549,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 2015,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1549,
+      "kind": "ACTION",
+      "summary": "p2 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p2",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 2016,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1550,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1285",
+        "timestamp": 1550,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 2017,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1551,
+      "kind": "EVENT",
+      "summary": "COUNTER_ADDED",
+      "payload": {
+        "counterType": "+1/+1"
+      },
+      "event": {
+        "id": "evt_1286",
+        "timestamp": 1551,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "COUNTER_ADDED",
+        "objectId": "obj_127",
+        "amount": 2,
+        "details": {
+          "counterType": "+1/+1"
+        }
+      }
+    },
+    {
+      "seq": 2018,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1552,
+      "kind": "EVENT",
+      "summary": "COUNTER_ADDED",
+      "payload": {
+        "counterType": "FLYING"
+      },
+      "event": {
+        "id": "evt_1287",
+        "timestamp": 1552,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "COUNTER_ADDED",
+        "objectId": "obj_127",
+        "amount": 1,
+        "details": {
+          "counterType": "FLYING"
+        }
+      }
+    },
+    {
+      "seq": 2019,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1554,
+      "kind": "LAYER_EVAL",
+      "summary": "CONTINUOUS_EFFECT_ADDED eff_7 (layer=4)",
+      "payload": {
+        "effectId": "eff_7",
+        "layer": "4"
+      },
+      "event": {
+        "id": "evt_1288",
+        "timestamp": 1554,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "CONTINUOUS_EFFECT_ADDED",
+        "playerId": "p1",
+        "sourceId": "obj_135",
+        "details": {
+          "effectId": "eff_7",
+          "layer": "4"
+        }
+      },
+      "continuousEffect": {
+        "effectId": "eff_7",
+        "sourceId": "obj_135",
+        "layer": "4",
+        "timestamp": 1553
+      }
+    },
+    {
+      "seq": 2020,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1556,
+      "kind": "LAYER_EVAL",
+      "summary": "CONTINUOUS_EFFECT_ADDED eff_8 (layer=6)",
+      "payload": {
+        "effectId": "eff_8",
+        "layer": "6"
+      },
+      "event": {
+        "id": "evt_1289",
+        "timestamp": 1556,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "CONTINUOUS_EFFECT_ADDED",
+        "playerId": "p1",
+        "sourceId": "obj_135",
+        "details": {
+          "effectId": "eff_8",
+          "layer": "6"
+        }
+      },
+      "continuousEffect": {
+        "effectId": "eff_8",
+        "sourceId": "obj_135",
+        "layer": "6",
+        "timestamp": 1555
+      }
+    },
+    {
+      "seq": 2021,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1557,
+      "kind": "STACK_RESOLVE",
+      "summary": "STACK_ITEM_RESOLVED stackItem=stk_44",
+      "payload": {},
+      "event": {
+        "id": "evt_1290",
+        "timestamp": 1557,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "STACK_ITEM_RESOLVED",
+        "playerId": "p1",
+        "sourceId": "obj_135",
+        "stackItemId": "stk_44"
+      }
+    },
+    {
+      "seq": 2022,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1558,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1291",
+        "timestamp": 1558,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 2023,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1558,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 2024,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1558,
+      "kind": "ACTION",
+      "summary": "p1 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 2025,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1559,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1292",
+        "timestamp": 1559,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 2026,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1560,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1293",
+        "timestamp": 1560,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 2027,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1560,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 2028,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1560,
+      "kind": "ACTION",
+      "summary": "p2 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p2",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 2029,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1561,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1294",
+        "timestamp": 1561,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 2030,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1562,
+      "kind": "STACK_RESOLVE",
+      "summary": "STACK_ITEM_RESOLVED stackItem=stk_42",
+      "payload": {},
+      "event": {
+        "id": "evt_1295",
+        "timestamp": 1562,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "STACK_ITEM_RESOLVED",
+        "playerId": "p1",
+        "sourceId": "obj_127",
+        "stackItemId": "stk_42"
+      }
+    },
+    {
+      "seq": 2031,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1563,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1296",
+        "timestamp": 1563,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 2032,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1563,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 2033,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1563,
+      "kind": "ACTION",
+      "summary": "p1 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p1",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 2034,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1564,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1297",
+        "timestamp": 1564,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 2035,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1565,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1298",
+        "timestamp": 1565,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 2036,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1565,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 2037,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_ATTACKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p2",
+      "timestamp": 1565,
+      "kind": "ACTION",
+      "summary": "p2 -> PASS_PRIORITY",
+      "payload": {
+        "playerId": "p2",
+        "actionType": "PASS_PRIORITY"
+      },
+      "action": {
+        "type": "PASS_PRIORITY",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 2038,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1566,
+      "kind": "EVENT",
+      "summary": "PRIORITY_PASSED",
+      "payload": {},
+      "event": {
+        "id": "evt_1299",
+        "timestamp": 1566,
+        "turnNumber": 11,
+        "step": "DECLARE_ATTACKERS",
+        "type": "PRIORITY_PASSED",
+        "playerId": "p2"
+      }
+    },
+    {
+      "seq": 2039,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1567,
+      "kind": "EVENT",
+      "summary": "STEP_CHANGED",
+      "payload": {
+        "from": "DECLARE_ATTACKERS",
+        "to": "DECLARE_BLOCKERS"
+      },
+      "event": {
+        "id": "evt_1300",
+        "timestamp": 1567,
+        "turnNumber": 11,
+        "step": "DECLARE_BLOCKERS",
+        "type": "STEP_CHANGED",
+        "playerId": "p1",
+        "details": {
+          "from": "DECLARE_ATTACKERS",
+          "to": "DECLARE_BLOCKERS"
+        }
+      }
+    },
+    {
+      "seq": 2040,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1568,
+      "kind": "EVENT",
+      "summary": "PRIORITY_GRANTED",
+      "payload": {},
+      "event": {
+        "id": "evt_1301",
+        "timestamp": 1568,
+        "turnNumber": 11,
+        "step": "DECLARE_BLOCKERS",
+        "type": "PRIORITY_GRANTED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 2041,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1568,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 2042,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": "p1",
+      "timestamp": 1568,
+      "kind": "ACTION",
+      "summary": "p2 -> DECLARE_BLOCKERS",
+      "payload": {
+        "playerId": "p2",
+        "actionType": "DECLARE_BLOCKERS"
+      },
+      "action": {
+        "type": "DECLARE_BLOCKERS",
+        "playerId": "p2",
+        "declarations": []
+      }
+    },
+    {
+      "seq": 2043,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1569,
+      "kind": "EVENT",
+      "summary": "BLOCKERS_DECLARED",
+      "payload": {
+        "count": 0
+      },
+      "event": {
+        "id": "evt_1302",
+        "timestamp": 1569,
+        "turnNumber": 11,
+        "step": "DECLARE_BLOCKERS",
+        "type": "BLOCKERS_DECLARED",
+        "playerId": "p2",
+        "details": {
+          "count": 0
+        }
+      }
+    },
+    {
+      "seq": 2044,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1570,
+      "kind": "EVENT",
+      "summary": "COMBAT_DAMAGE_DEALT",
+      "payload": {},
+      "event": {
+        "id": "evt_1303",
+        "timestamp": 1570,
+        "turnNumber": 11,
+        "step": "DECLARE_BLOCKERS",
+        "type": "COMBAT_DAMAGE_DEALT",
+        "playerId": "p2",
+        "sourceId": "obj_127",
+        "amount": 7
+      }
+    },
+    {
+      "seq": 2045,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1571,
+      "kind": "EVENT",
+      "summary": "COMBAT_DAMAGE_DEALT",
+      "payload": {},
+      "event": {
+        "id": "evt_1304",
+        "timestamp": 1571,
+        "turnNumber": 11,
+        "step": "DECLARE_BLOCKERS",
+        "type": "COMBAT_DAMAGE_DEALT",
+        "playerId": "p2",
+        "sourceId": "obj_135",
+        "amount": 1
+      }
+    },
+    {
+      "seq": 2046,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1572,
+      "kind": "EVENT",
+      "summary": "COMBAT_DAMAGE_DEALT",
+      "payload": {},
+      "event": {
+        "id": "evt_1305",
+        "timestamp": 1572,
+        "turnNumber": 11,
+        "step": "DECLARE_BLOCKERS",
+        "type": "COMBAT_DAMAGE_DEALT",
+        "playerId": "p2",
+        "sourceId": "obj_144",
+        "amount": 2
+      }
+    },
+    {
+      "seq": 2047,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1573,
+      "kind": "EVENT",
+      "summary": "COMBAT_DAMAGE_DEALT",
+      "payload": {},
+      "event": {
+        "id": "evt_1306",
+        "timestamp": 1573,
+        "turnNumber": 11,
+        "step": "DECLARE_BLOCKERS",
+        "type": "COMBAT_DAMAGE_DEALT",
+        "playerId": "p2",
+        "sourceId": "obj_155",
+        "amount": 2
+      }
+    },
+    {
+      "seq": 2048,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1574,
+      "kind": "EVENT",
+      "summary": "COMBAT_DAMAGE_DEALT",
+      "payload": {},
+      "event": {
+        "id": "evt_1307",
+        "timestamp": 1574,
+        "turnNumber": 11,
+        "step": "DECLARE_BLOCKERS",
+        "type": "COMBAT_DAMAGE_DEALT",
+        "playerId": "p2",
+        "sourceId": "obj_169",
+        "amount": 2
+      }
+    },
+    {
+      "seq": 2049,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1575,
+      "kind": "SBA_APPLY",
+      "summary": "SBA_APPLIED ZERO_OR_LESS_LIFE",
+      "payload": {
+        "sbaType": "ZERO_OR_LESS_LIFE"
+      },
+      "event": {
+        "id": "evt_1308",
+        "timestamp": 1575,
+        "turnNumber": 11,
+        "step": "DECLARE_BLOCKERS",
+        "type": "SBA_APPLIED",
+        "playerId": "p2",
+        "details": {
+          "sbaType": "ZERO_OR_LESS_LIFE"
+        }
+      }
+    },
+    {
+      "seq": 2050,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1576,
+      "kind": "EVENT",
+      "summary": "PLAYER_LOST",
+      "payload": {
+        "reason": "ZERO_OR_LESS_LIFE"
+      },
+      "event": {
+        "id": "evt_1309",
+        "timestamp": 1576,
+        "turnNumber": 11,
+        "step": "DECLARE_BLOCKERS",
+        "type": "PLAYER_LOST",
+        "playerId": "p2",
+        "details": {
+          "reason": "ZERO_OR_LESS_LIFE"
+        }
+      }
+    },
+    {
+      "seq": 2051,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1577,
+      "kind": "EVENT",
+      "summary": "GAME_ENDED",
+      "payload": {},
+      "event": {
+        "id": "evt_1310",
+        "timestamp": 1577,
+        "turnNumber": 11,
+        "step": "DECLARE_BLOCKERS",
+        "type": "GAME_ENDED",
+        "playerId": "p1"
+      }
+    },
+    {
+      "seq": 2052,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1577,
+      "kind": "SBA_CHECK",
+      "summary": "SBA check (pending=0)",
+      "payload": {
+        "pendingCount": 0
+      }
+    },
+    {
+      "seq": 2053,
+      "turn": 11,
+      "phase": "COMBAT",
+      "step": "DECLARE_BLOCKERS",
+      "activePlayerId": "p1",
+      "priorityPlayerId": null,
+      "timestamp": 1577,
+      "kind": "LAYER_EVAL",
+      "summary": "Layer 1-7 evaluation (effects=8)",
+      "payload": {
+        "activeContinuousEffects": 8
+      }
+    }
+  ],
+  "actionTraceTail": [
+    {
+      "type": "DECLARE_ATTACKERS",
+      "playerId": "p1",
+      "declarations": [
+        {
+          "attackerId": "obj_127",
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p2"
+          }
+        },
+        {
+          "attackerId": "obj_135",
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p2"
+          }
+        },
+        {
+          "attackerId": "obj_144",
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p2"
+          }
+        },
+        {
+          "attackerId": "obj_155",
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p2"
+          }
+        }
+      ]
+    },
+    {
+      "type": "ORDER_TRIGGERS",
+      "playerId": "p1",
+      "orderedChoices": [
+        {
+          "triggerId": "trg_24"
+        },
+        {
+          "triggerId": "trg_25"
+        }
+      ]
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "ORDER_TRIGGERS",
+      "playerId": "p1",
+      "orderedChoices": [
+        {
+          "triggerId": "trg_26",
+          "targets": [
+            {
+              "kind": "OBJECT",
+              "id": "obj_127"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "DECLARE_BLOCKERS",
+      "playerId": "p2",
+      "declarations": []
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "ACTIVATE_MANA_ABILITY",
+      "playerId": "p2",
+      "sourceId": "obj_129",
+      "abilityId": "tap_w"
+    },
+    {
+      "type": "ACTIVATE_MANA_ABILITY",
+      "playerId": "p2",
+      "sourceId": "obj_137",
+      "abilityId": "tap_w"
+    },
+    {
+      "type": "ACTIVATE_MANA_ABILITY",
+      "playerId": "p2",
+      "sourceId": "obj_147",
+      "abilityId": "tap_w"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "DECLARE_ATTACKERS",
+      "playerId": "p2",
+      "declarations": [
+        {
+          "attackerId": "obj_131",
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p1"
+          }
+        },
+        {
+          "attackerId": "obj_151",
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p1"
+          }
+        },
+        {
+          "attackerId": "obj_159",
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p1"
+          }
+        }
+      ]
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "DECLARE_BLOCKERS",
+      "playerId": "p1",
+      "declarations": [
+        {
+          "blockerId": "obj_163",
+          "blockingAttackerIds": [
+            "obj_151"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "ACTIVATE_MANA_ABILITY",
+      "playerId": "p1",
+      "sourceId": "obj_125",
+      "abilityId": "tap_w"
+    },
+    {
+      "type": "CAST_SPELL",
+      "playerId": "p1",
+      "objectId": "obj_167",
+      "fromZone": "HAND"
+    },
+    {
+      "type": "ACTIVATE_MANA_ABILITY",
+      "playerId": "p1",
+      "sourceId": "obj_133",
+      "abilityId": "tap_w"
+    },
+    {
+      "type": "ACTIVATE_MANA_ABILITY",
+      "playerId": "p1",
+      "sourceId": "obj_153",
+      "abilityId": "tap_w"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "ORDER_TRIGGERS",
+      "playerId": "p1",
+      "orderedChoices": [
+        {
+          "triggerId": "trg_28"
+        },
+        {
+          "triggerId": "trg_29"
+        }
+      ]
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "DECLARE_ATTACKERS",
+      "playerId": "p1",
+      "declarations": [
+        {
+          "attackerId": "obj_127",
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p2"
+          }
+        },
+        {
+          "attackerId": "obj_135",
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p2"
+          }
+        },
+        {
+          "attackerId": "obj_144",
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p2"
+          }
+        },
+        {
+          "attackerId": "obj_155",
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p2"
+          }
+        },
+        {
+          "attackerId": "obj_169",
+          "defender": {
+            "kind": "PLAYER",
+            "id": "p2"
+          }
+        }
+      ]
+    },
+    {
+      "type": "ORDER_TRIGGERS",
+      "playerId": "p1",
+      "orderedChoices": [
+        {
+          "triggerId": "trg_30"
+        },
+        {
+          "triggerId": "trg_31"
+        }
+      ]
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "ORDER_TRIGGERS",
+      "playerId": "p1",
+      "orderedChoices": [
+        {
+          "triggerId": "trg_32",
+          "targets": [
+            {
+              "kind": "OBJECT",
+              "id": "obj_127"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p1"
+    },
+    {
+      "type": "PASS_PRIORITY",
+      "playerId": "p2"
+    },
+    {
+      "type": "DECLARE_BLOCKERS",
+      "playerId": "p2",
+      "declarations": []
+    }
+  ],
+  "finalStateSummary": {
+    "turnNumber": 11,
+    "step": "DECLARE_BLOCKERS",
+    "gameOver": true,
+    "winnerId": "p1",
+    "battlefieldCount": 13,
+    "continuousEffectsCount": 8,
+    "lives": {
+      "p1": 11,
+      "p2": -9
+    }
+  }
+}

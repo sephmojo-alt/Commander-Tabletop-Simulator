@@ -174,20 +174,20 @@
     },
     "sba :: Rule 614 (Bypassed Replacement Effect) :: Creature moved to Graveyard instead of Exile while die-replacement effect was active": {
       "signature": "sba :: Rule 614 (Bypassed Replacement Effect) :: Creature moved to Graveyard instead of Exile while die-replacement effect was active",
-      "status": "escalated",
-      "count": 991,
+      "status": "fixed",
+      "count": 0,
       "firstSeen": "2026-12-19T04:13:48.591Z",
-      "lastSeen": "2026-12-19T04:13:48.591Z",
-      "commitSha": "671a37b",
+      "lastSeen": "2026-12-19T04:21:22.000Z",
+      "commitSha": "pending",
       "sampleSeed": 11
     },
     "triggers :: Ocelot Pride (MISSED_TRIGGER) :: MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack": {
       "signature": "triggers :: Ocelot Pride (MISSED_TRIGGER) :: MISSED_TRIGGER: \"At the beginning of your end step, if you gained life this turn\" did not hit stack",
-      "status": "escalated",
-      "count": 605,
+      "status": "fixed",
+      "count": 0,
       "firstSeen": "2026-12-19T04:14:42.318Z",
-      "lastSeen": "2026-12-19T04:14:42.318Z",
-      "commitSha": "671a37b",
+      "lastSeen": "2026-12-19T04:21:22.000Z",
+      "commitSha": "pending",
       "sampleSeed": 12
     }
   }

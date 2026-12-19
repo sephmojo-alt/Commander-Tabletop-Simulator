@@ -379,7 +379,14 @@ export function advanceTurn(state: GameState): {
   }
 
   const nextActiveIndex = current.turnOrder.indexOf(nextPlayerId);
-  const nextPlayer = current.players[nextPlayerId]!;
+  const resetPlayers: Record<string, (typeof current.players)[string]> = {};
+  for (const [pid, player] of Object.entries(current.players)) {
+    resetPlayers[pid] = {
+      ...player,
+      lifeGainedThisTurn: 0,
+      ...(pid === nextPlayerId ? { landsPlayedThisTurn: 0 } : {}),
+    };
+  }
 
   current = {
     ...current,
@@ -393,13 +400,7 @@ export function advanceTurn(state: GameState): {
     cleanupRetryNeeded: false,
     actionsTakenThisStep: 0,
     combat: null,
-    players: {
-      ...current.players,
-      [nextPlayerId]: {
-        ...nextPlayer,
-        landsPlayedThisTurn: 0,
-      },
-    },
+    players: resetPlayers,
   };
 
   const turnStarted = appendEvent(current, {

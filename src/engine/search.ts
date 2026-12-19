@@ -101,6 +101,12 @@ export function matchesObjectFilter(
     return false;
   }
   if (
+    filter.excludeSubtypes !== undefined &&
+    filter.excludeSubtypes.some((st) => effective.subtypes.includes(st))
+  ) {
+    return false;
+  }
+  if (
     filter.colors !== undefined &&
     !filter.colors.some((c) => effective.colors.includes(c))
   ) {

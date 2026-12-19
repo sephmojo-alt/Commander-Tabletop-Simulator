@@ -813,6 +813,32 @@ function handleBaselineCombatAction(state: GameState, action: Action): EngineRes
           });
           current = dmgEvt.nextState;
           emitted.push(dmgEvt.event);
+
+          if (hasKeyword(attObj, Keyword.Lifelink)) {
+            const attCtrlId = attObj.computed?.controllerId ?? attObj.controllerId;
+            const attCtrl = current.players[attCtrlId];
+            if (attCtrl) {
+              current = {
+                ...current,
+                players: {
+                  ...current.players,
+                  [attCtrlId]: {
+                    ...attCtrl,
+                    life: attCtrl.life + power,
+                    lifeGainedThisTurn: (attCtrl.lifeGainedThisTurn ?? 0) + power,
+                  },
+                },
+              };
+              const lifeEvt = appendEvent(current, {
+                type: EventType.LifeChanged,
+                playerId: attCtrlId,
+                sourceId: att.attackerId,
+                amount: power,
+              });
+              current = lifeEvt.nextState;
+              emitted.push(lifeEvt.event);
+            }
+          }
         } else if (att.blockedBy.length > 0) {
           const firstBlockerId = att.blockedBy[0]!;
           const blkObj = current.objects[firstBlockerId];
@@ -837,6 +863,57 @@ function handleBaselineCombatAction(state: GameState, action: Action): EngineRes
                 },
               },
             };
+
+            if (power > 0 && hasKeyword(attObj, Keyword.Lifelink)) {
+              const attCtrlId = attObj.computed?.controllerId ?? attObj.controllerId;
+              const attCtrl = current.players[attCtrlId];
+              if (attCtrl) {
+                current = {
+                  ...current,
+                  players: {
+                    ...current.players,
+                    [attCtrlId]: {
+                      ...attCtrl,
+                      life: attCtrl.life + power,
+                      lifeGainedThisTurn: (attCtrl.lifeGainedThisTurn ?? 0) + power,
+                    },
+                  },
+                };
+                const lifeEvt = appendEvent(current, {
+                  type: EventType.LifeChanged,
+                  playerId: attCtrlId,
+                  sourceId: att.attackerId,
+                  amount: power,
+                });
+                current = lifeEvt.nextState;
+                emitted.push(lifeEvt.event);
+              }
+            }
+            if (blkPower > 0 && hasKeyword(blkObj, Keyword.Lifelink)) {
+              const blkCtrlId = blkObj.computed?.controllerId ?? blkObj.controllerId;
+              const blkCtrl = current.players[blkCtrlId];
+              if (blkCtrl) {
+                current = {
+                  ...current,
+                  players: {
+                    ...current.players,
+                    [blkCtrlId]: {
+                      ...blkCtrl,
+                      life: blkCtrl.life + blkPower,
+                      lifeGainedThisTurn: (blkCtrl.lifeGainedThisTurn ?? 0) + blkPower,
+                    },
+                  },
+                };
+                const lifeEvt = appendEvent(current, {
+                  type: EventType.LifeChanged,
+                  playerId: blkCtrlId,
+                  sourceId: firstBlockerId,
+                  amount: blkPower,
+                });
+                current = lifeEvt.nextState;
+                emitted.push(lifeEvt.event);
+              }
+            }
           }
         }
       }

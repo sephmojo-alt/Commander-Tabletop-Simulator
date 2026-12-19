@@ -17,6 +17,7 @@ import {
 import { matchesObjectFilter } from './search';
 import { createCardObject } from './state';
 import { hasAnyLegalTarget, hasKeyword } from './targeting';
+import { checkInterveningIf } from './triggers';
 import {
   CardType,
   EffectPrimitiveKind,
@@ -388,7 +389,11 @@ export function executeEffectPrimitive(
             ...current,
             players: {
               ...current.players,
-              [context.controllerId]: { ...ctrl, life: ctrl.life + totalDealt },
+              [context.controllerId]: {
+                ...ctrl,
+                life: ctrl.life + totalDealt,
+                lifeGainedThisTurn: (ctrl.lifeGainedThisTurn ?? 0) + totalDealt,
+              },
             },
           };
           const lifeEvt = appendEvent(current, {
@@ -415,7 +420,11 @@ export function executeEffectPrimitive(
           ...current,
           players: {
             ...current.players,
-            [pid]: { ...p, life: p.life + delta },
+            [pid]: {
+              ...p,
+              life: p.life + delta,
+              ...(delta > 0 ? { lifeGainedThisTurn: (p.lifeGainedThisTurn ?? 0) + delta } : {}),
+            },
           },
         };
         const evt = appendEvent(current, {
@@ -942,6 +951,23 @@ export function resolveTopOfStack(state: GameState): {
     });
     current = fizzleEvt.nextState;
     emitted.push(fizzleEvt.event);
+    return { nextState: current, events: emitted };
+  }
+
+  // Rule 603.4: Re-check intervening-if condition on resolution for triggered abilities
+  if (
+    item.interveningIf !== undefined &&
+    !checkInterveningIf(current, item.interveningIf, item.controllerId, item.sourceId)
+  ) {
+    const resolvedEvt = appendEvent(current, {
+      type: EventType.StackItemResolved,
+      playerId: item.controllerId,
+      sourceId: item.sourceId,
+      stackItemId: item.id,
+      details: { interveningIfFailedOnResolution: true },
+    });
+    current = resolvedEvt.nextState;
+    emitted.push(resolvedEvt.event);
     return { nextState: current, events: emitted };
   }
 

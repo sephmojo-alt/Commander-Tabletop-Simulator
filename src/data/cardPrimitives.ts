@@ -16,7 +16,10 @@ import {
   EventType,
   Keyword,
   Layer,
+  ReplacementActionKind,
+  ReplacementKind,
   Supertype,
+  TurnStep,
   Zone,
   type CardCharacteristics,
 } from '../engine/types';
@@ -204,6 +207,247 @@ export function createPheliaExuberantShepherd(): CardCharacteristics {
     keywords: [Keyword.Flash],
     power: 2,
     toughness: 2,
+    loyalty: null,
+    defense: null,
+  };
+}
+
+/**
+ * Ocelot Pride ({W}, 1/1 Cat — MH3):
+ * First strike, lifelink.
+ * At the beginning of your end step, if you gained life this turn, create a 1/1 white Cat creature token.
+ */
+export function createOcelotPride(): CardCharacteristics {
+  const catToken: CardCharacteristics = {
+    name: 'Cat',
+    manaCost: null,
+    manaValue: 0,
+    colors: [Color.White],
+    colorIdentity: [Color.White],
+    supertypes: [],
+    cardTypes: [CardType.Creature],
+    subtypes: ['Cat'],
+    oracleText: '',
+    abilities: [],
+    keywords: [],
+    power: 1,
+    toughness: 1,
+    loyalty: null,
+    defense: null,
+  };
+
+  return {
+    name: 'Ocelot Pride',
+    manaCost: parseManaCost('{W}'),
+    manaValue: 1,
+    colors: [Color.White],
+    colorIdentity: [Color.White],
+    supertypes: [],
+    cardTypes: [CardType.Creature],
+    subtypes: ['Cat'],
+    oracleText:
+      'First strike, lifelink. At the beginning of your end step, if you gained life this turn, create a 1/1 white Cat creature token.',
+    abilities: [
+      {
+        id: 'ocelot_end_step_cat',
+        kind: AbilityKind.Triggered,
+        text: 'At the beginning of your end step, if you gained life this turn, create a 1/1 white Cat creature token.',
+        condition: {
+          eventType: EventType.StepChanged,
+          step: TurnStep.EndStep,
+          controllerRelation: 'SELF',
+          interveningIf: { kind: 'CONTROLLER_GAINED_LIFE_THIS_TURN' },
+        },
+        targetSpecs: [],
+        effects: [
+          {
+            kind: EffectPrimitiveKind.CreateToken,
+            recipient: { kind: 'CONTROLLER' },
+            token: { count: 1, characteristics: catToken },
+          },
+        ],
+      },
+    ],
+    keywords: [Keyword.FirstStrike, Keyword.Lifelink],
+    power: 1,
+    toughness: 1,
+    loyalty: null,
+    defense: null,
+  };
+}
+
+/**
+ * Rest in Peace ({1}{W}, Enchantment):
+ * CR 614 replacement effect: If a creature would die, exile it instead.
+ */
+export function createRestInPeace(): CardCharacteristics {
+  return {
+    name: 'Rest in Peace',
+    manaCost: parseManaCost('{1}{W}'),
+    manaValue: 2,
+    colors: [Color.White],
+    colorIdentity: [Color.White],
+    supertypes: [],
+    cardTypes: [CardType.Enchantment],
+    subtypes: [],
+    oracleText: 'If a creature would die, exile it instead.',
+    abilities: [
+      {
+        id: 'rip_exile_instead_of_die',
+        kind: AbilityKind.Static,
+        text: 'If a creature would die, exile it instead.',
+        replacementEffects: [
+          {
+            appliesToEvent: EventType.ZoneChanged,
+            kind: ReplacementKind.Replace,
+            fromZone: Zone.Battlefield,
+            toZones: [Zone.Graveyard],
+            filter: { cardTypes: [CardType.Creature] },
+            action: ReplacementActionKind.RedirectZone,
+            destinationZone: Zone.Exile,
+            optional: false,
+            duration: EffectDuration.WhileOnBattlefield,
+          },
+        ],
+      },
+    ],
+    keywords: [],
+    power: null,
+    toughness: null,
+    loyalty: null,
+    defense: null,
+  };
+}
+
+/**
+ * Winota, Joiner of Forces ({2}{R}{W}, 4/4 Legendary Human Warrior):
+ * Whenever one or more non-Human creatures you control attack, trigger once.
+ */
+export function createWinotaJoinerOfForces(): CardCharacteristics {
+  return {
+    name: 'Winota, Joiner of Forces',
+    manaCost: parseManaCost('{2}{R}{W}'),
+    manaValue: 4,
+    colors: [Color.Red, Color.White],
+    colorIdentity: [Color.Red, Color.White],
+    supertypes: [Supertype.Legendary],
+    cardTypes: [CardType.Creature],
+    subtypes: ['Human', 'Warrior'],
+    oracleText:
+      'Whenever one or more non-Human creatures you control attack, look at the top six cards of your library.',
+    abilities: [
+      {
+        id: 'winota_nonhuman_attack',
+        kind: AbilityKind.Triggered,
+        text: 'Whenever one or more non-Human creatures you control attack, look at the top six cards of your library.',
+        condition: {
+          eventType: EventType.AttackersDeclared,
+          controllerRelation: 'SELF',
+          attackerFilter: {
+            cardTypes: [CardType.Creature],
+            excludeSubtypes: ['Human'],
+          },
+        },
+        targetSpecs: [],
+        effects: [{ kind: EffectPrimitiveKind.NoOp }],
+      },
+    ],
+    keywords: [],
+    power: 4,
+    toughness: 4,
+    loyalty: null,
+    defense: null,
+  };
+}
+
+/**
+ * Blood Moon ({2}{R}, Enchantment):
+ * Rule 613 Layer 4 / 305.7: Nonbasic lands are Mountains.
+ */
+export function createBloodMoon(): CardCharacteristics {
+  return {
+    name: 'Blood Moon',
+    manaCost: parseManaCost('{2}{R}'),
+    manaValue: 3,
+    colors: [Color.Red],
+    colorIdentity: [Color.Red],
+    supertypes: [],
+    cardTypes: [CardType.Enchantment],
+    subtypes: [],
+    oracleText: 'Nonbasic lands are Mountains.',
+    abilities: [
+      {
+        id: 'blood_moon_layer4',
+        kind: AbilityKind.Static,
+        text: 'Nonbasic lands are Mountains.',
+        continuousEffects: [
+          {
+            layer: Layer.L4_Type,
+            duration: EffectDuration.WhileOnBattlefield,
+            filter: {
+              zones: [Zone.Battlefield],
+              cardTypes: [CardType.Land],
+              excludeSupertypes: [Supertype.Basic],
+            },
+            operation: {
+              layer: Layer.L4_Type,
+              setSubtypes: ['Mountain'],
+              isBasicLandTypeOverride: true,
+            },
+          },
+        ],
+      },
+    ],
+    keywords: [],
+    power: null,
+    toughness: null,
+    loyalty: null,
+    defense: null,
+  };
+}
+
+/**
+ * Galvanic Discharge ({R}, Instant — MH3):
+ * Choose target creature. You get {E}{E}{E}, then deal 3 damage to that permanent.
+ */
+export function createGalvanicDischarge(): CardCharacteristics {
+  return {
+    name: 'Galvanic Discharge',
+    manaCost: parseManaCost('{R}'),
+    manaValue: 1,
+    colors: [Color.Red],
+    colorIdentity: [Color.Red],
+    supertypes: [],
+    cardTypes: [CardType.Instant],
+    subtypes: [],
+    oracleText:
+      'Choose target creature or planeswalker. You get {E}{E}{E}, then you may pay any amount of {E}. Galvanic Discharge deals that much damage to that permanent.',
+    abilities: [
+      {
+        id: 'galvanic_discharge_spell',
+        kind: AbilityKind.Spell,
+        text: 'Choose target creature or planeswalker. You get {E}{E}{E}, then deal 3 damage to that permanent.',
+        targetSpecs: [
+          {
+            id: 'galvanic_target',
+            allowedKinds: ['OBJECT'],
+            objectFilter: {
+              zones: [Zone.Battlefield],
+              cardTypes: [CardType.Creature, CardType.Planeswalker],
+            },
+            minTargets: 1,
+            maxTargets: 1,
+          },
+        ],
+        effects: [
+          { kind: EffectPrimitiveKind.GainEnergy, recipient: { kind: 'CONTROLLER' }, amount: 3 },
+          { kind: EffectPrimitiveKind.DealDamage, recipient: { kind: 'TARGET', targetIndex: 0 }, amount: 3 },
+        ],
+      },
+    ],
+    keywords: [],
+    power: null,
+    toughness: null,
     loyalty: null,
     defense: null,
   };

@@ -214,6 +214,7 @@ export function createInitialGameState(
       id: deck.playerId,
       name: deck.name,
       life: config.startingLife,
+      lifeGainedThisTurn: 0,
       poisonCounters: 0,
       energyCounters: 0,
       commanderDamageReceived: {},

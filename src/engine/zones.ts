@@ -5,12 +5,22 @@
  * Never mutates input GameState or nested arrays/records.
  */
 
-import { allocateEventId, allocateObjectId, allocateTimestamp, shuffleArray } from './rng';
+import { resolveZoneChangeReplacement } from './replacements';
 import {
+  allocateEffectId,
+  allocateEventId,
+  allocateObjectId,
+  allocateTimestamp,
+  shuffleArray,
+} from './rng';
+import {
+  AbilityKind,
+  EffectDuration,
   EventType,
   Zone,
   ZoneVisibility,
   type CardObject,
+  type ContinuousEffect,
   type GameEvent,
   type GameState,
   type ObjectId,
@@ -229,7 +239,31 @@ export function moveObjectToZone(
   const fromZone = oldObj.zone;
   const position = options?.position ?? 'TOP';
 
+  // CR 614: Apply active zone-change replacement effects before moving the object
+  const repl = resolveZoneChangeReplacement(state, oldObj, fromZone, destination);
+  const finalDestination = repl.destination;
+
   let current = removeFromZoneContainer(state, objectId, oldObj.ownerId, fromZone);
+
+  // Clean up WhileOnBattlefield continuous & replacement effects if leaving the battlefield
+  if (fromZone === Zone.Battlefield && finalDestination !== Zone.Battlefield) {
+    const nextContinuous = current.continuousEffects.filter(
+      (e) => !(e.sourceId === objectId && e.duration === EffectDuration.WhileOnBattlefield),
+    );
+    const nextReplacements = current.replacementEffects.filter(
+      (e) => !(e.sourceId === objectId && e.duration === EffectDuration.WhileOnBattlefield),
+    );
+    if (
+      nextContinuous.length !== current.continuousEffects.length ||
+      nextReplacements.length !== current.replacementEffects.length
+    ) {
+      current = {
+        ...current,
+        continuousEffects: nextContinuous,
+        replacementEffects: nextReplacements,
+      };
+    }
+  }
 
   // Detach from any host permanent if leaving the battlefield
   const remainingObjects: Record<ObjectId, CardObject> = {};
@@ -262,18 +296,18 @@ export function moveObjectToZone(
     cardDefId: oldObj.cardDefId,
     ownerId: oldObj.ownerId,
     controllerId: options?.controllerId ?? oldObj.ownerId,
-    zone: destination,
+    zone: finalDestination,
     base: oldObj.base,
     ...(oldObj.backFace !== undefined ? { backFace: oldObj.backFace } : {}),
     isTransformed: false,
     isToken: oldObj.isToken,
     isEmblem: oldObj.isEmblem,
     isCommander: oldObj.isCommander,
-    tapped: destination === Zone.Battlefield ? (options?.tapped ?? false) : false,
+    tapped: finalDestination === Zone.Battlefield ? (options?.tapped ?? false) : false,
     flipped: false,
     faceDown: options?.faceDown ?? false,
     phasedOut: false,
-    summoningSick: destination === Zone.Battlefield,
+    summoningSick: finalDestination === Zone.Battlefield,
     damageMarked: 0,
     deathtouchDamageMarked: false,
     counters: {},
@@ -282,7 +316,7 @@ export function moveObjectToZone(
     linkedExileIds: [],
     revealedTo: [],
     timestamp: tsAlloc.timestamp,
-    enteredBattlefieldTurn: destination === Zone.Battlefield ? current.turnNumber : null,
+    enteredBattlefieldTurn: finalDestination === Zone.Battlefield ? current.turnNumber : null,
   };
 
   remainingObjects[newObjectId] = newObj;
@@ -291,54 +325,105 @@ export function moveObjectToZone(
     objects: remainingObjects,
   };
 
-  current = insertIntoZoneContainer(current, newObjectId, newObj.ownerId, destination, position);
+  current = insertIntoZoneContainer(current, newObjectId, newObj.ownerId, finalDestination, position);
 
   const emitted: GameEvent[] = [];
+
+  for (const effectId of repl.appliedEffectIds) {
+    const replEvt = appendEvent(current, {
+      type: EventType.ReplacementApplied,
+      playerId: newObj.ownerId,
+      objectId: newObjectId,
+      fromZone,
+      toZone: finalDestination,
+      details: {
+        effectId,
+        originalDestination: destination,
+        replacedDestination: finalDestination,
+      },
+    });
+    current = replEvt.nextState;
+    emitted.push(replEvt.event);
+  }
 
   const zoneChanged = appendEvent(current, {
     type: EventType.ZoneChanged,
     playerId: newObj.ownerId,
     objectId: newObjectId,
     fromZone,
-    toZone: destination,
+    toZone: finalDestination,
     details: { previousObjectId: objectId, cardInstanceKey: newObj.cardInstanceKey },
   });
   current = zoneChanged.nextState;
   emitted.push(zoneChanged.event);
 
-  if (fromZone === Zone.Battlefield && destination !== Zone.Battlefield) {
+  if (fromZone === Zone.Battlefield && finalDestination !== Zone.Battlefield) {
     const leftBf = appendEvent(current, {
       type: EventType.LeavesBattlefield,
       playerId: oldObj.controllerId,
       objectId: newObjectId,
       fromZone,
-      toZone: destination,
+      toZone: finalDestination,
       details: { previousObjectId: objectId },
     });
     current = leftBf.nextState;
     emitted.push(leftBf.event);
   }
 
-  if (fromZone === Zone.Battlefield && destination === Zone.Graveyard) {
+  if (fromZone === Zone.Battlefield && finalDestination === Zone.Graveyard) {
     const died = appendEvent(current, {
       type: EventType.Died,
       playerId: oldObj.controllerId,
       objectId: newObjectId,
       fromZone,
-      toZone: destination,
+      toZone: finalDestination,
       details: { previousObjectId: objectId },
     });
     current = died.nextState;
     emitted.push(died.event);
   }
 
-  if (destination === Zone.Battlefield && fromZone !== Zone.Battlefield) {
+  if (finalDestination === Zone.Battlefield && fromZone !== Zone.Battlefield) {
+    // Materialize WhileOnBattlefield static continuous effects (e.g., Blood Moon, Anthems)
+    const addedEffects: ContinuousEffect[] = [];
+    for (const ab of newObj.base.abilities) {
+      if (ab.kind !== AbilityKind.Static || !ab.continuousEffects?.length) continue;
+      for (const tmpl of ab.continuousEffects) {
+        const effAlloc = allocateEffectId(current);
+        current = effAlloc.nextState;
+        addedEffects.push({
+          ...tmpl,
+          id: effAlloc.id,
+          sourceId: newObjectId,
+          controllerId: newObj.controllerId,
+          sourceAbilityId: ab.id,
+          timestamp: newObj.timestamp,
+        });
+      }
+    }
+    if (addedEffects.length > 0) {
+      current = {
+        ...current,
+        continuousEffects: [...current.continuousEffects, ...addedEffects],
+      };
+      for (const eff of addedEffects) {
+        const effEvt = appendEvent(current, {
+          type: EventType.ContinuousEffectAdded,
+          playerId: newObj.controllerId,
+          sourceId: newObjectId,
+          details: { effectId: eff.id, layer: eff.layer },
+        });
+        current = effEvt.nextState;
+        emitted.push(effEvt.event);
+      }
+    }
+
     const etb = appendEvent(current, {
       type: EventType.EntersBattlefield,
       playerId: newObj.controllerId,
       objectId: newObjectId,
       fromZone,
-      toZone: destination,
+      toZone: finalDestination,
     });
     current = etb.nextState;
     emitted.push(etb.event);

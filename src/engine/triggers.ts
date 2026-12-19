@@ -76,6 +76,8 @@ export function checkInterveningIf(
   switch (condition.kind) {
     case 'IS_ACTIVE_PLAYER':
       return state.activePlayerId === controllerId;
+    case 'CONTROLLER_GAINED_LIFE_THIS_TURN':
+      return (state.players[controllerId]?.lifeGainedThisTurn ?? 0) > 0;
     case 'CONTROLLER_LIFE_AT_LEAST':
       return (state.players[controllerId]?.life ?? 0) >= condition.amount;
     case 'OBJECT_HAS_COUNTER': {
@@ -108,11 +110,30 @@ function matchesTriggerEvent(
     return false;
   }
 
+  if (cond.step !== undefined && event.step !== cond.step) {
+    return false;
+  }
+
   // Rule 508.3d: "Whenever you attack" fires ONLY when at least one creature is declared attacking
   if (event.type === EventType.AttackersDeclared) {
     const count = typeof event.details?.count === 'number' ? event.details.count : 0;
     if (count < 1) {
       return false;
+    }
+    if (cond.attackerFilter !== undefined) {
+      const attackerIds = Array.isArray(event.details?.attackerIds)
+        ? (event.details.attackerIds as readonly ObjectId[])
+        : [];
+      const hasMatchingAttacker = attackerIds.some((attId) => {
+        const attObj = state.objects[attId];
+        return (
+          attObj !== undefined &&
+          matchesObjectFilter(state, attObj, cond.attackerFilter, sourceControllerId, sourceObjId)
+        );
+      });
+      if (!hasMatchingAttacker) {
+        return false;
+      }
     }
   }
 

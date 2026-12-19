@@ -345,6 +345,7 @@ export interface ObjectFilter {
   readonly supertypes?: readonly Supertype[];
   readonly excludeSupertypes?: readonly Supertype[];
   readonly subtypes?: readonly string[];
+  readonly excludeSubtypes?: readonly string[];
   readonly colors?: readonly Color[];
   readonly controllerRelation?: ControllerRelation;
   readonly controllerId?: PlayerId;
@@ -583,7 +584,9 @@ export enum ActivationTiming {
 
 export interface TriggerEventCondition {
   readonly eventType: EventType;
+  readonly step?: TurnStep;
   readonly sourceFilter?: ObjectFilter;
+  readonly attackerFilter?: ObjectFilter;
   readonly triggerOnSelfOnly?: boolean;
   readonly controllerRelation?: ControllerRelation;
   /** Optional Rule 603.4 intervening-if predicate evaluated at trigger & resolution. */
@@ -594,7 +597,8 @@ export type InterveningIfCondition =
   | { readonly kind: 'CONTROLLER_LIFE_AT_LEAST'; readonly amount: number }
   | { readonly kind: 'CONTROLLER_CONTROLS_MIN_OBJECTS'; readonly filter: ObjectFilter; readonly count: number }
   | { readonly kind: 'OBJECT_HAS_COUNTER'; readonly counterType: CounterKey; readonly minCount: number }
-  | { readonly kind: 'IS_ACTIVE_PLAYER' };
+  | { readonly kind: 'IS_ACTIVE_PLAYER' }
+  | { readonly kind: 'CONTROLLER_GAINED_LIFE_THIS_TURN' };
 
 export interface BaseAbility {
   readonly id: AbilityId;
@@ -1052,6 +1056,7 @@ export interface PlayerState {
   readonly id: PlayerId;
   readonly name: string;
   readonly life: number;
+  readonly lifeGainedThisTurn?: number;
   readonly poisonCounters: number;
   readonly energyCounters: number;
   /** Combat damage taken from each commander, keyed by stable CardInstanceKey. */
