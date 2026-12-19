@@ -5,6 +5,7 @@
  */
 
 import { activateAbility, castSpell } from './casting';
+import { evaluateAllCharacteristics } from './layers';
 import { activateManaAbility } from './mana';
 import { allocateEventId, allocateObjectId, allocateTimestamp } from './rng';
 import { executeSearch, resolveScryOrSurveil } from './search';
@@ -100,6 +101,7 @@ function runBaselineSbaLoop(state: GameState): {
 
   for (let iter = 0; iter < current.config.maxSbaIterations; iter += 1) {
     if (current.gameOver) break;
+    current = evaluateAllCharacteristics(current);
     let appliedThisPass = 0;
 
     // 1. Check player loss conditions simultaneously
@@ -272,9 +274,9 @@ export function runPriorityLoop(
   const emitted: GameEvent[] = [];
 
   for (let iter = 0; iter < current.config.maxSbaIterations; iter += 1) {
-    if (hooks?.evaluateLayers) {
-      current = hooks.evaluateLayers(current);
-    }
+    current = hooks?.evaluateLayers
+      ? hooks.evaluateLayers(current)
+      : evaluateAllCharacteristics(current);
 
     const sbaRes = hooks?.runSbaLoop ? hooks.runSbaLoop(current) : runBaselineSbaLoop(current);
     current = sbaRes.nextState;
