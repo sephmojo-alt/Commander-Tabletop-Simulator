@@ -7,11 +7,15 @@ import {
   type BugHistoryFile,
 } from './bugHistory';
 import {
+  buildAgyArgs,
   DEFAULT_AGY_COMPLEX_MODEL,
   DEFAULT_AGY_SIMPLE_MODEL,
   DEFAULT_GENERATE_OLLAMA_URL,
+  formatTailLines,
   parseAutoLoopCliArgs,
+  resolveAgyBinary,
   runAuditAutoLoop,
+  sanitizeSingleLinePrompt,
   selectAgyModelTier,
   slugifyAuditSignature,
   sortEscalationBugs,
@@ -459,5 +463,111 @@ describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
     expect(savedHistory.entries[fixedSig]?.regression).toBe(true);
     expect(logs.some((l) => l.includes('Skipping already-escalated bug at HEAD (head999)'))).toBe(true);
     expect(logs.some((l) => l.includes('REGRESSION detected'))).toBe(true);
+  });
+
+  it('resolves agy.exe cleanly on Windows, builds plain-text single-line args, and logs full diagnostics on non-zero exit', async () => {
+    // 1. Windows binary resolution prefers %LOCALAPPDATA%\agy\bin\agy.exe, else agy.exe (never agy.cmd)
+    expect(
+      resolveAgyBinary('win32', { LOCALAPPDATA: 'C:\\Users\\test\\AppData\\Local' }, () => true),
+    ).toContain('agy.exe');
+    expect(
+      resolveAgyBinary('win32', { LOCALAPPDATA: 'C:\\Users\\test\\AppData\\Local' }, () => false),
+    ).toBe('agy.exe');
+    expect(resolveAgyBinary('linux', {}, () => false)).toBe('agy');
+    expect(resolveAgyBinary('win32', { AGY_BIN: 'D:\\custom\\agy.exe' }, () => false)).toBe(
+      'D:\\custom\\agy.exe',
+    );
+
+    // 2. Args omit --output-format json and collapse multiline prompts to a single line
+    const agyArgs = buildAgyArgs('Line 1\nLine 2\r\n  Line 3', 'gemini-4-neon-high');
+    expect(agyArgs).not.toContain('--output-format');
+    expect(agyArgs).not.toContain('json');
+    expect(agyArgs[0]).toBe('-p');
+    expect(agyArgs[1]).not.toMatch(/[\r\n]/);
+    expect(sanitizeSingleLinePrompt('A\n\nB')).toBe('A | B');
+
+    // 3. formatTailLines keeps only the last 15 lines
+    const twentyLines = Array.from({ length: 20 }, (_, i) => `line-${i + 1}`).join('\n');
+    const tail15 = formatTailLines(twentyLines, 15).split('\n');
+    expect(tail15).toHaveLength(15);
+    expect(tail15[0]).toBe('line-6');
+    expect(tail15[14]).toBe('line-20');
+
+    // 4. Non-zero agy exit logs status, signal, error, and last 15 lines of stderr & stdout
+    const bug = makeViolation(3, 'layers', 'Rule 613 Layers', 'Layer drift', 11);
+    const logs: string[] = [];
+    let capturedPrompt = '';
+
+    const deps: AutoLoopDeps = {
+      execGit: (args) =>
+        args[0] === 'rev-parse'
+          ? { ok: true, stdout: 'main', stderr: '' }
+          : { ok: true, stdout: '', stderr: '' },
+      callOllamaGenerate: async () => JSON.stringify({ patches: [] }),
+      runBatch: () => ({
+        format: 'commander',
+        check: 'layers',
+        gamesRun: 1,
+        cleanGames: 0,
+        gamesWithViolations: 1,
+        totalViolations: 1,
+        grouped: groupViolations([bug]),
+        dumpPaths: ['tests/sim/failures/audit-3.json'],
+      }),
+      runSingleAudit: () => ({
+        seed: 3,
+        turnsPlayed: 5,
+        actionsExecuted: 10,
+        winnerId: null,
+        violations: [bug],
+      }),
+      runVitest: () => ({ ok: true, output: 'PASS' }),
+      readFile: () => '// src',
+      writeFile: () => {},
+      fileExists: () => true,
+      moveFile: () => {},
+      appendEscalation: () => {},
+      removeEscalation: () => {},
+      loadHistory: () => createEmptyBugHistory(),
+      saveHistory: () => {},
+      callAgy: (prompt) => {
+        capturedPrompt = prompt;
+        return {
+          ok: false,
+          status: 1,
+          signal: null,
+          error: 'Error: spawnSync agy.exe EACCES',
+          stderr: Array.from({ length: 18 }, (_, i) => `err-line-${i + 1}`).join('\n'),
+          stdout: Array.from({ length: 18 }, (_, i) => `out-line-${i + 1}`).join('\n'),
+        };
+      },
+      log: (l) => {
+        logs.push(l);
+      },
+    };
+
+    await runAuditAutoLoop(
+      parseAutoLoopCliArgs(['--format=commander', '--games=1', '--check=layers', '--escalate-to-agy']),
+      {},
+      deps,
+    );
+
+    expect(capturedPrompt).not.toMatch(/[\r\n]/);
+    expect(
+      logs.some((l) =>
+        l.includes('status=1, signal=null, error=Error: spawnSync agy.exe EACCES'),
+      ),
+    ).toBe(true);
+    const stderrLog = logs.find((l) => l.includes('agy stderr (last 15 lines):'));
+    expect(stderrLog).toBeDefined();
+    expect(stderrLog).not.toContain('err-line-3\n');
+    expect(stderrLog).toContain('err-line-4');
+    expect(stderrLog).toContain('err-line-18');
+
+    const stdoutLog = logs.find((l) => l.includes('agy stdout (last 15 lines):'));
+    expect(stdoutLog).toBeDefined();
+    expect(stdoutLog).not.toContain('out-line-3\n');
+    expect(stdoutLog).toContain('out-line-4');
+    expect(stdoutLog).toContain('out-line-18');
   });
 });

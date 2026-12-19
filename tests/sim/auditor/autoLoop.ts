@@ -82,6 +82,15 @@ export interface ParsedAutoLoopArgs {
   readonly bugHistoryFile: string;
 }
 
+export interface AgyCallResult {
+  readonly ok: boolean;
+  readonly status?: number | null;
+  readonly signal?: NodeJS.Signals | null;
+  readonly error?: string;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
 export interface AutoLoopDeps {
   readonly execGit: (args: readonly string[]) => {
     readonly ok: boolean;
@@ -113,10 +122,7 @@ export interface AutoLoopDeps {
   readonly removeEscalation: (seedOrTicket: string) => void;
   readonly loadHistory: (filePath: string) => BugHistoryFile;
   readonly saveHistory: (history: BugHistoryFile, filePath: string) => void;
-  readonly callAgy: (
-    prompt: string,
-    agyModel: string,
-  ) => { readonly ok: boolean; readonly stdout: string; readonly stderr: string };
+  readonly callAgy: (prompt: string, agyModel: string) => AgyCallResult;
   readonly log: (line: string) => void;
 }
 
@@ -358,44 +364,82 @@ function defaultRunVitest() {
   };
 }
 
-function defaultCallAgy(
-  prompt: string,
-  agyModel: string,
-): { readonly ok: boolean; readonly stdout: string; readonly stderr: string } {
-  const cmd = process.platform === 'win32' ? 'agy.cmd' : 'agy';
-  const res = spawnSync(
-    cmd,
-    [
-      '-p',
-      prompt,
-      '--model',
-      agyModel,
-      '--print-timeout',
-      '300s',
-      '--output-format',
-      'json',
-    ],
-    {
-      encoding: 'utf8',
-      timeout: AGY_TIMEOUT_MS,
-      windowsHide: true,
-      env: {
-        ...process.env,
-        GIT_TERMINAL_PROMPT: '0',
-      },
+export function sanitizeSingleLinePrompt(prompt: string): string {
+  return prompt
+    .replace(/\r?\n+/g, ' | ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+export function resolveAgyBinary(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  existsFn: (p: string) => boolean = fs.existsSync,
+): string {
+  const override = env.AGY_BIN?.trim();
+  if (override) {
+    return override;
+  }
+  if (platform === 'win32') {
+    const localAppData = env.LOCALAPPDATA?.trim();
+    if (localAppData) {
+      const candidate = path.join(localAppData, 'agy', 'bin', 'agy.exe');
+      if (existsFn(candidate)) {
+        return candidate;
+      }
+    }
+    return 'agy.exe';
+  }
+  return 'agy';
+}
+
+export function buildAgyArgs(prompt: string, agyModel: string): readonly string[] {
+  return [
+    '-p',
+    sanitizeSingleLinePrompt(prompt),
+    '--model',
+    agyModel,
+    '--print-timeout',
+    '300s',
+  ];
+}
+
+export function formatTailLines(text: string, maxLines = 15): string {
+  const trimmed = text.trim();
+  if (!trimmed) return '';
+  const lines = trimmed.split(/\r?\n/);
+  return lines.slice(-maxLines).join('\n');
+}
+
+function defaultCallAgy(prompt: string, agyModel: string): AgyCallResult {
+  const cmd = resolveAgyBinary();
+  const args = buildAgyArgs(prompt, agyModel);
+  const res = spawnSync(cmd, [...args], {
+    encoding: 'utf8',
+    shell: false,
+    timeout: AGY_TIMEOUT_MS,
+    windowsHide: true,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
     },
-  );
+  });
   const errCode = (res.error as NodeJS.ErrnoException | undefined)?.code;
   const timedOut = errCode === 'ETIMEDOUT' || res.signal === 'SIGTERM';
   const missing = errCode === 'ENOENT';
+  const rawStderr = (res.stderr ?? '').trim();
+  const errorStr = res.error ? String(res.error) : undefined;
   return {
-    ok: !timedOut && !missing && res.status === 0,
+    ok: !res.error && !timedOut && !missing && res.status === 0,
+    status: res.status,
+    signal: res.signal,
+    ...(errorStr !== undefined ? { error: errorStr } : {}),
     stdout: (res.stdout ?? '').trim(),
     stderr: missing
-      ? 'agy CLI not found on PATH'
+      ? `agy CLI not found (${cmd})`
       : timedOut
-        ? `agy timed out after ${AGY_TIMEOUT_MS}ms`
-        : (res.stderr ?? '').trim(),
+        ? `agy timed out after ${AGY_TIMEOUT_MS}ms${rawStderr ? `\n${rawStderr}` : ''}`
+        : rawStderr,
   };
 }
 
@@ -1006,20 +1050,21 @@ export async function runAuditAutoLoop(
       `[AUDIT:AUTO] Escalating ${topEscalations.length} bug(s) via ${tier.model} (${tier.reason})`,
     );
 
-    const batchedPrompt = [
-      `Fix the top ${topEscalations.length} escalated MTG rules bug(s) in src/engine/ logged in ${args.escalationsFile}:`,
-      ...topEscalations.map(
-        (item, idx) =>
-          `${idx + 1}. [${item.seedOrTicket}] (${item.bug.count}x${item.regression ? ', REGRESSION' : ''}) ${item.bug.signature}\n   Ledger diff: seq=${item.bug.sampleSeq} T${item.bug.sampleTurn}/${item.bug.sampleStep} expected=${JSON.stringify(item.bug.expected)} actual=${JSON.stringify(item.bug.actual)}\n   Dump: ${item.dumpFilePath}`,
-      ),
-      `After fixing in src/engine/, verify with \`npx vitest run\` and \`npx tsx tests/sim/auditor/cli.ts\`. Do NOT weaken tests/sim/invariants.ts or tests/sim/auditor/.`,
-    ].join('\n\n');
+    const batchedPrompt = sanitizeSingleLinePrompt(
+      [
+        `Fix the top ${topEscalations.length} escalated MTG rules bug(s) in src/engine/ logged in ${args.escalationsFile}:`,
+        ...topEscalations.map(
+          (item, idx) =>
+            `${idx + 1}. [${item.seedOrTicket}] (${item.bug.count}x${item.regression ? ', REGRESSION' : ''}) ${item.bug.signature}; Ledger diff: seq=${item.bug.sampleSeq} T${item.bug.sampleTurn}/${item.bug.sampleStep} expected=${JSON.stringify(item.bug.expected)} actual=${JSON.stringify(item.bug.actual)}; Dump: ${item.dumpFilePath}`,
+        ),
+        `After fixing in src/engine/, verify with npx vitest run and npx tsx tests/sim/auditor/cli.ts. Do NOT weaken tests/sim/invariants.ts or tests/sim/auditor/.`,
+      ].join(' '),
+    );
 
     const agyRes = deps.callAgy(batchedPrompt, tier.model);
-    if (agyRes.stdout) deps.log(`[AUDIT:AUTO] agy stdout: ${agyRes.stdout.slice(0, 300)}`);
-    if (agyRes.stderr) deps.log(`[AUDIT:AUTO] agy stderr: ${agyRes.stderr.slice(0, 300)}`);
-
     if (agyRes.ok) {
+      if (agyRes.stdout) deps.log(`[AUDIT:AUTO] agy stdout: ${agyRes.stdout.slice(0, 300)}`);
+      if (agyRes.stderr) deps.log(`[AUDIT:AUTO] agy stderr: ${agyRes.stderr.slice(0, 300)}`);
       const vitestAfterAgy = deps.runVitest();
       if (vitestAfterAgy.ok) {
         let resolvedAny = false;
@@ -1089,7 +1134,20 @@ export async function runAuditAutoLoop(
         deps.log('[AUDIT:AUTO] agy left open (npx vitest run failed after agy)');
       }
     } else {
-      deps.log(`[AUDIT:AUTO] agy left open (${agyRes.stderr || 'non-zero exit'})`);
+      const statusText = agyRes.status !== undefined ? String(agyRes.status) : 'null';
+      const signalText = agyRes.signal !== undefined ? String(agyRes.signal) : 'null';
+      const errorText = agyRes.error ?? 'none';
+      deps.log(
+        `[AUDIT:AUTO] agy left open (status=${statusText}, signal=${signalText}, error=${errorText})`,
+      );
+      const stderrTail = formatTailLines(agyRes.stderr, 15);
+      if (stderrTail) {
+        deps.log(`[AUDIT:AUTO] agy stderr (last 15 lines):\n${stderrTail}`);
+      }
+      const stdoutTail = formatTailLines(agyRes.stdout, 15);
+      if (stdoutTail) {
+        deps.log(`[AUDIT:AUTO] agy stdout (last 15 lines):\n${stdoutTail}`);
+      }
     }
   }
 
