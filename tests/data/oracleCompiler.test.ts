@@ -3,6 +3,11 @@ import { mapScryfallCardToDeckEntry } from '../../src/data/scryfallMapper';
 import { evaluateAllCharacteristics } from '../../src/engine/layers';
 import { addManaToPool, parseManaCost } from '../../src/engine/mana';
 import { dispatchAction } from '../../src/engine/priority';
+import {
+  gatherActiveReplacementEffects,
+  resolveCounterPlacementReplacement,
+  resolveDamageReplacement,
+} from '../../src/engine/replacements';
 import { createInitialGameState } from '../../src/engine/state';
 import {
   ActionType,
@@ -221,7 +226,7 @@ describe('General Compositional Oracle-Text Compiler (Zero Hand-Coded Cards)', (
       cmc: 5,
       type_line: 'Creature — Hellion',
       oracle_text:
-        'Trample\nIf another red source you control would deal damage to a permanent or player, it deals that much damage plus 1 instead.',
+        "Trample (This creature can deal excess combat damage to the player or planeswalker it's attacking.)\nIf another red source you control would deal damage to a permanent or player, it deals that much damage plus 1 to that permanent or player instead.",
       colors: ['R'],
       color_identity: ['R'],
       power: '4',
@@ -229,6 +234,32 @@ describe('General Compositional Oracle-Text Compiler (Zero Hand-Coded Cards)', (
       keywords: ['Trample'],
     });
     expect(hellion.base.compileCoverage).toBe('FULL');
+
+    const hydra = mapScryfallCardToDeckEntry({
+      name: 'Benevolent Hydra',
+      mana_cost: '{X}{G}{G}',
+      cmc: 2,
+      type_line: 'Creature — Hydra',
+      oracle_text:
+        'This creature enters with X +1/+1 counters on it.\nIf one or more +1/+1 counters would be put on another creature you control, that many plus one +1/+1 counters are put on it instead.\n{T}, Remove a +1/+1 counter from this creature: Put a +1/+1 counter on another target creature you control.',
+      colors: ['G'],
+      color_identity: ['G'],
+      power: '0',
+      toughness: '0',
+    });
+    expect(hydra.base.compileCoverage).toBe('FULL');
+    expect(hydra.base.abilities).toHaveLength(3);
+
+    const doubling = mapScryfallCardToDeckEntry({
+      name: 'Doubling Season',
+      mana_cost: '{4}{G}',
+      cmc: 5,
+      type_line: 'Enchantment',
+      oracle_text:
+        'If an effect would create one or more tokens under your control, it creates twice that many of those tokens instead.\nIf an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead.',
+      colors: ['G'],
+      color_identity: ['G'],
+    });
 
     const bolt = mapScryfallCardToDeckEntry({
       name: 'Lightning Bolt',
@@ -246,6 +277,8 @@ describe('General Compositional Oracle-Text Compiler (Zero Hand-Coded Cards)', (
         [
           { cardDefId: 'ssm', ...soulScar },
           { cardDefId: 'eh', ...hellion },
+          { cardDefId: 'bh', ...hydra },
+          { cardDefId: 'ds', ...doubling },
           { cardDefId: 'bolt', ...bolt },
         ],
         [{ cardDefId: 'opp_beast', base: makeVanilla('Target Beast', 5, 5) }],
@@ -253,10 +286,17 @@ describe('General Compositional Oracle-Text Compiler (Zero Hand-Coded Cards)', (
       11,
     ).state;
 
-    state = moveObjectToZone(state, findCard(state, 'p1', 'Soul-Scar Mage'), Zone.Battlefield, {
+    const ssmMoved = moveObjectToZone(state, findCard(state, 'p1', 'Soul-Scar Mage'), Zone.Battlefield, {
+      controllerId: 'p1',
+    });
+    state = ssmMoved.nextState;
+    state = moveObjectToZone(state, findCard(state, 'p1', 'Embermaw Hellion'), Zone.Battlefield, {
       controllerId: 'p1',
     }).nextState;
-    state = moveObjectToZone(state, findCard(state, 'p1', 'Embermaw Hellion'), Zone.Battlefield, {
+    state = moveObjectToZone(state, findCard(state, 'p1', 'Benevolent Hydra'), Zone.Battlefield, {
+      controllerId: 'p1',
+    }).nextState;
+    state = moveObjectToZone(state, findCard(state, 'p1', 'Doubling Season'), Zone.Battlefield, {
       controllerId: 'p1',
     }).nextState;
     const oppBeastMoved = moveObjectToZone(
@@ -267,8 +307,20 @@ describe('General Compositional Oracle-Text Compiler (Zero Hand-Coded Cards)', (
     );
     state = oppBeastMoved.nextState;
 
-    // Cast Lightning Bolt at opponent's 5/5 Beast:
-    // Embermaw Hellion boosts 3 -> 4 damage, then Soul-Scar Mage converts 4 noncombat damage -> four -1/-1 counters!
+    // CR 616.1 Test A (Beneficial counters): P1's Soul-Scar Mage receives 1 +1/+1 counter with both
+    // Benevolent Hydra (+1) and Doubling Season (x2). P1 (affected controller) applies +1 BEFORE x2 -> (1+1)*2 = 4!
+    const ctrCalc = resolveCounterPlacementReplacement(
+      state,
+      state.objects[ssmMoved.newObjectId]!,
+      CounterType.PlusOnePlusOne,
+      1,
+    );
+    expect(ctrCalc.amount).toBe(4);
+    expect(ctrCalc.appliedEffectIds).toHaveLength(2);
+
+    // CR 616.1 Test B (Competing damage replacements): Lightning Bolt (3 noncombat damage) targets P2's 5/5 Beast.
+    // Under CR 616.1, P2 (controller of affected Beast) chooses order between Embermaw (+1) and Soul-Scar (-1/-1 counters):
+    // - Default affected-player optimal order applies Soul-Scar FIRST -> event ceases to be damage (CR 616.1f), so Embermaw does NOT apply -> 3 -1/-1 counters (5/5 -> 2/2)!
     const boltSetup = putInHandWithMana(state, 'p1', 'Lightning Bolt', { [ManaType.Red]: 1 });
     const castBolt = dispatchAction(boltSetup.state, {
       type: ActionType.CastSpell,
@@ -278,13 +330,32 @@ describe('General Compositional Oracle-Text Compiler (Zero Hand-Coded Cards)', (
       targets: [{ kind: 'OBJECT', id: oppBeastMoved.newObjectId }],
     });
     expect(castBolt.errors).toEqual([]);
+
+    // Also explicitly verify the alternate legal CR 616.1 ordering (Embermaw first -> 4, then Soul-Scar -> 4 -1/-1 counters)
+    const activeRepls = gatherActiveReplacementEffects(castBolt.nextState);
+    const emberId = activeRepls.find((e) => e.action === 'MODIFY_DAMAGE')!.id;
+    const ssmId = activeRepls.find((e) => e.action === 'DAMAGE_AS_MINUS_COUNTERS')!.id;
+    const boltOnStackObj = castBolt.nextState.objects[castBolt.nextState.stack[0]!.sourceId]!;
+    const altOrder = resolveDamageReplacement(
+      castBolt.nextState,
+      boltOnStackObj,
+      'p1',
+      castBolt.nextState.objects[oppBeastMoved.newObjectId]!,
+      3,
+      false,
+      [emberId, ssmId],
+    );
+    expect(altOrder.amount).toBe(4);
+    expect(altOrder.asMinusOneCounters).toBe(true);
+
+    // Resolving Lightning Bolt uses affected player's optimal CR 616.1 order (Soul-Scar first -> 3 counters, 5/5 -> 2/2)
     const res = resolveStack(castBolt.nextState);
     const evalState = evaluateAllCharacteristics(res.state);
     const beast = evalState.objects[oppBeastMoved.newObjectId]!;
     expect(beast.damageMarked).toBe(0);
-    expect(beast.counters[CounterType.MinusOneMinusOne]).toBe(4);
-    expect(beast.computed?.effective.power).toBe(1);
-    expect(beast.computed?.effective.toughness).toBe(1);
+    expect(beast.counters[CounterType.MinusOneMinusOne]).toBe(3);
+    expect(beast.computed?.effective.power).toBe(2);
+    expect(beast.computed?.effective.toughness).toBe(2);
   });
 
   it('compiles Colossal Growth (Layer 7c + Layer 6 EOT), Glorious Anthem (Layer 7c), and Topography Tracker (ETB Map token) purely from Scryfall text', () => {

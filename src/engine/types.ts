@@ -780,6 +780,7 @@ export interface ReplacementEffect {
   readonly destinationZone?: Zone;
   readonly counterType?: CounterKey;
   readonly amount?: number;
+  readonly useXValue?: boolean;
   readonly additiveDelta?: number;
   readonly multiplier?: number;
   readonly noncombatOnly?: boolean;

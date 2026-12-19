@@ -117,6 +117,7 @@ export interface CompactStateDiff {
     readonly movedToBottomCount?: number;
   }[];
   readonly continuousEffectsAdded: number;
+  readonly continuousEffectSummaries?: readonly string[];
   readonly pendingChoiceBefore: string;
   readonly pendingChoiceAfter: string;
   readonly eventTypes: readonly string[];
@@ -212,6 +213,7 @@ export function computeCompactStateDiff(
     readonly movedToBottomCount?: number;
   }[] = [];
   let continuousEffectsAdded = 0;
+  const continuousEffectSummaries: string[] = [];
 
   for (const evt of events) {
     if (evt.type === EventType.ZoneChanged) {
@@ -293,6 +295,29 @@ export function computeCompactStateDiff(
       });
     } else if (evt.type === EventType.ContinuousEffectAdded) {
       continuousEffectsAdded += 1;
+      const effId = typeof evt.details?.effectId === 'string' ? evt.details.effectId : undefined;
+      const ce = effId ? stateAfter.continuousEffects.find((e) => e.id === effId) : undefined;
+      if (ce) {
+        const op = ce.operation;
+        let desc = `Layer ${ce.layer}`;
+        if (op.layer === '7c') {
+          desc += `: ${op.powerDelta >= 0 ? '+' : ''}${op.powerDelta}/${op.toughnessDelta >= 0 ? '+' : ''}${op.toughnessDelta}`;
+        } else if (op.layer === '7b') {
+          desc += `: set P/T ${op.power ?? '*'}/${op.toughness ?? '*'}`;
+        } else if (op.layer === '6') {
+          const added = op.addKeywords?.length ? `+${op.addKeywords.join(',')}` : '';
+          const removed = op.removeKeywords?.length ? `-${op.removeKeywords.join(',')}` : '';
+          desc += `: ${[added, removed].filter(Boolean).join(' ') || 'abilities'}`;
+        } else if (op.layer === '4') {
+          const subs = op.setSubtypes?.length
+            ? `setSubtypes=[${op.setSubtypes.join(',')}]`
+            : op.addSubtypes?.length
+              ? `addSubtypes=[${op.addSubtypes.join(',')}]`
+              : 'type change';
+          desc += `: ${subs}`;
+        }
+        continuousEffectSummaries.push(`${desc} (${ce.duration})`);
+      }
     } else if (evt.type === EventType.PermanentTransformed && evt.objectId) {
       const obj = stateAfter.objects[evt.objectId];
       if (obj) {
@@ -328,6 +353,7 @@ export function computeCompactStateDiff(
     delayedTriggersCreated,
     librarySearches,
     continuousEffectsAdded,
+    ...(continuousEffectSummaries.length > 0 ? { continuousEffectSummaries } : {}),
     pendingChoiceBefore: stateBefore?.pendingChoice?.kind ?? 'none',
     pendingChoiceAfter: stateAfter.pendingChoice?.kind ?? 'none',
     eventTypes: events.map((e) => e.type),

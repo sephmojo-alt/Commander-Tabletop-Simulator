@@ -180,7 +180,7 @@ export function createPheliaExuberantShepherd(): CardCharacteristics {
       {
         id: 'phelia_attack_trigger',
         kind: AbilityKind.Triggered,
-        text: 'Whenever Phelia attacks, exile up to one other target nonland permanent.',
+        text: "Whenever Phelia attacks, exile up to one other target nonland permanent. At the beginning of the next end step, return that card to the battlefield under its owner's control. If it entered under your control, put a +1/+1 counter on Phelia.",
         condition: {
           eventType: EventType.CreatureAttacked,
           triggerOnSelfOnly: true,

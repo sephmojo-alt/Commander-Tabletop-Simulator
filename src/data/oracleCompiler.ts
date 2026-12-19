@@ -1463,12 +1463,13 @@ function tryCompileStaticOrReplacement(
     };
   }
 
-  // CR 614.1c: "~ enters with N <counter> counter(s) on it"
+  // CR 614.1c: "~ enters with N / X <counter> counter(s) on it"
   const etbCtrs = lower.match(
-    /^~\s+enters\s+with\s+(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+(\+1\/\+1|-1\/-1|charge|oil|shield|lore|loyalty)\s+counters?\s+on\s+it$/,
+    /^~\s+enters\s+with\s+(x|a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+(\+1\/\+1|-1\/-1|charge|oil|shield|lore|loyalty)\s+counters?\s+on\s+it$/,
   );
   if (etbCtrs) {
-    const amount = parseNumberToken(etbCtrs[1]) ?? 1;
+    const isX = etbCtrs[1] === 'x';
+    const amount = isX ? 0 : (parseNumberToken(etbCtrs[1]) ?? 1);
     const counterType = parseCounterKey(etbCtrs[2]!);
     return {
       id: `${idPrefix}_etb_counters`,
@@ -1481,6 +1482,7 @@ function tryCompileStaticOrReplacement(
           action: ReplacementActionKind.EnterWithCounters,
           counterType,
           amount,
+          ...(isX ? { useXValue: true } : {}),
           optional: false,
           duration: EffectDuration.WhileOnBattlefield,
         },
@@ -1614,7 +1616,7 @@ function tryCompileStaticOrReplacement(
 
   // CR 614: Damage modifiers (Embermaw Hellion, Torbran, Fiery Emancipation, etc.)
   const dmgReplMatch = lower.match(
-    /^if\s+(?:another\s+|a\s+)?(.+?)\s+source\s+you\s+control\s+would\s+deal\s+(noncombat\s+)?damage\b.+,\s*it\s+deals\s+(that\s+much\s+damage\s+plus\s+(\d+|one|two|three)|twice\s+that\s+much\s+damage|triple\s+that\s+much\s+damage)\s+instead$/,
+    /^if\s+(?:another\s+|a\s+)?(.+?)\s+source\s+you\s+control\s+would\s+deal\s+(noncombat\s+)?damage\b.+,\s*it\s+deals\s+(that\s+much\s+damage\s+plus\s+(\d+|one|two|three)|twice\s+that\s+much\s+damage|triple\s+that\s+much\s+damage)(?:\s+to\s+that\s+(?:permanent\s+or\s+player|creature\s+or\s+planeswalker|permanent|creature|player|planeswalker|battle))?\s+instead$/,
   );
   if (dmgReplMatch) {
     const srcDesc = dmgReplMatch[1]!;
@@ -1786,6 +1788,17 @@ function parseActivatedCosts(costPart: string): readonly CostComponent[] | null 
     }
     if (/^discard\s+a\s+card$/i.test(part)) {
       costs.push({ kind: CostComponentKind.Discard, amount: 1 });
+      continue;
+    }
+    const remCtr = part.match(
+      /^remove\s+(a|an|one|two|three|\d+)\s+(\+1\/\+1|-1\/-1|charge|oil|loyalty|lore|shield)\s+counters?\s+from\s+~$/i,
+    );
+    if (remCtr) {
+      costs.push({
+        kind: CostComponentKind.RemoveCounter,
+        counterType: parseCounterKey(remCtr[2]!),
+        amount: parseNumberToken(remCtr[1]) ?? 1,
+      });
       continue;
     }
     return null;

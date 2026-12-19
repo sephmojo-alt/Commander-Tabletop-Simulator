@@ -396,7 +396,7 @@ export function buildStackItemDetails(
     faceKey,
     ...(item.abilityId !== undefined ? { abilityId: item.abilityId } : {}),
     sourceId: item.sourceId,
-    sourceName: eff?.name ?? item.name,
+    sourceName: eff?.name ?? item.name.replace(/\s+trigger$/i, ''),
     ...(oracleText !== undefined ? { oracleText } : {}),
     ...(isOptional ? { optional: true } : {}),
     ...(baseMeta?.compileCoverage !== undefined ? { compileCoverage: baseMeta.compileCoverage } : {}),

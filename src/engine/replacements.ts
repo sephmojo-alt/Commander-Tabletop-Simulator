@@ -189,13 +189,63 @@ export function resolveZoneChangeReplacement(
   };
 }
 
+const HARMFUL_COUNTER_TYPES: ReadonlySet<string> = new Set([
+  CounterType.MinusOneMinusOne,
+  CounterType.Poison,
+  CounterType.Stun,
+  CounterType.Finality,
+]);
+
+function orderEffectsForCR616(
+  effects: readonly ReplacementEffect[],
+  wantMaximize: boolean,
+  preferredOrder?: readonly EffectId[],
+): readonly ReplacementEffect[] {
+  if (effects.length <= 1) return effects;
+  if (preferredOrder && preferredOrder.length > 0) {
+    const rank = new Map(preferredOrder.map((id, i) => [id, i]));
+    return [...effects].sort((a, b) => {
+      const ra = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+      const rb = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+      if (ra !== rb) return ra - rb;
+      return a.timestamp - b.timestamp;
+    });
+  }
+  // CR 616.1: Affected player chooses order of competing replacement effects.
+  // - To MAXIMIZE a beneficial quantity (tokens, +1/+1 counters): apply additive (+N) BEFORE multiplicative (*M).
+  // - To MINIMIZE a harmful quantity (damage, -1/-1 counters): apply DamageAsMinusCounters first (terminates damage event!)
+  //   or multiplicative (*M) BEFORE additive (+N).
+  return [...effects].sort((a, b) => {
+    const aSelf = a.kind === ReplacementKind.SelfReplacement ? 0 : 1;
+    const bSelf = b.kind === ReplacementKind.SelfReplacement ? 0 : 1;
+    if (aSelf !== bSelf) return aSelf - bSelf;
+
+    if (!wantMaximize) {
+      // DamageAsMinusCounters replaces damage with counter placement; per CR 616.1f/614.6,
+      // if affected player applies it first, subsequent damage modifiers no longer apply.
+      const aConv = a.action === ReplacementActionKind.DamageAsMinusCounters ? 0 : 1;
+      const bConv = b.action === ReplacementActionKind.DamageAsMinusCounters ? 0 : 1;
+      if (aConv !== bConv) return aConv - bConv;
+    }
+
+    const aAdd = (a.additiveDelta ?? 0) > 0 && (a.multiplier ?? 1) === 1 ? 0 : 1;
+    const bAdd = (b.additiveDelta ?? 0) > 0 && (b.multiplier ?? 1) === 1 ? 0 : 1;
+    if (aAdd !== bAdd) {
+      return wantMaximize ? aAdd - bAdd : bAdd - aAdd;
+    }
+    return a.timestamp - b.timestamp;
+  });
+}
+
 /**
- * Resolves CR 614.6 token-creation replacement effects (e.g. Doubling Season, Anointed Procession).
+ * Resolves CR 614.6 / CR 616.1 token-creation replacement effects (e.g. Doubling Season, Anointed Procession).
+ * Affected player (recipientControllerId) orders competing replacements to maximize tokens (additive before multiplicative).
  */
 export function resolveTokenCreationReplacement(
   state: GameState,
   recipientControllerId: PlayerId,
   baseCount: number,
+  preferredOrder?: readonly EffectId[],
 ): {
   readonly count: number;
   readonly appliedEffectIds: readonly EffectId[];
@@ -203,22 +253,24 @@ export function resolveTokenCreationReplacement(
   if (baseCount <= 0) {
     return { count: 0, appliedEffectIds: [] };
   }
-  const candidates = gatherActiveReplacementEffects(state);
+  const matching = gatherActiveReplacementEffects(state).filter(
+    (eff) =>
+      !eff.optional &&
+      eff.action === ReplacementActionKind.MultiplyTokens &&
+      eff.controllerId === recipientControllerId,
+  );
+  const ordered = orderEffectsForCR616(matching, true, preferredOrder);
   let count = baseCount;
   const appliedOrder: EffectId[] = [];
 
-  for (const eff of candidates) {
-    if (eff.optional) continue;
-    if (eff.action !== ReplacementActionKind.MultiplyTokens) continue;
-    if (eff.controllerId !== recipientControllerId) continue;
-
+  for (const eff of ordered) {
     let changed = false;
-    if (eff.multiplier !== undefined && eff.multiplier !== 1) {
-      count = Math.max(0, Math.floor(count * eff.multiplier));
-      changed = true;
-    }
     if (eff.additiveDelta !== undefined && eff.additiveDelta !== 0) {
       count = Math.max(0, count + eff.additiveDelta);
+      changed = true;
+    }
+    if (eff.multiplier !== undefined && eff.multiplier !== 1) {
+      count = Math.max(0, Math.floor(count * eff.multiplier));
       changed = true;
     }
     if (changed) {
@@ -230,13 +282,16 @@ export function resolveTokenCreationReplacement(
 }
 
 /**
- * Resolves CR 614.6 counter-placement replacement effects (e.g. Doubling Season, Hardened Scales, Benevolent Hydra).
+ * Resolves CR 614.6 / CR 616.1 counter-placement replacement effects (e.g. Doubling Season + Benevolent Hydra).
+ * Affected permanent's controller orders competing replacements (additive before multiplicative for beneficial counters;
+ * multiplicative before additive for harmful counters like -1/-1).
  */
 export function resolveCounterPlacementReplacement(
   state: GameState,
   targetObject: CardObject,
   counterType: CounterKey,
   baseAmount: number,
+  preferredOrder?: readonly EffectId[],
 ): {
   readonly amount: number;
   readonly appliedEffectIds: readonly EffectId[];
@@ -244,24 +299,23 @@ export function resolveCounterPlacementReplacement(
   if (baseAmount <= 0) {
     return { amount: 0, appliedEffectIds: [] };
   }
-  const candidates = gatherActiveReplacementEffects(state);
-  let amount = baseAmount;
-  const appliedOrder: EffectId[] = [];
   const targetCtrl = targetObject.computed?.controllerId ?? targetObject.controllerId;
-
-  for (const eff of candidates) {
-    if (eff.optional) continue;
-    if (eff.action !== ReplacementActionKind.MultiplyCounters) continue;
-    if (eff.counterType !== undefined && eff.counterType !== counterType) continue;
+  const matching = gatherActiveReplacementEffects(state).filter((eff) => {
+    if (eff.optional || eff.action !== ReplacementActionKind.MultiplyCounters) return false;
+    if (eff.counterType !== undefined && eff.counterType !== counterType) return false;
     if (eff.filter !== undefined) {
       const srcId = eff.sourceId === 'GAME_RULE' ? undefined : eff.sourceId;
-      if (!matchesObjectFilter(state, targetObject, eff.filter, eff.controllerId, srcId)) {
-        continue;
-      }
-    } else if (eff.controllerId !== targetCtrl) {
-      continue;
+      return matchesObjectFilter(state, targetObject, eff.filter, eff.controllerId, srcId);
     }
+    return eff.controllerId === targetCtrl;
+  });
 
+  const isBeneficial = !HARMFUL_COUNTER_TYPES.has(counterType);
+  const ordered = orderEffectsForCR616(matching, isBeneficial, preferredOrder);
+  let amount = baseAmount;
+  const appliedOrder: EffectId[] = [];
+
+  for (const eff of ordered) {
     let changed = false;
     if (eff.additiveDelta !== undefined && eff.additiveDelta !== 0) {
       amount = Math.max(0, amount + eff.additiveDelta);
@@ -280,8 +334,12 @@ export function resolveCounterPlacementReplacement(
 }
 
 /**
- * Resolves CR 614 damage replacement effects (e.g. Embermaw Hellion +1 damage,
+ * Resolves CR 614 / CR 616.1 damage replacement effects (e.g. Embermaw Hellion +1 damage,
  * Fiery Emancipation x3 damage, Soul-Scar Mage noncombat damage -> -1/-1 counters).
+ * Per CR 616.1, the affected player (or affected creature's controller) chooses replacement order:
+ * - Applying DamageAsMinusCounters first replaces the damage event with counter placement,
+ *   so remaining damage modifiers no longer apply (CR 616.1f / 614.6).
+ * - Applying multiplicative damage modifiers before additive ones minimizes incoming damage (x*3 + 1 < (x+1)*3).
  */
 export function resolveDamageReplacement(
   state: GameState,
@@ -290,6 +348,7 @@ export function resolveDamageReplacement(
   targetObject: CardObject | undefined,
   baseAmount: number,
   isCombatDamage: boolean,
+  preferredOrder?: readonly EffectId[],
 ): {
   readonly amount: number;
   readonly asMinusOneCounters: boolean;
@@ -298,24 +357,37 @@ export function resolveDamageReplacement(
   if (baseAmount <= 0) {
     return { amount: 0, asMinusOneCounters: false, appliedEffectIds: [] };
   }
-  const candidates = gatherActiveReplacementEffects(state);
+  const matching = gatherActiveReplacementEffects(state).filter((eff) => {
+    if (eff.optional) return false;
+    if (eff.noncombatOnly && isCombatDamage) return false;
+    if (eff.action === ReplacementActionKind.ModifyDamage) {
+      if (eff.filter !== undefined && sourceObject) {
+        const srcId = eff.sourceId === 'GAME_RULE' ? undefined : eff.sourceId;
+        return matchesObjectFilter(state, sourceObject, eff.filter, eff.controllerId, srcId);
+      }
+      return eff.controllerId === sourceControllerId;
+    }
+    if (eff.action === ReplacementActionKind.DamageAsMinusCounters) {
+      if (isCombatDamage || !targetObject) return false;
+      const targetEff = targetObject.computed?.effective ?? targetObject.base;
+      if (!targetEff.cardTypes.includes(CardType.Creature)) return false;
+      const targetCtrl = targetObject.computed?.controllerId ?? targetObject.controllerId;
+      return eff.controllerId === sourceControllerId && targetCtrl !== eff.controllerId;
+    }
+    return false;
+  });
+
+  const ordered = orderEffectsForCR616(matching, false, preferredOrder);
   let amount = baseAmount;
   let asMinusOneCounters = false;
   const appliedOrder: EffectId[] = [];
 
-  for (const eff of candidates) {
-    if (eff.optional) continue;
-    if (eff.noncombatOnly && isCombatDamage) continue;
+  for (const eff of ordered) {
+    // CR 616.1f / 614.6: Once damage has been replaced with placing -1/-1 counters,
+    // it is no longer a damage event, so subsequent ModifyDamage effects no longer apply.
+    if (asMinusOneCounters) break;
 
     if (eff.action === ReplacementActionKind.ModifyDamage) {
-      if (eff.filter !== undefined && sourceObject) {
-        const srcId = eff.sourceId === 'GAME_RULE' ? undefined : eff.sourceId;
-        if (!matchesObjectFilter(state, sourceObject, eff.filter, eff.controllerId, srcId)) {
-          continue;
-        }
-      } else if (eff.controllerId !== sourceControllerId) {
-        continue;
-      }
       let changed = false;
       if (eff.additiveDelta !== undefined && eff.additiveDelta !== 0) {
         amount = Math.max(0, amount + eff.additiveDelta);
@@ -329,13 +401,6 @@ export function resolveDamageReplacement(
         appliedOrder.push(eff.id);
       }
     } else if (eff.action === ReplacementActionKind.DamageAsMinusCounters) {
-      if (isCombatDamage) continue;
-      if (!targetObject) continue;
-      const targetEff = targetObject.computed?.effective ?? targetObject.base;
-      if (!targetEff.cardTypes.includes(CardType.Creature)) continue;
-      const targetCtrl = targetObject.computed?.controllerId ?? targetObject.controllerId;
-      if (eff.controllerId !== sourceControllerId) continue;
-      if (targetCtrl === eff.controllerId) continue;
       asMinusOneCounters = true;
       appliedOrder.push(eff.id);
     }

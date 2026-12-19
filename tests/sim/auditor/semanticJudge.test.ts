@@ -25,6 +25,7 @@ import { moveObjectToZone } from '../../../src/engine/zones';
 import { mapScryfallCardToDeckEntry } from '../../../src/data/scryfallMapper';
 import { parseOllamaPatches } from '../autofix';
 import { loadDecksFromFile, parseAutoLoopCliArgs } from './autoLoop';
+import { canonicalizeViolationSignature } from './bugHistory';
 import { parseAuditorCliArgs } from './cli';
 import {
   createAuditLedger,
@@ -36,6 +37,7 @@ import { auditWithRulesOracle } from './rulesOracle';
 import {
   clearSemanticJudgeCache,
   judgeEventTriggers,
+  judgeResolution,
   loadSemanticJudgeCache,
   type OllamaGenerateRequest,
   type SemanticJudgeVerdict,
@@ -932,5 +934,202 @@ describe('Generic Cached Semantic Oracle Judge (Mocked Ollama)', () => {
     );
     expect(patches).toHaveLength(1);
     expect(patches[0]?.content).toBe('const x = 1;\nconst y = 42;\nexport { x, y };\n');
+  });
+
+  it('enforces CR 714.3b Saga controller MAIN_1, self-only ETB, creature-only ETB, CR 608.2d optional energy, and canonical semantic dedup', () => {
+    const emptyDiff = {
+      players: {},
+      zoneTransitions: [],
+      battlefieldAdded: [],
+      battlefieldRemoved: [],
+      transformedObjects: [],
+      counterDeltas: [],
+      damageDealt: [],
+      tokensCreated: [],
+      triggersQueued: [],
+      triggersPushed: [],
+      delayedTriggersCreated: [],
+      librarySearches: [],
+      continuousEffectsAdded: 0,
+      pendingChoiceBefore: 'none',
+      pendingChoiceAfter: 'none',
+      eventTypes: [],
+    };
+    const seenPrompts: string[] = [];
+    const spyTransport = (req: OllamaGenerateRequest) => {
+      seenPrompts.push(req.prompt);
+      return JSON.stringify({
+        response: JSON.stringify({
+          reasoning: 'test',
+          status: 'MISSING_TRIGGER',
+          missingEffect: 'test miss',
+          confidence: 0.95,
+        }),
+      });
+    };
+    const localCache = new Map<string, SemanticJudgeVerdict>();
+
+    const sagaCard = {
+      objectId: 'obj_saga',
+      cardDefId: 'def_saga',
+      cardName: 'Nightmares and Daydreams',
+      activeFaceName: 'Nightmares and Daydreams',
+      faceKey: 'FRONT' as const,
+      controllerId: 'p1',
+      oracleText: '(As this Saga enters and after your draw step, add a lore counter.)\nI — Draw a card.',
+      subtypes: ['Saga'],
+      isTransformed: false,
+      hasBackFace: false,
+    };
+    const trackerCard = {
+      objectId: 'obj_tracker',
+      cardDefId: 'def_tracker',
+      cardName: 'Topography Tracker',
+      activeFaceName: 'Topography Tracker',
+      faceKey: 'FRONT' as const,
+      controllerId: 'p1',
+      oracleText: 'When this creature enters, create a Map token.',
+      subtypes: ['Merfolk', 'Scout'],
+      isTransformed: false,
+      hasBackFace: false,
+    };
+    const guideCard = {
+      objectId: 'obj_guide',
+      cardDefId: 'def_guide',
+      cardName: 'Guide of Souls',
+      activeFaceName: 'Guide of Souls',
+      faceKey: 'FRONT' as const,
+      controllerId: 'p1',
+      oracleText: 'Whenever another creature you control enters, you gain 1 life and get {E}.',
+      subtypes: ['Human', 'Cleric'],
+      isTransformed: false,
+      hasBackFace: false,
+    };
+
+    // 1. Opponent's MAIN_1 MUST NOT query Saga (CR 714.3b)
+    expect(
+      judgeEventTriggers(
+        {
+          eventType: 'STEP_CHANGED',
+          eventSummary: 'STEP_CHANGED',
+          activePlayerId: 'p2',
+          turn: 4,
+          step: 'MAIN_1',
+          seq: 1,
+          seed: 1,
+          diff: emptyDiff,
+        },
+        [sagaCard],
+        { cache: localCache, persistToDisk: false, transport: spyTransport },
+      ),
+    ).toHaveLength(0);
+
+    // 2. Different creature entering MUST NOT query self-only ETB (Topography Tracker)
+    expect(
+      judgeEventTriggers(
+        {
+          eventType: 'ENTERS_BATTLEFIELD',
+          eventSummary: 'ENTERS_BATTLEFIELD',
+          activePlayerId: 'p1',
+          eventObjectId: 'obj_other_bear',
+          eventObjectName: 'Stalwart Bear',
+          eventObjectControllerId: 'p1',
+          eventObjectTypes: ['CREATURE'],
+          turn: 4,
+          step: 'MAIN_1',
+          seq: 2,
+          seed: 1,
+          diff: emptyDiff,
+        },
+        [trackerCard],
+        { cache: localCache, persistToDisk: false, transport: spyTransport },
+      ),
+    ).toHaveLength(0);
+
+    // 3. Land (Plains) entering MUST NOT query creature-only ETB (Guide of Souls)
+    expect(
+      judgeEventTriggers(
+        {
+          eventType: 'ENTERS_BATTLEFIELD',
+          eventSummary: 'ENTERS_BATTLEFIELD',
+          activePlayerId: 'p1',
+          eventObjectId: 'obj_plains',
+          eventObjectName: 'Plains',
+          eventObjectControllerId: 'p1',
+          eventObjectTypes: ['LAND'],
+          turn: 4,
+          step: 'MAIN_1',
+          seq: 3,
+          seed: 1,
+          diff: emptyDiff,
+        },
+        [guideCard],
+        { cache: localCache, persistToDisk: false, transport: spyTransport },
+      ),
+    ).toHaveLength(0);
+
+    // 4. Optional {E}{E}{E} trigger when controllerEnergyBefore < 3 returns OK deterministically (0 Ollama calls!)
+    const optRes = judgeResolution(
+      {
+        cardDefId: 'def_guide',
+        cardName: 'Guide of Souls',
+        abilityOrFaceKey: 'FRONT:guide_attack_trigger',
+        kind: 'TRIGGERED_ABILITY',
+        oracleText: 'Whenever you attack, you may pay {E}{E}{E}. When you do, put two +1/+1 counters.',
+        eventType: 'STACK_RESOLVE',
+        controllerId: 'p1',
+        controllerEnergyBefore: 2,
+        controllerEnergyAfter: 2,
+        optional: true,
+        delta: {
+          lifeDelta: 0,
+          energyDelta: 0,
+          zoneChanges: 0,
+          countersDelta: 0,
+          damageDealt: 0,
+          tokensCreated: 0,
+          cardsDrawn: 0,
+          continuousEffectsAdded: 0,
+          pendingChoiceKind: 'none',
+        },
+        turn: 4,
+        step: 'DECLARE_ATTACKERS',
+        seq: 4,
+        seed: 1,
+      },
+      { cache: localCache, persistToDisk: false, transport: spyTransport },
+    );
+    expect(optRes.verdict.status).toBe('OK');
+    expect(seenPrompts).toHaveLength(0);
+
+    // 5. Canonical semantic dedup collapses distinct LLM prose phrasings into 1 signature
+    const sigA = canonicalizeViolationSignature({
+      checkName: 'clause-contract',
+      cardNameOrRule: 'Phelia, Exuberant Shepherd (semantic-judge :: WRONG_STATE)',
+      summary: 'Delayed trigger',
+      seed: 1,
+      seq: 10,
+      turn: 3,
+      step: TurnStep.DeclareAttackers,
+      expected: 'a',
+      actual: 'b',
+      details: { abilityKey: 'FRONT:delayed_trg_3' },
+    });
+    const sigB = canonicalizeViolationSignature({
+      checkName: 'clause-contract',
+      cardNameOrRule: 'Phelia, Exuberant Shepherd (semantic-judge :: WRONG_STATE)',
+      summary: 'put a +1/+1 counter on Phelia, Exuberant Shepherd',
+      seed: 2,
+      seq: 40,
+      turn: 7,
+      step: TurnStep.EndStep,
+      expected: 'a',
+      actual: 'b',
+      details: { abilityKey: 'FRONT:delayed_trg_19' },
+    });
+    expect(sigA).toBe(sigB);
+    expect(sigA).toBe(
+      'clause-contract :: Phelia, Exuberant Shepherd (semantic-judge :: WRONG_STATE) :: FRONT:delayed_trigger',
+    );
   });
 });

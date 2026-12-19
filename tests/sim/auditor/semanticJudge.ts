@@ -33,7 +33,7 @@ const VALID_STATUSES: ReadonlySet<string> = new Set<SemanticJudgeStatus>([
   'WRONG_STATE',
 ]);
 
-export const SEMANTIC_CACHE_VERSION = 'v3';
+export const SEMANTIC_CACHE_VERSION = 'v4';
 export const DEFAULT_SEMANTIC_JUDGE_ENDPOINT = 'http://127.0.0.1:11434/api/generate';
 export const DEFAULT_SEMANTIC_JUDGE_MODEL = 'qwen2.5-coder:7b';
 export const DEFAULT_SEMANTIC_JUDGE_CACHE_PATH = path.join(
@@ -487,7 +487,11 @@ function formatObservedEffects(diff?: CompactStateDiff, delta?: ResolutionDeltaS
     for (const xf of diff.transformedObjects) {
       lines.push(`- TRANSFORMED: ${xf.name} -> ${xf.activeFaceName} (back=${xf.isTransformed})`);
     }
-    if (diff.continuousEffectsAdded > 0) {
+    if (diff.continuousEffectSummaries && diff.continuousEffectSummaries.length > 0) {
+      for (const s of diff.continuousEffectSummaries) {
+        lines.push(`- CONTINUOUS EFFECT: ${s}`);
+      }
+    } else if (diff.continuousEffectsAdded > 0) {
       lines.push(`- CONTINUOUS EFFECTS ADDED: ${diff.continuousEffectsAdded}`);
     }
     if (diff.pendingChoiceAfter !== 'none') {
@@ -507,6 +511,7 @@ function buildResolutionPrompt(trace: ResolutionTrace): string {
     'Compare the resolving OracleText against ObservedEffects below and determine whether ALL mandatory clauses executed.',
     'Rules to respect:',
     '- If ObservedEffects matches the OracleText (e.g., exiled the targeted permanent and scheduled the delayed trigger; created the specified token; gained life and energy; added counters & continuous effects), status MUST be "OK".',
+    '- Interactive choice prompts: if PENDING CHOICE PROMPT is OPTIONAL_PAYMENT, CHOOSE_PERMANENT_TO_BOUNCE, SEARCH_LIBRARY, or SCRY_OR_SURVEIL, resolution intentionally paused to ask the player for input. Any post-choice effect (e.g. dealing damage equal to the energy paid after "you may pay any amount of {E}") executes AFTER the player answers the prompt — so executing pre-choice effects (like adding {E}{E}{E}) and opening the prompt is "OK".',
     '- Optional costs ("you may pay {E}{E}{E}"): if energyBefore < 3, the controller CANNOT pay, so doing nothing is "OK". If the controller paid energy (-3) and queued a reflexive trigger, the outer trigger executed completely ("OK").',
     '- Conditional bonuses ("If it entered under your control, ..."): ONLY apply if the OracleText itself contains that clause AND the ZONE MOVE controller equals ControllerState.controller. If the card entered under an opponent\'s control, NOT applying the bonus is "OK".',
     '- "up to one target" with Targets=[] legally resolves doing nothing ("OK").',
@@ -612,6 +617,20 @@ export function judgeResolution(
   });
 
   const { cache, cachePath, persistToDisk } = resolveCache(options);
+
+  // CR 608.2d deterministic check: an optional "{E}..." payment trigger whose controller
+  // has fewer than the required energy counters legally cannot pay and produces zero delta.
+  if (trace.optional && isZeroDelta(trace.delta) && trace.controllerEnergyBefore !== undefined) {
+    const payEnergyReq = trace.oracleText.match(/\byou\s+may\s+pay\s+((?:\{E\})+)/i);
+    if (payEnergyReq) {
+      const needed = (payEnergyReq[1]!.match(/\{E\}/gi) ?? []).length;
+      if (needed > 0 && trace.controllerEnergyBefore < needed) {
+        const okVerdict = normalizeVerdict({ status: 'OK', missingEffect: '', confidence: 1 });
+        return { verdict: okVerdict, cacheHit: true, cacheKey, oracleTextHash, deltaFingerprint };
+      }
+    }
+  }
+
   const cached = cache.get(cacheKey);
   if (cached) {
     return { verdict: cached, cacheHit: true, cacheKey, oracleTextHash, deltaFingerprint };
@@ -689,8 +708,28 @@ function isCardPotentiallyRelevantToEvent(
   switch (eventTrace.eventType) {
     case 'ENTERS_BATTLEFIELD': {
       if (!matchesAnyCond(/\benters?\b/)) return false;
-      // If all ETB conditions specify "another" and the entering object IS this permanent, CR 603.2 cannot trigger
       const etbConds = condClauses.filter((c) => /\benters?\b/.test(c));
+      const shortName = card.cardName.split(',')[0]!.trim().toLowerCase();
+      // CR 603.2: Strictly self-only ETB ("When ~ / this creature enters") cannot fire when a DIFFERENT object enters
+      const allSelfEtb =
+        etbConds.length > 0 &&
+        etbConds.every(
+          (c) =>
+            (c.includes(card.activeFaceName.toLowerCase()) ||
+              c.includes(shortName) ||
+              /\bthis\s+(?:creature|permanent|land|artifact|enchantment|saga|planeswalker)\b|\b~\b/.test(c)) &&
+            !/\b(?:another|a creature|a land|an artifact|an enchantment|a permanent|one or more|creatures|permanents)\b/.test(
+              c,
+            ),
+        );
+      if (
+        allSelfEtb &&
+        eventTrace.eventObjectId !== undefined &&
+        eventTrace.eventObjectId !== card.objectId
+      ) {
+        return false;
+      }
+      // If all ETB conditions specify "another" and the entering object IS this permanent, CR 603.2 cannot trigger
       if (
         eventTrace.eventObjectId === card.objectId &&
         etbConds.length > 0 &&
@@ -706,6 +745,26 @@ function isCardPotentiallyRelevantToEvent(
         etbConds.every((c) => /\byou control\b/.test(c))
       ) {
         return false;
+      }
+      // Card-type pre-filter: e.g., "Whenever another creature enters" never triggers on a Plains (LAND)
+      if (eventTrace.eventObjectTypes !== undefined && eventTrace.eventObjectTypes.length > 0 && etbConds.length > 0) {
+        const typesUpper = new Set(eventTrace.eventObjectTypes.map((t) => t.toUpperCase()));
+        const allRequireCreatureOnly = etbConds.every(
+          (c) =>
+            /\bcreatures?\b/.test(c) &&
+            !/\b(?:land|artifact|enchantment|planeswalker|permanent|card)\b/.test(c),
+        );
+        if (allRequireCreatureOnly && !typesUpper.has('CREATURE')) {
+          return false;
+        }
+        const allRequireLandOnly = etbConds.every(
+          (c) =>
+            /\blands?\b/.test(c) &&
+            !/\b(?:creature|artifact|enchantment|planeswalker|permanent|card)\b/.test(c),
+        );
+        if (allRequireLandOnly && !typesUpper.has('LAND')) {
+          return false;
+        }
       }
       return true;
     }
@@ -765,7 +824,10 @@ function isCardPotentiallyRelevantToEvent(
       return true;
     }
     case 'STEP_CHANGED': {
-      if (isSaga && eventTrace.step === 'MAIN_1') return true;
+      // CR 714.3b: Sagas gain a lore counter ONLY at the beginning of their controller's precombat main phase
+      if (isSaga && eventTrace.step === 'MAIN_1') {
+        return eventTrace.activePlayerId === undefined || eventTrace.activePlayerId === card.controllerId;
+      }
       const stepReByStep: Readonly<Record<string, RegExp>> = {
         UPKEEP: /\bupkeep\b/,
         DRAW: /\bdraw step\b/,
@@ -864,13 +926,16 @@ export function judgeEventTriggers(
           ? '1'
           : '0'
         : '?';
+    const mentionsSubtype = /\b(?:non-[a-z]+|cat|human|dog|goblin|elf|zombie|angel|soldier|wizard|sliver|merfolk|dragon|shaman|rogue)\b/i.test(
+      card.oracleText,
+    );
     const eventCtxTag = [
       `step=${eventTrace.step}`,
       `myTurn=${eventTrace.activePlayerId !== undefined ? (eventTrace.activePlayerId === card.controllerId ? '1' : '0') : '?'}`,
       `self=${eventTrace.eventObjectId !== undefined ? (eventTrace.eventObjectId === card.objectId ? '1' : '0') : '?'}`,
       `sameCtrl=${eventTrace.eventObjectControllerId !== undefined ? (eventTrace.eventObjectControllerId === card.controllerId ? '1' : '0') : '?'}`,
       `objTypes=${(eventTrace.eventObjectTypes ?? []).join(',')}`,
-      `objSubs=${(eventTrace.eventObjectSubtypes ?? []).join(',')}`,
+      ...(mentionsSubtype ? [`objSubs=${(eventTrace.eventObjectSubtypes ?? []).join(',')}`] : []),
       `gl=${ctrlLifeGained}`,
       ...(eventTrace.eventType === 'ATTACKERS_DECLARED'
         ? [`atk=${(eventTrace.attackerCount ?? 0) > 0 ? '1+' : '0'}`, `selfAtk=${selfAttacked}`, `nhAlly=${nonHumanAllyAttacked}`]

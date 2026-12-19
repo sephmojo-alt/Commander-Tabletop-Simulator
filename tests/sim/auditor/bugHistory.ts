@@ -56,6 +56,20 @@ export function normalizeAuditText(raw: string): string {
 
 export function canonicalizeViolationSignature(v: AuditViolation): string {
   const normRule = normalizeAuditText(v.cardNameOrRule);
+  // Semantic judge findings include free-text LLM `missingEffect` in `summary`, which would
+  // fragment a single bug into many signatures. Canonicalize by (checkName, cardNameOrRule, abilityKey).
+  if (normRule.includes('(semantic-judge ::')) {
+    const rawAbilityKey =
+      typeof v.details?.abilityKey === 'string' && v.details.abilityKey.trim().length > 0
+        ? v.details.abilityKey.trim()
+        : typeof v.details?.eventType === 'string'
+          ? v.details.eventType
+          : 'semantic';
+    const normAbilityKey = rawAbilityKey
+      .replace(/delayed_trg_\d+/g, 'delayed_trigger')
+      .replace(/reflexive_trg_\d+/g, 'reflexive_trigger');
+    return `${v.checkName} :: ${normRule} :: ${normAbilityKey}`;
+  }
   const normSummary = normalizeAuditText(v.summary);
   return `${v.checkName} :: ${normRule} :: ${normSummary}`;
 }

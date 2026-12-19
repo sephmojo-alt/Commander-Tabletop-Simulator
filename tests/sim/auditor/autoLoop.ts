@@ -173,6 +173,7 @@ export interface UniqueBugFixOutcome {
   readonly movedToRegressionPath?: string;
   readonly escalated: boolean;
   readonly skipped?: boolean;
+  readonly compilerGap?: boolean;
   readonly regression?: boolean;
   readonly error?: string;
 }
@@ -186,6 +187,7 @@ export interface AutoLoopSummary {
   readonly totalViolations: number;
   readonly autoFixed: number;
   readonly escalated: number;
+  readonly compilerCoverageGaps?: number;
   readonly skippedAlreadyEscalated: number;
   readonly regressionsDetected: number;
   readonly outcomes: readonly UniqueBugFixOutcome[];
@@ -637,6 +639,9 @@ export function formatAutoLoopSummaryTable(summary: AutoLoopSummary): string {
   lines.push(`Unique Bugs Found | ${summary.uniqueBugsFound} (${summary.totalViolations} total)`);
   lines.push(`Auto-Fixed        | ${summary.autoFixed}`);
   lines.push(`Escalated         | ${summary.escalated}`);
+  if ((summary.compilerCoverageGaps ?? 0) > 0) {
+    lines.push(`Compiler Gaps     | ${summary.compilerCoverageGaps}`);
+  }
   if (summary.skippedAlreadyEscalated > 0) {
     lines.push(`Skipped (Cached)  | ${summary.skippedAlreadyEscalated}`);
   }
@@ -649,11 +654,13 @@ export function formatAutoLoopSummaryTable(summary: AutoLoopSummary): string {
     for (const o of summary.outcomes) {
       const status = o.skipped
         ? 'SKIPPED'
-        : o.fixed
-          ? 'FIXED'
-          : o.regression
-            ? 'REGRESSION-ESCALATED'
-            : 'ESCALATED';
+        : o.compilerGap
+          ? 'COMPILER-GAP'
+          : o.fixed
+            ? 'FIXED'
+            : o.regression
+              ? 'REGRESSION-ESCALATED'
+              : 'ESCALATED';
       lines.push(
         `[${status}] seed=${o.sampleSeed} (${o.duplicateCount}x) tries=${o.attempts} branch=${o.branchName} :: ${o.signature}`,
       );
@@ -947,8 +954,29 @@ export async function runAuditAutoLoop(
   }> = [];
   let autoFixed = 0;
   let escalated = 0;
+  let compilerCoverageGaps = 0;
   let skippedAlreadyEscalated = 0;
   let regressionsDetected = 0;
+
+  // Track cards in loadedDecks whose Oracle text only compiled partially (`compileCoverage === 'PARTIAL'`).
+  // Those gaps belong in `src/data/oracleCompiler.ts`, NOT `src/engine/*.ts` local Ollama patch retries.
+  const partialCompiledCardNames = new Set<string>();
+  for (const deck of loadedDecks) {
+    for (const entry of [...deck.commanders, ...deck.library, ...(deck.sideboard ?? [])]) {
+      const hasUnparsed =
+        entry.base.compileCoverage === 'PARTIAL' ||
+        (entry.base.unparsedClauses?.length ?? 0) > 0 ||
+        (entry.backFace !== undefined &&
+          (entry.backFace.compileCoverage === 'PARTIAL' ||
+            (entry.backFace.unparsedClauses?.length ?? 0) > 0));
+      if (hasUnparsed) {
+        partialCompiledCardNames.add(entry.base.name.trim().toLowerCase());
+        if (entry.backFace) {
+          partialCompiledCardNames.add(entry.backFace.name.trim().toLowerCase());
+        }
+      }
+    }
+  }
 
   const totalBugs = sortedBugs.length;
   for (let bugIdx = 0; bugIdx < totalBugs; bugIdx += 1) {
@@ -984,6 +1012,48 @@ export async function runAuditAutoLoop(
       deps.log(
         `[AUDIT:AUTO] ${bugTag} REGRESSION detected for previously fixed bug (fixedAt=${existingEntry?.commitSha ?? 'unknown'}): ${bug.signature}`,
       );
+    }
+
+    const bugCardBaseName = bug.cardNameOrRule.split(' (')[0]?.trim().toLowerCase() ?? '';
+    const isCompilerGap =
+      bug.cardNameOrRule.includes('(unhandled-clause)') ||
+      (bugCardBaseName.length > 0 && partialCompiledCardNames.has(bugCardBaseName));
+    if (isCompilerGap) {
+      deps.log(
+        `[AUDIT:AUTO] ${bugTag} Compiler coverage gap ("${bug.cardNameOrRule.split(' (')[0]?.trim()}") — skipping src/engine/ Ollama retries (${bug.count}x, sample seed=${bug.sampleSeed}, seq=${bug.sampleSeq})`,
+      );
+      const seedOrTicket = `audit-seed-${bug.sampleSeed}`;
+      const diffSummary = `seq=${bug.sampleSeq} T${bug.sampleTurn}/${bug.sampleStep} | ${bug.signature}`;
+      deps.appendEscalation({
+        dateUtc: new Date().toISOString(),
+        seedOrTicket,
+        branch: branchName,
+        category: 'COMPILER_GAP',
+        summary: `${diffSummary} | partial oracleCompiler coverage (src/data/oracleCompiler.ts)`.slice(0, 240),
+        dumpPath: dumpFilePath,
+      });
+      history = upsertBugHistoryEntry(history, {
+        signature: bug.signature,
+        status: 'escalated',
+        occurrences: bug.count,
+        commitSha: headSha,
+        sampleSeed: bug.sampleSeed,
+      });
+      historyDirty = true;
+      compilerCoverageGaps += 1;
+      outcomes.push({
+        signature: bug.signature,
+        slug,
+        branchName,
+        sampleSeed: bug.sampleSeed,
+        duplicateCount: bug.count,
+        fixed: false,
+        attempts: 0,
+        escalated: false,
+        compilerGap: true,
+        error: 'Partial oracleCompiler coverage (belongs in src/data/oracleCompiler.ts)',
+      });
+      continue;
     }
 
     const skipLocal = args.skipLocalComplex && COMPLEX_CHECK_CATEGORIES.has(bug.checkName);
@@ -1414,6 +1484,7 @@ export async function runAuditAutoLoop(
     totalViolations: batch.totalViolations,
     autoFixed,
     escalated,
+    ...(compilerCoverageGaps > 0 ? { compilerCoverageGaps } : {}),
     skippedAlreadyEscalated,
     regressionsDetected,
     outcomes,
