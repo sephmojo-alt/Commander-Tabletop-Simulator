@@ -207,7 +207,10 @@ export function shouldAutoPassPriority(state: GameState, seatIdx: number): boole
   const player = state.players[seatIdx];
   if (!player || player.lost) return true;
 
-  // 1. F6 Yield Until End of Turn
+  // 1. Hold Priority or F6 Yield Until End of Turn
+  if (state.priority.holdPrioritySeats.includes(seatIdx)) {
+    return false;
+  }
   if (state.priority.yieldedUntilEotSeats.includes(seatIdx)) {
     return true;
   }
@@ -228,6 +231,18 @@ export function shouldAutoPassPriority(state: GameState, seatIdx: number): boole
     Object.values(state.combat.attackers).some(a => a.targetSeat === seatIdx)
   ) {
     return false;
+  }
+
+  // 4. For human players, never auto-pass if they hold an Instant or Flash spell in hand
+  if (!player.isAI) {
+    const hasInstantSpeedInHand = player.zones.hand.some(cid => {
+      const c = state.cards[cid];
+      if (!c) return false;
+      return /\binstant\b/i.test(c.typeLine) || c.keywords.includes('Flash') || /\bflash\b/i.test(c.oracleText || '');
+    });
+    if (hasInstantSpeedInHand) {
+      return false;
+    }
   }
 
   // 4. Empty stack: check configured step stops!
