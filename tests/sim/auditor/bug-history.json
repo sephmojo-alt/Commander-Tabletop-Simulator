@@ -4,37 +4,37 @@
     "layers :: Rule 613 Layers (Sky Striker) :: Layer 1-7 characteristic drift: P/T 3/2 != 5/4; subtypes [Soldier] != [Angel,Soldier]": {
       "signature": "layers :: Rule 613 Layers (Sky Striker) :: Layer 1-7 characteristic drift: P/T 3/2 != 5/4; subtypes [Soldier] != [Angel,Soldier]",
       "status": "escalated",
-      "count": 2,
+      "count": 4,
       "firstSeen": "2026-12-19T01:58:36.064Z",
-      "lastSeen": "2026-12-19T01:58:36.064Z",
-      "commitSha": "b446714",
+      "lastSeen": "2026-12-19T02:08:36.408Z",
+      "commitSha": "71d7c9f",
       "sampleSeed": 3
     },
     "layers :: Rule 613 Layers (Phelia, Exuberant Shepherd) :: Layer 1-7 characteristic drift: P/T 2/2 != 4/4; subtypes [Dog] != [Angel,Dog]; keywords [FLASH] != [FLASH,FLYING]": {
       "signature": "layers :: Rule 613 Layers (Phelia, Exuberant Shepherd) :: Layer 1-7 characteristic drift: P/T 2/2 != 4/4; subtypes [Dog] != [Angel,Dog]; keywords [FLASH] != [FLASH,FLYING]",
       "status": "escalated",
-      "count": 1,
+      "count": 2,
       "firstSeen": "2026-12-19T01:58:36.065Z",
-      "lastSeen": "2026-12-19T01:58:36.065Z",
-      "commitSha": "b446714",
+      "lastSeen": "2026-12-19T02:08:36.409Z",
+      "commitSha": "71d7c9f",
       "sampleSeed": 25
     },
     "layers :: Rule 613 Layers (Stalwart Bear) :: Layer 1-7 characteristic drift: P/T 2/2 != 4/4; subtypes [Soldier] != [Angel,Soldier]; keywords [] != [FLYING]": {
       "signature": "layers :: Rule 613 Layers (Stalwart Bear) :: Layer 1-7 characteristic drift: P/T 2/2 != 4/4; subtypes [Soldier] != [Angel,Soldier]; keywords [] != [FLYING]",
       "status": "escalated",
-      "count": 1,
+      "count": 2,
       "firstSeen": "2026-12-19T01:58:36.066Z",
-      "lastSeen": "2026-12-19T01:58:36.066Z",
-      "commitSha": "b446714",
+      "lastSeen": "2026-12-19T02:08:36.410Z",
+      "commitSha": "71d7c9f",
       "sampleSeed": 20
     },
     "layers :: Rule 613 Layers (White Flyers Champion) :: Layer 1-7 characteristic drift: P/T 4/4 != 12/12; subtypes [Soldier] != [Angel,Soldier]; keywords [VIGILANCE] != [FLYING,VIGILANCE]": {
       "signature": "layers :: Rule 613 Layers (White Flyers Champion) :: Layer 1-7 characteristic drift: P/T 4/4 != 12/12; subtypes [Soldier] != [Angel,Soldier]; keywords [VIGILANCE] != [FLYING,VIGILANCE]",
       "status": "escalated",
-      "count": 1,
+      "count": 2,
       "firstSeen": "2026-12-19T01:58:36.067Z",
-      "lastSeen": "2026-12-19T01:58:36.067Z",
-      "commitSha": "b446714",
+      "lastSeen": "2026-12-19T02:08:36.411Z",
+      "commitSha": "71d7c9f",
       "sampleSeed": 13
     }
   }
