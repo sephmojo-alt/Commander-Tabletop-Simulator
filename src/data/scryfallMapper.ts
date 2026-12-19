@@ -319,6 +319,10 @@ function mapFace(
     ...(compiled.sagaFinalChapter !== undefined
       ? { sagaFinalChapter: compiled.sagaFinalChapter }
       : {}),
+    ...(compiled.cantBlock ? { cantBlock: true } : {}),
+    ...(compiled.cantBeBlocked ? { cantBeBlocked: true } : {}),
+    ...(compiled.mustAttackIfAble ? { mustAttackIfAble: true } : {}),
+    ...(compiled.cantBeCountered ? { cantBeCountered: true } : {}),
     compileCoverage: compiled.compileCoverage,
     ...(compiled.unparsedClauses.length > 0
       ? { unparsedClauses: compiled.unparsedClauses }

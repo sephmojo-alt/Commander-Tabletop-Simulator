@@ -399,6 +399,7 @@ export function buildStackItemDetails(
     sourceName: eff?.name ?? item.name.replace(/\s+trigger$/i, ''),
     ...(oracleText !== undefined ? { oracleText } : {}),
     ...(isOptional ? { optional: true } : {}),
+    ...(item.wasKicked !== undefined ? { wasKicked: item.wasKicked } : {}),
     ...(baseMeta?.compileCoverage !== undefined ? { compileCoverage: baseMeta.compileCoverage } : {}),
     ...(baseMeta?.unparsedClauses !== undefined ? { unparsedClauses: baseMeta.unparsedClauses } : {}),
     targetIds: item.targets.map((t) => t.id),

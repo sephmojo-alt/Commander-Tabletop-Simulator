@@ -510,15 +510,26 @@ export function castSpell(
     }
   }
 
+  const wasKicked = Boolean(action.kicked);
+  if (wasKicked && (!spellAbility?.kickerCost || spellAbility.kickerCost.length === 0)) {
+    return errorResult(state, {
+      code: EngineErrorCode.InvalidAction,
+      message: `"${effective.name}" does not have a kicker cost`,
+    });
+  }
+
+  const combinedAdditionalCosts: CostComponent[] = [
+    ...(spellAbility?.additionalCosts ?? []),
+    ...(wasKicked && spellAbility?.kickerCost ? spellAbility.kickerCost : []),
+  ];
+
   const calculated = calculateTotalCost(state, {
     object: obj,
     casterId: action.playerId,
     fromZone: action.fromZone,
     xValue,
     ...(altCost !== undefined ? { alternativeCost: altCost } : {}),
-    ...(spellAbility?.additionalCosts !== undefined
-      ? { additionalCosts: spellAbility.additionalCosts }
-      : {}),
+    ...(combinedAdditionalCosts.length > 0 ? { additionalCosts: combinedAdditionalCosts } : {}),
   });
 
   const nextPool = payManaCost(player.manaPool, calculated.mana);
@@ -599,6 +610,13 @@ export function castSpell(
   const tsAlloc = allocateTimestamp(current);
   current = tsAlloc.nextState;
 
+  const resolvedEffects =
+    wasKicked && spellAbility?.kickedEffects && spellAbility.kickedEffects.length > 0
+      ? spellAbility.kickedReplacesBase
+        ? spellAbility.kickedEffects
+        : [...modeResult.effects, ...spellAbility.kickedEffects]
+      : modeResult.effects;
+
   const stackItem: StackItem = {
     id: stkAlloc.id,
     kind: StackItemKind.Spell,
@@ -612,8 +630,9 @@ export function castSpell(
     targets,
     targetSpecs: modeResult.targetSpecs,
     ...(action.divisions !== undefined ? { divisions: action.divisions } : {}),
-    effects: modeResult.effects,
+    effects: resolvedEffects,
     paidCost: calculated,
+    ...(wasKicked ? { wasKicked: true } : {}),
     isCopy: false,
     castFromZone: action.fromZone,
     timestamp: tsAlloc.timestamp,

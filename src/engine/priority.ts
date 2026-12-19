@@ -738,6 +738,20 @@ function handleBaselineCombatAction(state: GameState, action: Action): EngineRes
       if (ctrl !== action.playerId || !eff.cardTypes.includes(CardType.Creature)) {
         return errorResult(state, EngineErrorCode.IllegalBlocker, 'Invalid blocker');
       }
+      if (eff.cantBlock) {
+        return errorResult(state, EngineErrorCode.IllegalBlocker, `${eff.name} can't block`);
+      }
+      for (const attId of decl.blockingAttackerIds) {
+        const attObj = state.objects[attId];
+        const attEff = attObj ? (attObj.computed?.effective ?? attObj.base) : undefined;
+        if (attEff?.cantBeBlocked) {
+          return errorResult(
+            state,
+            EngineErrorCode.IllegalBlocker,
+            `${attEff.name} can't be blocked`,
+          );
+        }
+      }
       nextBlockers.push({
         blockerId: decl.blockerId,
         controllerId: action.playerId,

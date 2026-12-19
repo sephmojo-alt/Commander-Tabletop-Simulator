@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mapScryfallCardToDeckEntry } from '../../src/data/scryfallMapper';
 import { evaluateAllCharacteristics } from '../../src/engine/layers';
+import { getLegalActions } from '../../src/engine/legalActions';
 import { addManaToPool, parseManaCost } from '../../src/engine/mana';
 import { dispatchAction } from '../../src/engine/priority';
 import {
@@ -10,19 +11,26 @@ import {
 } from '../../src/engine/replacements';
 import { createInitialGameState } from '../../src/engine/state';
 import {
+  AbilityKind,
   ActionType,
   CardType,
   Color,
   CounterType,
+  EffectDuration,
+  EngineErrorCode,
   EventType,
   Keyword,
   ManaType,
+  TurnPhase,
   TurnStep,
   Zone,
+  type ActivatedAbility,
   type CardCharacteristics,
   type DeckCardEntry,
   type GameState,
   type PlayerDeckInput,
+  type SpellAbility,
+  type StaticAbility,
 } from '../../src/engine/types';
 import { moveObjectToZone } from '../../src/engine/zones';
 
@@ -488,5 +496,415 @@ describe('General Compositional Oracle-Text Compiler (Zero Hand-Coded Cards)', (
     expect(
       resolved.state.battlefield.some((id) => resolved.state.objects[id]?.base.name === 'Goblin Shaman'),
     ).toBe(true);
+  });
+
+  it('compiles real Scryfall Colossal Growth with Kicker {R} and applies unkicked (+3/+3) vs kicked (+4/+4, trample, haste) ONLY to the targeted creature', () => {
+    const realColossal = mapScryfallCardToDeckEntry({
+      name: 'Colossal Growth',
+      mana_cost: '{1}{G}',
+      cmc: 2,
+      type_line: 'Instant',
+      oracle_text:
+        'Kicker {R} (You may pay an additional {R} as you cast this spell.)\nTarget creature gets +3/+3 until end of turn. If this spell was kicked, instead that creature gets +4/+4 and gains trample and haste until end of turn.',
+      colors: ['G'],
+      color_identity: ['G', 'R'],
+    });
+    expect(realColossal.base.compileCoverage).toBe('FULL');
+    const spellAb = realColossal.base.abilities.find((a): a is SpellAbility => a.kind === AbilityKind.Spell)!;
+    expect(spellAb).toBeDefined();
+    expect(spellAb.kickerCost).toHaveLength(1);
+    expect(spellAb.kickerCost![0]?.mana?.R).toBe(1);
+    expect(spellAb.kickedReplacesBase).toBe(true);
+    expect(spellAb.kickedEffects?.length).toBeGreaterThanOrEqual(2);
+
+    const makeMatchState = (seed: number) => {
+      let s = createInitialGameState(
+        makeDecks(
+          [
+            { cardDefId: 'cg1', ...realColossal },
+            { cardDefId: 'c1', base: makeVanilla('Alpha Bear', 2, 2) },
+            { cardDefId: 'c2', base: makeVanilla('Bystander Bear', 2, 2) },
+          ],
+          [],
+        ),
+        seed,
+      ).state;
+      const m1 = moveObjectToZone(s, findCard(s, 'p1', 'Alpha Bear'), Zone.Battlefield, { controllerId: 'p1' });
+      const m2 = moveObjectToZone(m1.nextState, findCard(m1.nextState, 'p1', 'Bystander Bear'), Zone.Battlefield, {
+        controllerId: 'p1',
+      });
+      return { state: m2.nextState, alphaId: m1.newObjectId, bystanderId: m2.newObjectId };
+    };
+
+    // Case 1: Unkicked ({1}{G}) -> ONLY Alpha Bear gets +3/+3 (5/5, NO trample, NO haste); Bystander stays 2/2!
+    const case1 = makeMatchState(31);
+    const setupUnkicked = putInHandWithMana(case1.state, 'p1', 'Colossal Growth', {
+      [ManaType.Green]: 1,
+      [ManaType.Colorless]: 1,
+    });
+    const legalNoRed = getLegalActions(setupUnkicked.state, 'p1').filter(
+      (a) => a.action.type === ActionType.CastSpell && a.action.objectId === setupUnkicked.objectId,
+    );
+    expect(legalNoRed.some((a) => a.action.type === ActionType.CastSpell && !a.action.kicked)).toBe(true);
+    expect(legalNoRed.some((a) => a.action.type === ActionType.CastSpell && a.action.kicked === true)).toBe(false);
+
+    // Attempting kicked: true without {R} must fail with InsufficientMana!
+    const badKicked = dispatchAction(setupUnkicked.state, {
+      type: ActionType.CastSpell,
+      playerId: 'p1',
+      objectId: setupUnkicked.objectId,
+      fromZone: Zone.Hand,
+      targets: [{ kind: 'OBJECT', id: case1.alphaId }],
+      kicked: true,
+    });
+    expect(badKicked.errors.some((e) => e.code === EngineErrorCode.InsufficientMana)).toBe(true);
+
+    const castUnkicked = dispatchAction(setupUnkicked.state, {
+      type: ActionType.CastSpell,
+      playerId: 'p1',
+      objectId: setupUnkicked.objectId,
+      fromZone: Zone.Hand,
+      targets: [{ kind: 'OBJECT', id: case1.alphaId }],
+    });
+    expect(castUnkicked.errors).toEqual([]);
+    expect(castUnkicked.nextState.stack[0]?.wasKicked).toBeUndefined();
+    const evalUnkicked = evaluateAllCharacteristics(resolveStack(castUnkicked.nextState).state);
+    const alphaUnkicked = evalUnkicked.objects[case1.alphaId]!.computed!.effective;
+    const bystanderUnkicked = evalUnkicked.objects[case1.bystanderId]!.computed!.effective;
+    expect(alphaUnkicked.power).toBe(5);
+    expect(alphaUnkicked.toughness).toBe(5);
+    expect(alphaUnkicked.keywords).not.toContain(Keyword.Trample);
+    expect(alphaUnkicked.keywords).not.toContain(Keyword.Haste);
+    expect(bystanderUnkicked.power).toBe(2);
+    expect(bystanderUnkicked.toughness).toBe(2);
+    expect(bystanderUnkicked.keywords).toEqual([]);
+
+    // Case 2: Kicked ({1}{G}{R}) -> legalActions offers BOTH unkicked & kicked; kicked applies +4/+4 + trample + haste ONLY to target!
+    const case2 = makeMatchState(32);
+    const setupKicked = putInHandWithMana(case2.state, 'p1', 'Colossal Growth', {
+      [ManaType.Green]: 1,
+      [ManaType.Red]: 1,
+      [ManaType.Colorless]: 1,
+    });
+    const legalWithRed = getLegalActions(setupKicked.state, 'p1').filter(
+      (a) => a.action.type === ActionType.CastSpell && a.action.objectId === setupKicked.objectId,
+    );
+    expect(legalWithRed.some((a) => a.action.type === ActionType.CastSpell && !a.action.kicked)).toBe(true);
+    expect(legalWithRed.some((a) => a.action.type === ActionType.CastSpell && a.action.kicked === true)).toBe(true);
+
+    const castKicked = dispatchAction(setupKicked.state, {
+      type: ActionType.CastSpell,
+      playerId: 'p1',
+      objectId: setupKicked.objectId,
+      fromZone: Zone.Hand,
+      targets: [{ kind: 'OBJECT', id: case2.alphaId }],
+      kicked: true,
+    });
+    expect(castKicked.errors).toEqual([]);
+    expect(castKicked.nextState.stack[0]?.wasKicked).toBe(true);
+    expect(castKicked.nextState.players.p1!.manaPool.R).toBe(0);
+    const evalKicked = evaluateAllCharacteristics(resolveStack(castKicked.nextState).state);
+    const alphaKicked = evalKicked.objects[case2.alphaId]!.computed!.effective;
+    const bystanderKicked = evalKicked.objects[case2.bystanderId]!.computed!.effective;
+    expect(alphaKicked.power).toBe(6);
+    expect(alphaKicked.toughness).toBe(6);
+    expect(alphaKicked.keywords).toContain(Keyword.Trample);
+    expect(alphaKicked.keywords).toContain(Keyword.Haste);
+    expect(bystanderKicked.power).toBe(2);
+    expect(bystanderKicked.toughness).toBe(2);
+    expect(bystanderKicked.keywords).toEqual([]);
+  });
+
+  it('compiles and enforces CR 508/509/101.2 restrictions, Regenerate, RevealHand, Aura buffs, and additional cast costs', () => {
+    const cantBlockGuy = mapScryfallCardToDeckEntry({
+      name: 'Reckless Brute',
+      mana_cost: '{1}{R}',
+      cmc: 2,
+      type_line: 'Creature — Goblin Warrior',
+      oracle_text: "Reckless Brute can't block.\nReckless Brute attacks each combat if able.",
+      colors: ['R'],
+      color_identity: ['R'],
+      power: '3',
+      toughness: '1',
+    });
+    expect(cantBlockGuy.base.compileCoverage).toBe('FULL');
+    expect(cantBlockGuy.base.cantBlock).toBe(true);
+    expect(cantBlockGuy.base.mustAttackIfAble).toBe(true);
+
+    const unblockableGuy = mapScryfallCardToDeckEntry({
+      name: 'Invisible Stalker Test',
+      mana_cost: '{1}{U}',
+      cmc: 2,
+      type_line: 'Creature — Human Rogue',
+      oracle_text: "Hexproof\nInvisible Stalker Test can't be blocked.",
+      colors: ['U'],
+      color_identity: ['U'],
+      power: '1',
+      toughness: '1',
+    });
+    expect(unblockableGuy.base.compileCoverage).toBe('FULL');
+    expect(unblockableGuy.base.cantBeBlocked).toBe(true);
+
+    const uncounterableSpell = mapScryfallCardToDeckEntry({
+      name: 'Banefire Test',
+      mana_cost: '{1}{G}',
+      cmc: 2,
+      type_line: 'Creature — Beast',
+      oracle_text: "This spell can't be countered.",
+      colors: ['G'],
+      color_identity: ['G'],
+      power: '3',
+      toughness: '3',
+    });
+    expect(uncounterableSpell.base.compileCoverage).toBe('FULL');
+    expect(uncounterableSpell.base.cantBeCountered).toBe(true);
+
+    const counterspell = mapScryfallCardToDeckEntry({
+      name: 'Counterspell',
+      mana_cost: '{U}{U}',
+      cmc: 2,
+      type_line: 'Instant',
+      oracle_text: 'Counter target spell.',
+      colors: ['U'],
+      color_identity: ['U'],
+    });
+    expect(counterspell.base.compileCoverage).toBe('FULL');
+
+    const regenTroll = mapScryfallCardToDeckEntry({
+      name: 'Cudgel Troll Test',
+      mana_cost: '{2}{G}{G}',
+      cmc: 4,
+      type_line: 'Creature — Troll',
+      oracle_text: '{G}: Regenerate Cudgel Troll Test.',
+      colors: ['G'],
+      color_identity: ['G'],
+      power: '4',
+      toughness: '3',
+    });
+    expect(regenTroll.base.compileCoverage).toBe('FULL');
+
+    const peek = mapScryfallCardToDeckEntry({
+      name: 'Gitaxian Peek Test',
+      mana_cost: '{U}',
+      cmc: 1,
+      type_line: 'Sorcery',
+      oracle_text: 'Target opponent reveals their hand.\nDraw a card.',
+      colors: ['U'],
+      color_identity: ['U'],
+    });
+    expect(peek.base.compileCoverage).toBe('FULL');
+
+    const aura = mapScryfallCardToDeckEntry({
+      name: 'Angelic Blessing Aura',
+      mana_cost: '{1}{W}',
+      cmc: 2,
+      type_line: 'Enchantment — Aura',
+      oracle_text: 'Enchant creature\nEnchanted creature gets +2/+2 and has flying.',
+      colors: ['W'],
+      color_identity: ['W'],
+    });
+    expect(aura.base.compileCoverage).toBe('FULL');
+    const auraStatics = aura.base.abilities.filter((a): a is StaticAbility => a.kind === AbilityKind.Static);
+    const auraEffects = auraStatics.flatMap((a) => a.continuousEffects ?? []);
+    expect(auraEffects.length).toBeGreaterThanOrEqual(2);
+    expect(
+      auraEffects.every(
+        (e) => e.duration === EffectDuration.AsLongAsAttached && e.filter.attachedToSource === true,
+      ),
+    ).toBe(true);
+
+    const villageRites = mapScryfallCardToDeckEntry({
+      name: 'Village Rites',
+      mana_cost: '{B}',
+      cmc: 1,
+      type_line: 'Instant',
+      oracle_text: 'As an additional cost to cast this spell, sacrifice a creature.\nDraw two cards.',
+      colors: ['B'],
+      color_identity: ['B'],
+    });
+    expect(villageRites.base.compileCoverage).toBe('FULL');
+    const vrSpell = villageRites.base.abilities.find((a): a is SpellAbility => a.kind === AbilityKind.Spell)!;
+    expect(vrSpell.additionalCosts?.length).toBe(1);
+
+    // 1. Enforce cantBlock & cantBeBlocked in DeclareBlockers & getLegalActions
+    let state = createInitialGameState(
+      makeDecks(
+        [
+          { cardDefId: 'unb', ...unblockableGuy },
+          { cardDefId: 'unc', ...uncounterableSpell },
+          { cardDefId: 'troll', ...regenTroll },
+          { cardDefId: 'peek', ...peek },
+        ],
+        [
+          { cardDefId: 'cb', ...cantBlockGuy },
+          { cardDefId: 'norm', base: makeVanilla('Normal Blocker', 2, 2) },
+          { cardDefId: 'cs', ...counterspell },
+        ],
+      ),
+      41,
+    ).state;
+
+    const unbBf = moveObjectToZone(state, findCard(state, 'p1', 'Invisible Stalker Test'), Zone.Battlefield, {
+      controllerId: 'p1',
+    });
+    const cbBf = moveObjectToZone(unbBf.nextState, findCard(unbBf.nextState, 'p2', 'Reckless Brute'), Zone.Battlefield, {
+      controllerId: 'p2',
+    });
+    const normBf = moveObjectToZone(cbBf.nextState, findCard(cbBf.nextState, 'p2', 'Normal Blocker'), Zone.Battlefield, {
+      controllerId: 'p2',
+    });
+    const trollBf = moveObjectToZone(
+      normBf.nextState,
+      findCard(normBf.nextState, 'p1', 'Cudgel Troll Test'),
+      Zone.Battlefield,
+      { controllerId: 'p1' },
+    );
+    state = evaluateAllCharacteristics({
+      ...trollBf.nextState,
+      phase: TurnPhase.Combat,
+      step: TurnStep.DeclareBlockers,
+      activePlayerId: 'p1',
+      priorityPlayerId: 'p2',
+      combat: {
+        attackers: [
+          {
+            attackerId: unbBf.newObjectId,
+            controllerId: 'p1',
+            defender: { kind: 'PLAYER', id: 'p2' },
+            blockedBy: [],
+            damageAssignmentOrder: [],
+            hasDealtFirstStrikeDamage: false,
+            hasDealtRegularDamage: false,
+          },
+          {
+            attackerId: trollBf.newObjectId,
+            controllerId: 'p1',
+            defender: { kind: 'PLAYER', id: 'p2' },
+            blockedBy: [],
+            damageAssignmentOrder: [],
+            hasDealtFirstStrikeDamage: false,
+            hasDealtRegularDamage: false,
+          },
+        ],
+        blockers: [],
+        damageAssignments: [],
+        attackersDeclared: true,
+        blockersDeclaredBy: [],
+        defendersPendingBlockDeclaration: ['p2'],
+        firstStrikeStepNeeded: false,
+      },
+    });
+
+    // Normal Blocker cannot block Invisible Stalker Test (cantBeBlocked)
+    const illegalUnblockable = dispatchAction(state, {
+      type: ActionType.DeclareBlockers,
+      playerId: 'p2',
+      declarations: [{ blockerId: normBf.newObjectId, blockingAttackerIds: [unbBf.newObjectId] }],
+    });
+    expect(illegalUnblockable.errors.some((e) => e.code === EngineErrorCode.IllegalBlocker)).toBe(true);
+
+    // Reckless Brute cannot block Cudgel Troll Test (cantBlock)
+    const illegalCantBlock = dispatchAction(state, {
+      type: ActionType.DeclareBlockers,
+      playerId: 'p2',
+      declarations: [{ blockerId: cbBf.newObjectId, blockingAttackerIds: [trollBf.newObjectId] }],
+    });
+    expect(illegalCantBlock.errors.some((e) => e.code === EngineErrorCode.IllegalBlocker)).toBe(true);
+
+    // Legal actions for DeclareBlockers must exclude both cantBeBlocked attacker & cantBlock blocker
+    const legalBlockActions = getLegalActions(state, 'p2').filter(
+      (a) => a.action.type === ActionType.DeclareBlockers,
+    );
+    for (const entry of legalBlockActions) {
+      if (entry.action.type === ActionType.DeclareBlockers) {
+        for (const decl of entry.action.declarations) {
+          expect(decl.blockerId).not.toBe(cbBf.newObjectId);
+          expect(decl.blockingAttackerIds).not.toContain(unbBf.newObjectId);
+        }
+      }
+    }
+
+    // 1b. Activate Regenerate on Cudgel Troll Test -> adds REGENERATION_SHIELD counter
+    const regenAbility = trollBf.nextState.objects[trollBf.newObjectId]!.base.abilities.find(
+      (a): a is ActivatedAbility => a.kind === AbilityKind.Activated,
+    )!;
+    expect(regenAbility).toBeDefined();
+    const regenState: GameState = {
+      ...trollBf.nextState,
+      step: TurnStep.Main1,
+      activePlayerId: 'p1',
+      priorityPlayerId: 'p1',
+      players: {
+        ...trollBf.nextState.players,
+        p1: {
+          ...trollBf.nextState.players.p1!,
+          manaPool: addManaToPool(trollBf.nextState.players.p1!.manaPool, { [ManaType.Green]: 1 }),
+        },
+      },
+    };
+    const actRegen = dispatchAction(regenState, {
+      type: ActionType.ActivateAbility,
+      playerId: 'p1',
+      sourceId: trollBf.newObjectId,
+      abilityId: regenAbility.id,
+    });
+    expect(actRegen.errors).toEqual([]);
+    const afterRegen = resolveStack(actRegen.nextState);
+    expect(afterRegen.state.objects[trollBf.newObjectId]?.counters['REGENERATION_SHIELD']).toBe(1);
+
+    // 2. Enforce cantBeCountered (CR 101.2): Counterspell resolves without countering Banefire Test
+    const castUncSetup = putInHandWithMana(trollBf.nextState, 'p1', 'Banefire Test', {
+      [ManaType.Green]: 1,
+      [ManaType.Colorless]: 1,
+    });
+    const castUnc = dispatchAction(castUncSetup.state, {
+      type: ActionType.CastSpell,
+      playerId: 'p1',
+      objectId: castUncSetup.objectId,
+      fromZone: Zone.Hand,
+    });
+    expect(castUnc.errors).toEqual([]);
+    const uncStackId = castUnc.nextState.stack[0]!.id;
+
+    // Pass priority to p2 with Counterspell + {U}{U}
+    const p1Pass = dispatchAction(castUnc.nextState, { type: ActionType.PassPriority, playerId: 'p1' });
+    const csId = findCard(p1Pass.nextState, 'p2', 'Counterspell');
+    const csMoved = moveObjectToZone(p1Pass.nextState, csId, Zone.Hand);
+    const p2Ready: GameState = {
+      ...csMoved.nextState,
+      players: {
+        ...csMoved.nextState.players,
+        p2: {
+          ...csMoved.nextState.players.p2!,
+          manaPool: addManaToPool(csMoved.nextState.players.p2!.manaPool, { [ManaType.Blue]: 2 }),
+        },
+      },
+    };
+    const castCs = dispatchAction(p2Ready, {
+      type: ActionType.CastSpell,
+      playerId: 'p2',
+      objectId: csMoved.newObjectId,
+      fromZone: Zone.Hand,
+      targets: [{ kind: 'STACK_ITEM', id: uncStackId }],
+    });
+    expect(castCs.errors).toEqual([]);
+    const afterUncounterable = resolveStack(castCs.nextState);
+    expect(
+      afterUncounterable.state.battlefield.some((id) => afterUncounterable.state.objects[id]?.base.name === 'Banefire Test'),
+    ).toBe(true);
+
+    // 3. Enforce RevealHand emits EventType.CardRevealed & draws 1 card
+    const peekSetup = putInHandWithMana(trollBf.nextState, 'p1', 'Gitaxian Peek Test', { [ManaType.Blue]: 1 });
+    const castPeek = dispatchAction(peekSetup.state, {
+      type: ActionType.CastSpell,
+      playerId: 'p1',
+      objectId: peekSetup.objectId,
+      fromZone: Zone.Hand,
+      targets: [{ kind: 'PLAYER', id: 'p2' }],
+    });
+    expect(castPeek.errors).toEqual([]);
+    const resolvedPeek = resolveStack(castPeek.nextState);
+    expect(resolvedPeek.events.some((e) => e.type === EventType.CardRevealed)).toBe(true);
+    expect(resolvedPeek.events.some((e) => e.type === EventType.CardDrawn && e.playerId === 'p1')).toBe(true);
   });
 });

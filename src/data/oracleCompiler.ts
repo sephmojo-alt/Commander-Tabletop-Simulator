@@ -64,6 +64,10 @@ export interface CompiledOracleResult {
   readonly compileCoverage: 'FULL' | 'PARTIAL';
   readonly unparsedClauses: readonly string[];
   readonly sagaFinalChapter?: number;
+  readonly cantBlock?: boolean;
+  readonly cantBeBlocked?: boolean;
+  readonly mustAttackIfAble?: boolean;
+  readonly cantBeCountered?: boolean;
 }
 
 const NUMBER_WORDS: Readonly<Record<string, number>> = {
@@ -680,6 +684,7 @@ function compileEffectBody(
   rawBody: string,
   sourceName: string,
   idPrefix: string,
+  existingTargetCount = 0,
 ): EffectBodyCompileResult {
   const effects: EffectPrimitive[] = [];
   const targetSpecs: TargetSpec[] = [];
@@ -1139,11 +1144,11 @@ function compileEffectBody(
       }
     }
 
-    // 15. Pump / Keyword grant until end of turn (e.g., Colossal Growth: "Target creature gets +4/+4 and gains trample and haste until end of turn")
+    // 15. Pump / Keyword grant until end of turn (guard strictly against conditional prefixes like "If ~ was kicked, ...")
     const pumpMatch = c.match(
       /^(.+?)\s+gets?\s+([+-]\d+)\/([+-]\d+)(?:\s+and\s+gains?\s+(.+?))?\s+until\s+end\s+of\s+turn$/i,
     );
-    if (pumpMatch) {
+    if (pumpMatch && !/^(?:if|unless|as\s+long\s+as|when|whenever)\b/i.test(pumpMatch[1]!.trim())) {
       const subj = pumpMatch[1]!.trim();
       const powerDelta = Number.parseInt(pumpMatch[2]!, 10);
       const toughnessDelta = Number.parseInt(pumpMatch[3]!, 10);
@@ -1151,6 +1156,8 @@ function compileEffectBody(
       let filter: ObjectFilter | null = null;
       if (subj === '~') {
         filter = { zones: [Zone.Battlefield], objectIds: [] };
+      } else if (/^(?:that\s+(?:creature|permanent)|it)$/i.test(subj) && (targetSpecs.length > 0 || existingTargetCount > 0)) {
+        filter = { objectIds: [] }; // bound to context.targets[0] by stack.ts!
       } else if (/^target\b/i.test(subj)) {
         const idx = ensureTarget(subj);
         if (idx !== null) {
@@ -1192,12 +1199,17 @@ function compileEffectBody(
     }
 
     const gainKwEotMatch = c.match(/^(.+?)\s+gains?\s+(.+?)\s+until\s+end\s+of\s+turn$/i);
-    if (gainKwEotMatch) {
+    if (
+      gainKwEotMatch &&
+      !/^(?:if|unless|as\s+long\s+as|when|whenever)\b/i.test(gainKwEotMatch[1]!.trim())
+    ) {
       const subj = gainKwEotMatch[1]!.trim();
       const grantedKws = parseKeywordsFromPhrase(gainKwEotMatch[2]!);
       if (grantedKws.length > 0) {
         let filter: ObjectFilter | null = null;
-        if (/^target\b/i.test(subj)) {
+        if (/^(?:that\s+(?:creature|permanent)|it)$/i.test(subj) && (targetSpecs.length > 0 || existingTargetCount > 0)) {
+          filter = { objectIds: [] };
+        } else if (/^target\b/i.test(subj)) {
           const idx = ensureTarget(subj);
           if (idx !== null) filter = { objectIds: [] };
         } else if (subj !== '~') {
@@ -1287,6 +1299,55 @@ function compileEffectBody(
         recipient: { kind: 'SOURCE' },
       });
       continue;
+    }
+
+    // 20. Regenerate (~ or target creature)
+    const regenMatch = c.match(/^regenerate\s+(.+)$/i);
+    if (regenMatch) {
+      const who = regenMatch[1]!.trim();
+      if (who === '~') {
+        effects.push({ kind: EffectPrimitiveKind.Regenerate, recipient: { kind: 'SOURCE' } });
+        continue;
+      }
+      const idx = ensureTarget(who);
+      if (idx !== null) {
+        effects.push({
+          kind: EffectPrimitiveKind.Regenerate,
+          recipient: { kind: 'TARGET', targetIndex: idx },
+        });
+        continue;
+      }
+    }
+
+    // 21. "It can't be regenerated" / "They can't be regenerated" modifier after Destroy
+    if (/^(?:it|they)\s+can't\s+be\s+regenerated$/i.test(c) && effects.length > 0) {
+      const prev = effects[effects.length - 1]!;
+      if (prev.kind === EffectPrimitiveKind.Destroy) {
+        effects[effects.length - 1] = { ...prev, cantRegenerate: true };
+        continue;
+      }
+    }
+
+    // 22. Reveal hand ("Target opponent reveals their hand" / "Target player reveals their hand")
+    const revealHandMatch = c.match(/^(target\s+(?:opponent|player)|each\s+opponent|each\s+player)\s+reveals?\s+(?:their|his\s+or\s+her)\s+hand$/i);
+    if (revealHandMatch) {
+      const who = revealHandMatch[1]!.toLowerCase();
+      if (who.startsWith('target')) {
+        const idx = ensureTarget(who);
+        if (idx !== null) {
+          effects.push({
+            kind: EffectPrimitiveKind.RevealHand,
+            recipient: { kind: 'TARGET', targetIndex: idx },
+          });
+          continue;
+        }
+      } else {
+        effects.push({
+          kind: EffectPrimitiveKind.RevealHand,
+          recipient: who === 'each player' ? { kind: 'EACH_PLAYER' } : { kind: 'EACH_OPPONENT' },
+        });
+        continue;
+      }
     }
 
     // Clause could not be compiled cleanly -> record honestly as unparsed
@@ -1682,11 +1743,77 @@ function tryCompileStaticOrReplacement(
     };
   }
 
+  // CR 613 Layer 7c (+ optional Layer 6) for Aura / Equipment: "Enchanted/Equipped creature gets +X/+Y (and has <keywords>)?"
+  const attachPumpMatch = trimmed.match(
+    /^(?:enchanted|equipped)\s+creature\s+gets\s+([+-]\d+)\/([+-]\d+)(?:\s+and\s+has\s+(.+))?$/i,
+  );
+  if (attachPumpMatch) {
+    const powerDelta = Number.parseInt(attachPumpMatch[1]!, 10);
+    const toughnessDelta = Number.parseInt(attachPumpMatch[2]!, 10);
+    const kws = attachPumpMatch[3] ? parseKeywordsFromPhrase(attachPumpMatch[3]) : [];
+    const filter: ObjectFilter = { zones: [Zone.Battlefield], attachedToSource: true };
+    const continuousEffects: Omit<ContinuousEffect, 'id' | 'sourceId' | 'controllerId' | 'timestamp'>[] = [
+      {
+        layer: Layer.L7c_ModifyPT,
+        duration: EffectDuration.AsLongAsAttached,
+        filter,
+        operation: { layer: Layer.L7c_ModifyPT, powerDelta, toughnessDelta },
+      },
+    ];
+    if (kws.length > 0) {
+      continuousEffects.push({
+        layer: Layer.L6_Ability,
+        duration: EffectDuration.AsLongAsAttached,
+        filter,
+        operation: { layer: Layer.L6_Ability, addKeywords: kws },
+      });
+    }
+    return {
+      id: `${idPrefix}_attached_pump`,
+      kind: AbilityKind.Static,
+      text: line,
+      continuousEffects,
+    };
+  }
+
+  const attachKwMatch = trimmed.match(/^(?:enchanted|equipped)\s+creature\s+has\s+(.+)$/i);
+  if (attachKwMatch) {
+    const kws = parseKeywordsFromPhrase(attachKwMatch[1]!);
+    if (kws.length > 0) {
+      return {
+        id: `${idPrefix}_attached_kw`,
+        kind: AbilityKind.Static,
+        text: line,
+        continuousEffects: [
+          {
+            layer: Layer.L6_Ability,
+            duration: EffectDuration.AsLongAsAttached,
+            filter: { zones: [Zone.Battlefield], attachedToSource: true },
+            operation: { layer: Layer.L6_Ability, addKeywords: kws },
+          },
+        ],
+      };
+    }
+  }
+
+  // Aura tap-lock ("Enchanted creature doesn't untap during its controller's untap step")
+  if (/^enchanted\s+(?:creature|permanent|land|artifact)\s+doesn't\s+untap\s+during\s+its\s+controller's\s+untap\s+step$/i.test(trimmed)) {
+    return {
+      id: `${idPrefix}_no_untap`,
+      kind: AbilityKind.Static,
+      text: line,
+    };
+  }
+
   // CR 613 Layer 7c (+ optional Layer 6): "<filter> get +X/+Y (and have <keywords>)?"
   const anthemMatch = trimmed.match(
     /^(.+?)\s+gets?\s+([+-]\d+)\/([+-]\d+)(?:\s+and\s+have\s+(.+))?$/i,
   );
-  if (anthemMatch && !/until\s+end\s+of\s+turn/i.test(trimmed)) {
+  if (
+    anthemMatch &&
+    !/until\s+end\s+of\s+turn/i.test(trimmed) &&
+    !/^(?:if|unless|as\s+long\s+as|when|whenever)\b/i.test(anthemMatch[1]!.trim())
+  ) {
     const flt = parseObjectFilterPhrase(anthemMatch[1]!);
     if (flt) {
       const powerDelta = Number.parseInt(anthemMatch[2]!, 10);
@@ -2033,14 +2160,53 @@ export function compileOracleText(input: OracleCompileInput): CompiledOracleResu
   const abilities: Ability[] = [];
   const unparsedClauses: string[] = [];
   let maxSagaChapter = 0;
+  let cantBlock = false;
+  let cantBeBlocked = false;
+  let mustAttackIfAble = false;
+  let cantBeCountered = false;
+
+  const parseAdditionalCastCost = (paragraph: string): readonly CostComponent[] | null => {
+    const m = paragraph.match(/^as\s+an\s+additional\s+cost\s+to\s+cast\s+~,\s*(.+?)\.?$/i);
+    if (!m) return null;
+    const body = m[1]!.trim();
+    if (/^sacrifice\s+(?:a|an)\s+creature$/i.test(body)) {
+      return [{ kind: CostComponentKind.Sacrifice, filter: { zones: [Zone.Battlefield], cardTypes: [CardType.Creature], controllerRelation: 'SELF' } }];
+    }
+    if (/^sacrifice\s+(?:a|an)\s+(?:artifact|enchantment|land|permanent)$/i.test(body)) {
+      const flt = parseObjectFilterPhrase(body) ?? { zones: [Zone.Battlefield], controllerRelation: 'SELF' };
+      return [{ kind: CostComponentKind.Sacrifice, filter: { ...flt, controllerRelation: 'SELF' } }];
+    }
+    return parseActivatedCosts(body);
+  };
 
   if (isInstantOrSorcery) {
-    // Combine spell effect paragraphs (skipping pure keyword lines like "Flash" / "Split second")
+    // Extract Kicker cost, additional cast costs, and "can't be countered" BEFORE stripping keyword lines
     const spellLines: string[] = [];
+    let kickerCost: readonly CostComponent[] | undefined;
+    const additionalCosts: CostComponent[] = [];
+
     for (const p of paragraphs) {
+      if (/^~\s+can't\s+be\s+countered\.?$/i.test(p)) {
+        cantBeCountered = true;
+        continue;
+      }
+      const kickerMatch = p.match(/^kicker\s+(.+?)\.?$/i);
+      if (kickerMatch) {
+        const parsedKicker = parseActivatedCosts(kickerMatch[1]!);
+        if (parsedKicker) {
+          kickerCost = parsedKicker;
+          continue;
+        }
+      }
+      const addCost = parseAdditionalCastCost(p);
+      if (addCost) {
+        additionalCosts.push(...addCost);
+        continue;
+      }
       if (isPureKeywordLine(p)) continue;
       spellLines.push(p);
     }
+
     // Check modal spell pattern ("Choose one —" / "Choose two —" followed by "• ..." bullet lines)
     if (
       spellLines.length >= 2 &&
@@ -2079,34 +2245,70 @@ export function compileOracleText(input: OracleCompileInput): CompiledOracleResu
           minModes,
           maxModes,
           effects: modes[0]!.effects,
+          ...(additionalCosts.length > 0 ? { additionalCosts } : {}),
         });
       }
       return {
         abilities,
         compileCoverage: unparsedClauses.length === 0 ? 'FULL' : 'PARTIAL',
         unparsedClauses,
+        ...(cantBeCountered ? { cantBeCountered: true } : {}),
       };
     }
 
     if (spellLines.length > 0) {
-      const fullSpellText = spellLines.join('. ');
-      const compiled = compileEffectBody(fullSpellText, input.name, 'spell');
-      if (compiled.effects.length > 0) {
+      // Split out conditional kicker sentences ("If ~ was kicked, (instead )?<rest>") cleanly!
+      const rawJoined = spellLines.join('. ');
+      const kickerSentenceRe = /\bIf\s+~\s+was\s+kicked,\s*(instead\s+)?([^.]+(?:\.|$))/gi;
+      const kickedBodies: string[] = [];
+      let kickedReplacesBase = false;
+      const baseSpellText = rawJoined
+        .replace(kickerSentenceRe, (_full, insteadGrp, restGrp) => {
+          if (insteadGrp) kickedReplacesBase = true;
+          kickedBodies.push(String(restGrp).trim().replace(/\.$/, ''));
+          return '';
+        })
+        .replace(/\.\s*\./g, '.')
+        .trim();
+
+      const compiledBase = baseSpellText
+        ? compileEffectBody(baseSpellText, input.name, 'spell')
+        : { effects: [], targetSpecs: [], unparsedSubclauses: [] };
+
+      let kickedEffects: EffectPrimitive[] | undefined;
+      if (kickedBodies.length > 0) {
+        const compiledKicked = compileEffectBody(
+          kickedBodies.join('. '),
+          input.name,
+          'spell_kicked',
+          compiledBase.targetSpecs.length,
+        );
+        if (compiledKicked.effects.length > 0) {
+          kickedEffects = [...compiledKicked.effects];
+        }
+        unparsedClauses.push(...compiledKicked.unparsedSubclauses);
+      }
+
+      if (compiledBase.effects.length > 0 || (kickedEffects && kickedEffects.length > 0)) {
         const spellAbility: SpellAbility = {
           id: 'compiled_spell',
           kind: AbilityKind.Spell,
           text: input.oracleText.trim(),
-          targetSpecs: compiled.targetSpecs,
-          effects: compiled.effects,
+          targetSpecs: compiledBase.targetSpecs,
+          effects: compiledBase.effects,
+          ...(additionalCosts.length > 0 ? { additionalCosts } : {}),
+          ...(kickerCost !== undefined ? { kickerCost } : {}),
+          ...(kickedEffects !== undefined ? { kickedEffects, kickedReplacesBase } : {}),
         };
         abilities.push(spellAbility);
       }
-      unparsedClauses.push(...compiled.unparsedSubclauses);
+      unparsedClauses.push(...compiledBase.unparsedSubclauses);
     }
     return {
       abilities,
       compileCoverage: unparsedClauses.length === 0 ? 'FULL' : 'PARTIAL',
       unparsedClauses,
+      ...(cantBeCountered ? { cantBeCountered: true } : {}),
     };
   }
 
@@ -2126,6 +2328,24 @@ export function compileOracleText(input: OracleCompileInput): CompiledOracleResu
     // Strip flavor/ability-word prefix like "Landfall — ", "Constellation — "
     const p = rawParagraph.replace(/^[A-Z][a-zA-Z\s'-]{2,24}\s+[—–]\s+/, '').trim();
     if (!p || isPureKeywordLine(p)) continue;
+
+    // 1b. Universal static combat / counter restrictions (CR 508 / 509 / 101.2)
+    if (/^~\s+can't\s+block\.?$/i.test(p)) {
+      cantBlock = true;
+      continue;
+    }
+    if (/^~\s+can't\s+be\s+blocked\.?$/i.test(p)) {
+      cantBeBlocked = true;
+      continue;
+    }
+    if (/^~\s+attacks\s+each\s+combat\s+if\s+able\.?$/i.test(p)) {
+      mustAttackIfAble = true;
+      continue;
+    }
+    if (/^~\s+can't\s+be\s+countered\.?$/i.test(p)) {
+      cantBeCountered = true;
+      continue;
+    }
 
     // 2a. Modal triggered ability ("When ~ enters, choose one —\n• ...\n• ...")
     const modalTrigMatch = p.match(
@@ -2206,5 +2426,9 @@ export function compileOracleText(input: OracleCompileInput): CompiledOracleResu
     compileCoverage: unparsedClauses.length === 0 ? 'FULL' : 'PARTIAL',
     unparsedClauses,
     ...(maxSagaChapter > 0 ? { sagaFinalChapter: maxSagaChapter } : {}),
+    ...(cantBlock ? { cantBlock: true } : {}),
+    ...(cantBeBlocked ? { cantBeBlocked: true } : {}),
+    ...(mustAttackIfAble ? { mustAttackIfAble: true } : {}),
+    ...(cantBeCountered ? { cantBeCountered: true } : {}),
   };
 }

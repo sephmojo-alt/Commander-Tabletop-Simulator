@@ -122,6 +122,14 @@ export function counterStackItem(
     return { nextState: state, events: [] };
   }
   const item = state.stack[idx]!;
+  // CR 101.2: A spell that "can't be countered" remains on the stack
+  if (item.kind === StackItemKind.Spell) {
+    const srcObj = state.objects[item.sourceId];
+    const eff = srcObj ? (srcObj.computed?.effective ?? srcObj.base) : undefined;
+    if (eff?.cantBeCountered) {
+      return { nextState: state, events: [] };
+    }
+  }
   let current: GameState = {
     ...state,
     stack: state.stack.filter((_, i) => i !== idx),
@@ -1309,6 +1317,52 @@ export function executeEffectPrimitive(
         const evt = appendEvent(current, {
           type: EventType.PermanentTransformed,
           objectId: id,
+        });
+        current = evt.nextState;
+        emitted.push(evt.event);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.Regenerate: {
+      for (const id of resolveObjectRecipients(current, effect.recipient, context)) {
+        const obj = current.objects[id];
+        if (!obj || obj.zone !== Zone.Battlefield) continue;
+        const prev = obj.counters['REGENERATION_SHIELD'] ?? 0;
+        current = {
+          ...current,
+          objects: {
+            ...current.objects,
+            [id]: {
+              ...obj,
+              counters: {
+                ...obj.counters,
+                REGENERATION_SHIELD: prev + 1,
+              },
+            },
+          },
+        };
+        const evt = appendEvent(current, {
+          type: EventType.CounterAdded,
+          objectId: id,
+          amount: 1,
+          details: { counterType: 'REGENERATION_SHIELD' },
+        });
+        current = evt.nextState;
+        emitted.push(evt.event);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.RevealHand: {
+      for (const pid of resolvePlayerRecipients(current, effect.recipient, context)) {
+        const p = current.players[pid];
+        if (!p) continue;
+        const evt = appendEvent(current, {
+          type: EventType.CardRevealed,
+          playerId: pid,
+          sourceId: context.sourceId,
+          details: { handSize: p.hand.length, revealedObjectIds: p.hand },
         });
         current = evt.nextState;
         emitted.push(evt.event);

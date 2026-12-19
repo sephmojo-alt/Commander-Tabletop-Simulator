@@ -751,6 +751,7 @@ export function evaluateStep(
               controllerEnergyAfter: controllerEnergy,
               controllerLifeGainedThisTurn: ctrlLifeGained,
               optional: Boolean(entry.payload.optional === true || /\byou may\b/i.test(oracleText)),
+              wasKicked: entry.payload.wasKicked === true,
               delta: deltaSummary,
               turn: entry.turn,
               step: entry.step,

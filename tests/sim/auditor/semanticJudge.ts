@@ -139,6 +139,7 @@ export interface ResolutionTrace {
   readonly controllerEnergyAfter?: number;
   readonly controllerLifeGainedThisTurn?: number;
   readonly optional?: boolean;
+  readonly wasKicked?: boolean;
   readonly delta: ResolutionDeltaSummary;
   readonly turn: number;
   readonly step: string;
@@ -521,7 +522,7 @@ function buildResolutionPrompt(trace: ResolutionTrace): string {
     '',
     `Card: ${trace.cardName} (${trace.kind}, face/ability=${trace.abilityOrFaceKey})`,
     `Turn/Step: T${trace.turn} ${trace.step}`,
-    `ControllerState: controller=${trace.controllerId ?? 'unknown'}, energyBefore=${trace.controllerEnergyBefore ?? 'unknown'}, energyAfter=${trace.controllerEnergyAfter ?? 'unknown'}, lifeGainedThisTurn=${trace.controllerLifeGainedThisTurn ?? 'unknown'}, optional=${Boolean(trace.optional)}`,
+    `ControllerState: controller=${trace.controllerId ?? 'unknown'}, energyBefore=${trace.controllerEnergyBefore ?? 'unknown'}, energyAfter=${trace.controllerEnergyAfter ?? 'unknown'}, lifeGainedThisTurn=${trace.controllerLifeGainedThisTurn ?? 'unknown'}, optional=${Boolean(trace.optional)}, wasKicked=${Boolean(trace.wasKicked)}`,
     `Targets: ${trace.targetSelection ? JSON.stringify(trace.targetSelection.targetIds) : '[]'}`,
     ...(trace.provenance ? [`Provenance (5W1H): ${formatProvenance(trace.provenance)}`] : []),
     `OracleText: ${trace.oracleText}`,
@@ -605,6 +606,7 @@ export function judgeResolution(
     `ePre=${trace.controllerEnergyBefore !== undefined ? (trace.controllerEnergyBefore >= 3 ? '3+' : String(trace.controllerEnergyBefore)) : '?'}`,
     `gl=${trace.controllerLifeGainedThisTurn !== undefined ? (trace.controllerLifeGainedThisTurn > 0 ? '1' : '0') : '?'}`,
     `opt=${trace.optional ? '1' : '0'}`,
+    `kick=${trace.wasKicked ? '1' : '0'}`,
     `retOwn=${trace.diff?.zoneTransitions.some((z) => z.toZone === 'BATTLEFIELD' && z.controllerId === trace.controllerId) ? '1' : '0'}`,
   ].join(',');
   const deltaFingerprint = buildDeltaFingerprint(trace.delta, trace.diff, resContextTag);

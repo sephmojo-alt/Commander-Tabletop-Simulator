@@ -492,6 +492,7 @@ function enumerateCombatDeclarationActions(
       const ctrl = obj.computed?.controllerId ?? obj.controllerId;
       const eff = obj.computed?.effective ?? obj.base;
       if (ctrl !== playerId || !eff.cardTypes.includes(CardType.Creature)) continue;
+      if (eff.cantBlock) continue;
       untappedCreatures.push(obj);
     }
 
@@ -499,6 +500,8 @@ function enumerateCombatDeclarationActions(
       for (const att of incomingAttackers.slice(0, 4)) {
         const attObj = state.objects[att.attackerId];
         if (!attObj) continue;
+        const attEff = attObj.computed?.effective ?? attObj.base;
+        if (attEff.cantBeBlocked) continue;
         // Respect Flying evasion in legal blocker enumeration
         if (
           hasKeyword(attObj, Keyword.Flying) &&
@@ -670,6 +673,38 @@ export function getLegalActions(state: GameState, playerId: PlayerId): readonly 
             : `Cast ${eff.name}`,
         category: 'SPELL',
       });
+    }
+
+    // Also enumerate kicked cast option if the spell has a kicker cost the player can afford
+    if (spellAb?.kickerCost && spellAb.kickerCost.length > 0) {
+      const kickedCalc = calculateTotalCost(state, {
+        object: obj,
+        casterId: playerId,
+        fromZone: cand.fromZone,
+        additionalCosts: [...(spellAb.additionalCosts ?? []), ...spellAb.kickerCost],
+      });
+      if (
+        canPayManaCost(player.manaPool, kickedCalc.mana) &&
+        canPayAdditionalNonManaCosts(state, playerId, kickedCalc.additionalCosts)
+      ) {
+        for (const targets of targetOptions) {
+          actions.push({
+            action: {
+              type: ActionType.CastSpell,
+              playerId,
+              objectId: cand.id,
+              fromZone: cand.fromZone,
+              kicked: true,
+              ...(targets.length > 0 ? { targets } : {}),
+            },
+            label:
+              targets.length > 0
+                ? `Cast ${eff.name} (kicked) -> ${targets.map((t) => t.id).join(', ')}`
+                : `Cast ${eff.name} (kicked)`,
+            category: 'SPELL',
+          });
+        }
+      }
     }
   }
 

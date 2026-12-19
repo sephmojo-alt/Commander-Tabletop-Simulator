@@ -266,6 +266,10 @@ export interface CardCharacteristics {
   readonly loyalty: number | null;
   readonly defense: number | null;
   readonly sagaFinalChapter?: number;
+  readonly cantBlock?: boolean;
+  readonly cantBeBlocked?: boolean;
+  readonly mustAttackIfAble?: boolean;
+  readonly cantBeCountered?: boolean;
   readonly compileCoverage?: 'FULL' | 'PARTIAL';
   readonly unparsedClauses?: readonly string[];
 }
@@ -426,6 +430,8 @@ export enum EffectPrimitiveKind {
   Attach = 'ATTACH',
   PhaseOut = 'PHASE_OUT',
   Transform = 'TRANSFORM',
+  Regenerate = 'REGENERATE',
+  RevealHand = 'REVEAL_HAND',
   NoOp = 'NO_OP',
 }
 
@@ -512,9 +518,12 @@ export type EffectPrimitive =
         | EffectPrimitiveKind.Untap
         | EffectPrimitiveKind.PhaseOut
         | EffectPrimitiveKind.Transform
+        | EffectPrimitiveKind.Regenerate
+        | EffectPrimitiveKind.RevealHand
         | EffectPrimitiveKind.CounterSpell;
       readonly recipient: EffectRecipient;
       readonly faceDown?: boolean;
+      readonly cantRegenerate?: boolean;
     }
   | {
       readonly kind: EffectPrimitiveKind.PutOntoBattlefield;
@@ -697,6 +706,9 @@ export interface SpellAbility extends BaseAbility {
   readonly effects: readonly EffectPrimitive[];
   readonly alternativeCosts?: readonly AlternativeCost[];
   readonly additionalCosts?: readonly CostComponent[];
+  readonly kickerCost?: readonly CostComponent[];
+  readonly kickedEffects?: readonly EffectPrimitive[];
+  readonly kickedReplacesBase?: boolean;
 }
 
 export interface KeywordAbility extends BaseAbility {
@@ -899,6 +911,7 @@ export interface StackItem {
   readonly effects: readonly EffectPrimitive[];
   readonly oracleText?: string;
   readonly paidCost?: CalculatedCost;
+  readonly wasKicked?: boolean;
   readonly isCopy: boolean;
   readonly castFromZone?: Zone;
   readonly interveningIf?: InterveningIfCondition;
@@ -1286,6 +1299,7 @@ export type Action =
       readonly targets?: readonly TargetRef[];
       readonly divisions?: readonly TargetDivision[];
       readonly alternativeCost?: AlternativeCostKind;
+      readonly kicked?: boolean;
       readonly sacrificeIds?: readonly ObjectId[];
       readonly discardIds?: readonly ObjectId[];
     }
