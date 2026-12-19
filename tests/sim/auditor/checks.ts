@@ -43,7 +43,7 @@ import { auditOracleTriggers } from './oracleTriggerCheck';
 
 export type AuditCheckName = 'triggers' | 'targets' | 'apnap' | 'sba' | 'layers' | 'format';
 export type AuditCheckSelection = 'all' | AuditCheckName | readonly AuditCheckName[];
-export type AuditFormatMode = 'commander' | '60card';
+export type AuditFormatMode = 'commander' | '60card' | 'standard' | 'modern' | 'pioneer' | 'legacy';
 
 const ALL_AUDIT_CHECKS: readonly AuditCheckName[] = [
   'triggers',

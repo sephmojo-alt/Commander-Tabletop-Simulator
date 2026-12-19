@@ -72,17 +72,11 @@ export function normalizeAuditFormat(raw: string): AuditFormatMode | null {
   ) {
     return 'commander';
   }
-  if (
-    val === '60card' ||
-    val === 'duel60' ||
-    val === 'standard' ||
-    val === 'standard_2p' ||
-    val === 'modern' ||
-    val === 'pioneer' ||
-    val === 'legacy'
-  ) {
-    return '60card';
-  }
+  if (val === 'standard' || val === 'standard_2p') return 'standard';
+  if (val === 'modern') return 'modern';
+  if (val === 'pioneer') return 'pioneer';
+  if (val === 'legacy') return 'legacy';
+  if (val === '60card' || val === 'duel60') return '60card';
   return null;
 }
 
@@ -358,7 +352,47 @@ export function buildAuditorDecks(format: AuditFormatMode): readonly PlayerDeckI
     return { playerId: id, name, commanders: [], library: lib, sideboard: sb };
   };
 
-  return [make60Deck('p1', 'Boros Energy P1'), make60Deck('p2', 'Boros Energy P2')];
+  if (format === 'standard') {
+    const makeStandardDeck = (
+      id: PlayerId,
+      name: string,
+      threat: CardCharacteristics,
+    ): PlayerDeckInput => {
+      const lib: DeckCardEntry[] = [];
+      for (let i = 0; i < 24; i += 1) lib.push({ cardDefId: `${id}_plains_${i}`, base: plains });
+      for (let i = 0; i < 12; i += 1) lib.push({ cardDefId: `${id}_scout_${i}`, base: scout });
+      for (let i = 0; i < 10; i += 1) lib.push({ cardDefId: `${id}_bear_${i}`, base: bear });
+      for (let i = 0; i < 8; i += 1) lib.push({ cardDefId: `${id}_threat_${i}`, base: threat });
+      for (let i = 0; i < 6; i += 1) lib.push({ cardDefId: `${id}_spark_${i}`, base: spark });
+      const sb: DeckCardEntry[] = Array.from({ length: 15 }, (_, i) => ({
+        cardDefId: `${id}_sb_${i}`,
+        base: makeCreature(`Standard Sideboard ${i}`, '{1}{W}', Color.White, 2, 2, []),
+      }));
+      return { playerId: id, name, commanders: [], library: lib, sideboard: sb };
+    };
+
+    return [
+      makeStandardDeck('p1', 'Standard Mono-White Aggro', flyer),
+      makeStandardDeck(
+        'p2',
+        'Standard Boros Tokens',
+        makeCreature('Resolute Reinforcements', '{1}{W}', Color.White, 2, 2, [Keyword.Flash]),
+      ),
+      makeStandardDeck(
+        'p3',
+        'Standard Azorius Tempo',
+        makeCreature('Spyglass Siren', '{W}', Color.White, 2, 1, [Keyword.Flying]),
+      ),
+    ];
+  }
+
+  if (format === 'modern' || format === '60card') {
+    return [make60Deck('p1', 'Boros Energy P1'), make60Deck('p2', 'Boros Energy P2')];
+  }
+
+  throw new Error(
+    `No decks registered for format "${format}". Valid formats with decks: commander, standard, modern, 60card.`,
+  );
 }
 
 function getActingPlayerId(state: GameState): PlayerId | null {
@@ -678,7 +712,7 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
     const seed = seeds[i]!;
     const matchupDecks = schedule.length > 0 ? schedule[i % schedule.length] : undefined;
     const res =
-      args.bo3 && args.format === '60card' && matchupDecks && matchupDecks.length === 2
+      args.bo3 && args.format !== 'commander' && matchupDecks && matchupDecks.length === 2
         ? runBo3AuditedMatch({
             seed,
             maxTurns: args.maxTurns,

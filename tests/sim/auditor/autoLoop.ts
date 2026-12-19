@@ -38,6 +38,7 @@ import {
   type AuditFormatMode,
 } from './checks';
 import {
+  buildAuditorDecks,
   normalizeAuditFormat,
   runAuditedGame,
   runAuditorBatch,
@@ -680,6 +681,10 @@ export async function runAuditAutoLoop(
     Math.min(options?.maxRetries ?? HARD_MAX_RETRIES, HARD_MAX_RETRIES),
   );
 
+  const loadedDecks = buildAuditorDecks(args.format);
+  deps.log(
+    `[AUDIT:AUTO] Loaded ${loadedDecks.length} deck(s) for format=${args.format}: ${loadedDecks.map((d) => d.name).join(', ')}`,
+  );
   deps.log(
     `[AUDIT:AUTO] Running ${args.seed !== undefined ? `seed=${args.seed}` : `${args.games} game(s)`} (format=${args.format}, check=${formatAuditCheckSelection(args.check)}, maxTurns=${args.maxTurns}, push=${args.push})`,
   );

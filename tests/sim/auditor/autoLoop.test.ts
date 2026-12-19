@@ -574,9 +574,10 @@ describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
   });
 
   it('supports format aliases like --format=modern, round-robin matchup scheduling, and Deck Coverage table', () => {
-    expect(normalizeAuditFormat('modern')).toBe('60card');
+    expect(normalizeAuditFormat('modern')).toBe('modern');
+    expect(normalizeAuditFormat('standard')).toBe('standard');
     expect(normalizeAuditFormat('edh4')).toBe('commander');
-    expect(parseAutoLoopCliArgs(['--format=modern', '--games=20']).format).toBe('60card');
+    expect(parseAutoLoopCliArgs(['--format=modern', '--games=20']).format).toBe('modern');
 
     const decks60 = buildAuditorDecks('60card');
     const schedule2p = buildRoundRobinMatchupSchedule(decks60, 2);
