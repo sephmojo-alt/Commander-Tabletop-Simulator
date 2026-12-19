@@ -297,37 +297,114 @@ export function buildAuditorDecks(format: AuditFormatMode): readonly PlayerDeckI
   const spark = makeArcSpark(ManaType.White, Color.White);
 
   if (format === 'commander') {
-    const seats: { readonly id: PlayerId; readonly name: string }[] = [
-      { id: 'p1', name: 'White Energy' },
-      { id: 'p2', name: 'Shepherd Blink' },
-      { id: 'p3', name: 'White Tempo' },
-      { id: 'p4', name: 'White Flyers' },
-    ];
-    return seats.map((seat) => {
+    const mountain = makeBasicLand('Mountain', Color.Red, ManaType.Red);
+    const forest = makeBasicLand('Forest', Color.Green, ManaType.Green);
+    const island = makeBasicLand('Island', Color.Blue, ManaType.Blue);
+
+    const buildSingletonCommander = (
+      id: PlayerId,
+      name: string,
+      commanderName: string,
+      color: Color,
+      land: CardCharacteristics,
+      mana: ManaType,
+      commanderKeywords: readonly Keyword[],
+      subtypes: readonly string[],
+      signatureCards: readonly CardCharacteristics[],
+    ): PlayerDeckInput => {
       const cmd: DeckCardEntry = {
-        cardDefId: `${seat.id}_cmd`,
-        base: makeCreature(`${seat.name} Champion`, '{2}{W}', Color.White, 4, 4, [Keyword.Vigilance], true),
+        cardDefId: `${id}_cmd`,
+        base: {
+          ...makeCreature(commanderName, `{2}{${mana}}`, color, 4, 4, commanderKeywords, true),
+          subtypes: [...subtypes],
+        },
       };
       const lib: DeckCardEntry[] = [];
-      // 38 Plains + 2 Dryad Arbor = 40 lands
-      for (let i = 0; i < 38; i += 1) lib.push({ cardDefId: `${seat.id}_plains_${i}`, base: plains });
-      for (let i = 0; i < 2; i += 1) lib.push({ cardDefId: `${seat.id}_arbor_${i}`, base: dryadArbor });
-      // Include Guide of Souls & Phelia prominently so attack triggers & targeting fire in live games
-      for (let i = 0; i < 6; i += 1) lib.push({ cardDefId: `${seat.id}_guide_${i}`, base: guide });
-      for (let i = 0; i < 6; i += 1) lib.push({ cardDefId: `${seat.id}_phelia_${i}`, base: phelia });
-      for (let i = 0; i < 16; i += 1) lib.push({ cardDefId: `${seat.id}_scout_${i}`, base: scout });
-      for (let i = 0; i < 14; i += 1) lib.push({ cardDefId: `${seat.id}_bear_${i}`, base: bear });
-      for (let i = 0; i < 9; i += 1) lib.push({ cardDefId: `${seat.id}_flyer_${i}`, base: flyer });
-      for (let i = 0; i < 8; i += 1) lib.push({ cardDefId: `${seat.id}_spark_${i}`, base: spark });
-      // Exact 99 library + 1 commander = 100 cards
+      for (let i = 0; i < 37; i += 1) {
+        lib.push({ cardDefId: `${id}_land_${i}`, base: land });
+      }
+      for (let i = 0; i < signatureCards.length; i += 1) {
+        lib.push({ cardDefId: `${id}_sig_${i}`, base: signatureCards[i]! });
+      }
+      // Fill remaining slots up to 99 with distinct singleton cards
+      let fillIdx = 1;
+      while (lib.length < 99) {
+        const mv = (fillIdx % 5) + 1;
+        const cost = mv <= 1 ? `{${mana}}` : `{${mv - 1}}{${mana}}`;
+        const isSpell = fillIdx % 4 === 0;
+        lib.push({
+          cardDefId: `${id}_card_${fillIdx}`,
+          base: isSpell
+            ? makeArcSpark(mana, color)
+            : {
+                ...makeCreature(
+                  `${name} Recruit #${fillIdx}`,
+                  cost,
+                  color,
+                  Math.max(1, mv),
+                  Math.max(1, mv),
+                  fillIdx % 3 === 0 ? [Keyword.Haste] : [],
+                ),
+                subtypes: [...subtypes],
+              },
+        });
+        fillIdx += 1;
+      }
       return {
-        playerId: seat.id,
-        name: seat.name,
+        playerId: id,
+        name,
         commanders: [cmd],
         library: lib,
         sideboard: [],
       };
-    });
+    };
+
+    return [
+      buildSingletonCommander(
+        'p1',
+        'Krenko, Mob Boss (Goblins)',
+        'Krenko, Mob Boss',
+        Color.Red,
+        mountain,
+        ManaType.Red,
+        [Keyword.Haste],
+        ['Goblin', 'Warrior'],
+        [makeArcSpark(ManaType.Red, Color.Red)],
+      ),
+      buildSingletonCommander(
+        'p2',
+        'Lathril, Blade of the Elves',
+        'Lathril, Blade of the Elves',
+        Color.Green,
+        forest,
+        ManaType.Green,
+        [Keyword.Menace],
+        ['Elf', 'Noble'],
+        [dryadArbor],
+      ),
+      buildSingletonCommander(
+        'p3',
+        'Winota, Joiner of Forces',
+        'Winota, Joiner of Forces',
+        Color.White,
+        plains,
+        ManaType.White,
+        [Keyword.Vigilance],
+        ['Human', 'Warrior'],
+        [guide, phelia, scout, bear, flyer],
+      ),
+      buildSingletonCommander(
+        'p4',
+        'Talrand, Sky Summoner',
+        'Talrand, Sky Summoner',
+        Color.Blue,
+        island,
+        ManaType.Blue,
+        [Keyword.Flying],
+        ['Merfolk', 'Wizard'],
+        [makeArcSpark(ManaType.Blue, Color.Blue)],
+      ),
+    ];
   }
 
   // 60-card + 15-card sideboard format
