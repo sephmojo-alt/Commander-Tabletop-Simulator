@@ -47,6 +47,7 @@ import {
 } from './cli';
 import type {
   AuditBatchSummary,
+  CardCoverageSummary,
   DeckCoverageEntry,
   GroupedAuditViolation,
 } from './report';
@@ -162,6 +163,7 @@ export interface AutoLoopSummary {
   readonly regressionsDetected: number;
   readonly outcomes: readonly UniqueBugFixOutcome[];
   readonly deckCoverage?: readonly DeckCoverageEntry[];
+  readonly cardCoverage?: CardCoverageSummary;
 }
 
 export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArgs {
@@ -626,6 +628,21 @@ export function formatAutoLoopSummaryTable(summary: AutoLoopSummary): string {
       );
     }
   }
+
+  if (summary.cardCoverage && summary.cardCoverage.totalUniqueCards > 0) {
+    const cc = summary.cardCoverage;
+    const pct = ((cc.exercisedCards / cc.totalUniqueCards) * 100).toFixed(1);
+    lines.push('=== CARD COVERAGE ===');
+    lines.push(`Card Coverage     | ${cc.exercisedCards}/${cc.totalUniqueCards} unique cards exercised (${pct}%)`);
+    if (cc.unexercisedCards.length > 0) {
+      const preview = cc.unexercisedCards.slice(0, 15).join(', ');
+      const extra =
+        cc.unexercisedCards.length > 15
+          ? ` ... (+${cc.unexercisedCards.length - 15} more)`
+          : '';
+      lines.push(`Unexercised Cards | ${preview}${extra}`);
+    }
+  }
   return lines.join('\n');
 }
 
@@ -719,6 +736,7 @@ export async function runAuditAutoLoop(
       regressionsDetected: 0,
       outcomes: [],
       ...(batch.deckCoverage !== undefined ? { deckCoverage: batch.deckCoverage } : {}),
+      ...(batch.cardCoverage !== undefined ? { cardCoverage: batch.cardCoverage } : {}),
     };
     deps.log(formatAutoLoopSummaryTable(cleanSummary));
     return cleanSummary;
@@ -1215,6 +1233,7 @@ export async function runAuditAutoLoop(
     regressionsDetected,
     outcomes,
     ...(batch.deckCoverage !== undefined ? { deckCoverage: batch.deckCoverage } : {}),
+    ...(batch.cardCoverage !== undefined ? { cardCoverage: batch.cardCoverage } : {}),
   };
   deps.log(formatAutoLoopSummaryTable(finalSummary));
   return finalSummary;

@@ -29,6 +29,7 @@ import {
   Color,
   CostComponentKind,
   EffectPrimitiveKind,
+  EventType,
   Keyword,
   ManaType,
   Supertype,
@@ -92,6 +93,13 @@ export interface ParsedAuditorCliArgs {
   readonly bo3?: boolean;
 }
 
+export interface CardActivityCounts {
+  drawn: number;
+  cast: number;
+  triggered: number;
+  resolved: number;
+}
+
 export interface AuditedGameResult {
   readonly seed: number;
   readonly turnsPlayed: number;
@@ -100,6 +108,7 @@ export interface AuditedGameResult {
   readonly violations: readonly AuditViolation[];
   readonly dumpPath?: string;
   readonly finalState?: GameState;
+  readonly cardActivity?: Readonly<Record<string, CardActivityCounts>>;
 }
 
 export function parseAuditorCliArgs(argv: readonly string[]): ParsedAuditorCliArgs {
@@ -703,6 +712,34 @@ export function runAuditedGame(params: {
     });
   }
 
+  const cardActivity: Record<string, CardActivityCounts> = {};
+  const bumpCard = (name: string | undefined, field: keyof CardActivityCounts): void => {
+    if (!name) return;
+    const cur = cardActivity[name] ?? { drawn: 0, cast: 0, triggered: 0, resolved: 0 };
+    cur[field] += 1;
+    cardActivity[name] = cur;
+  };
+  for (const entry of ledger.getEntries()) {
+    const ev = entry.event;
+    if (!ev) continue;
+    const snap = entry.stateSnapshot ?? state;
+    if (ev.type === EventType.CardDrawn && ev.objectId) {
+      bumpCard(snap.objects[ev.objectId]?.base.name, 'drawn');
+    } else if (ev.type === EventType.SpellCast && ev.objectId) {
+      bumpCard(snap.objects[ev.objectId]?.base.name, 'cast');
+    } else if (ev.type === EventType.TriggerPutOnStack && ev.sourceId) {
+      bumpCard(snap.objects[ev.sourceId]?.base.name, 'triggered');
+    } else if (ev.type === EventType.StackItemResolved) {
+      const name =
+        typeof ev.details?.sourceName === 'string'
+          ? ev.details.sourceName
+          : ev.sourceId
+            ? snap.objects[ev.sourceId]?.base.name
+            : undefined;
+      bumpCard(name, 'resolved');
+    }
+  }
+
   return {
     seed: params.seed,
     turnsPlayed: state.turnNumber,
@@ -711,6 +748,7 @@ export function runAuditedGame(params: {
     violations,
     ...(dumpPath !== undefined ? { dumpPath } : {}),
     finalState: state,
+    cardActivity,
   };
 }
 
@@ -746,6 +784,7 @@ export function runBo3AuditedMatch(params: {
   let totalActions = 0;
   let lastWinner: PlayerId | null = null;
   let lastDumpPath: string | undefined;
+  const matchCardActivity: Record<string, CardActivityCounts> = {};
 
   for (let gameIdx = 0; gameIdx < 3; gameIdx += 1) {
     const gameSeed = params.seed * 10 + gameIdx;
@@ -764,6 +803,16 @@ export function runBo3AuditedMatch(params: {
     totalTurns += res.turnsPlayed;
     totalActions += res.actionsExecuted;
     allViolations.push(...res.violations);
+    if (res.cardActivity) {
+      for (const [name, counts] of Object.entries(res.cardActivity)) {
+        const cur = matchCardActivity[name] ?? { drawn: 0, cast: 0, triggered: 0, resolved: 0 };
+        cur.drawn += counts.drawn;
+        cur.cast += counts.cast;
+        cur.triggered += counts.triggered;
+        cur.resolved += counts.resolved;
+        matchCardActivity[name] = cur;
+      }
+    }
     if (res.dumpPath) lastDumpPath = res.dumpPath;
     if (res.winnerId === 'p1' || res.winnerId === 'p2') {
       wins[res.winnerId] = (wins[res.winnerId] ?? 0) + 1;
@@ -821,6 +870,7 @@ export function runBo3AuditedMatch(params: {
     winnerId: (wins.p1 ?? 0) >= 2 ? 'p1' : (wins.p2 ?? 0) >= 2 ? 'p2' : lastWinner,
     violations: allViolations,
     ...(lastDumpPath !== undefined ? { dumpPath: lastDumpPath } : {}),
+    cardActivity: matchCardActivity,
   };
 }
 
@@ -836,8 +886,13 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
       : undefined;
 
   const coverageMap = new Map<string, { gamesPlayed: number; violationsFound: number }>();
+  const allUniqueCardNames = new Set<string>();
+  const aggCardActivity: Record<string, CardActivityCounts> = {};
   for (const d of registeredDecks) {
     coverageMap.set(d.name, { gamesPlayed: 0, violationsFound: 0 });
+    for (const c of [...d.commanders, ...d.library, ...(d.sideboard ?? [])]) {
+      allUniqueCardNames.add(c.base.name);
+    }
   }
 
   const seeds =
@@ -885,6 +940,17 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
       }
     }
 
+    if (res.cardActivity) {
+      for (const [name, counts] of Object.entries(res.cardActivity)) {
+        const cur = aggCardActivity[name] ?? { drawn: 0, cast: 0, triggered: 0, resolved: 0 };
+        cur.drawn += counts.drawn;
+        cur.cast += counts.cast;
+        cur.triggered += counts.triggered;
+        cur.resolved += counts.resolved;
+        aggCardActivity[name] = cur;
+      }
+    }
+
     if (res.violations.length === 0) {
       cleanGames += 1;
     } else {
@@ -899,6 +965,13 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
     violationsFound: stats.violationsFound,
   }));
 
+  const unexercisedCards = [...allUniqueCardNames]
+    .filter((name) => {
+      const c = aggCardActivity[name];
+      return !c || (c.cast === 0 && c.triggered === 0 && c.resolved === 0);
+    })
+    .sort((a, b) => a.localeCompare(b));
+
   return {
     format: args.format,
     check: args.check,
@@ -909,6 +982,11 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
     grouped: groupViolations(allViolations),
     dumpPaths,
     deckCoverage,
+    cardCoverage: {
+      totalUniqueCards: allUniqueCardNames.size,
+      exercisedCards: allUniqueCardNames.size - unexercisedCards.length,
+      unexercisedCards,
+    },
     ...(coverageWarning !== undefined ? { coverageWarning } : {}),
   };
 }

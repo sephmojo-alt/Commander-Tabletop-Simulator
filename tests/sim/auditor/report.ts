@@ -55,6 +55,12 @@ export interface DeckCoverageEntry {
   readonly violationsFound: number;
 }
 
+export interface CardCoverageSummary {
+  readonly totalUniqueCards: number;
+  readonly exercisedCards: number;
+  readonly unexercisedCards: readonly string[];
+}
+
 export interface AuditBatchSummary {
   readonly format: AuditFormatMode;
   readonly check: AuditCheckSelection;
@@ -65,6 +71,7 @@ export interface AuditBatchSummary {
   readonly grouped: readonly GroupedAuditViolation[];
   readonly dumpPaths: readonly string[];
   readonly deckCoverage?: readonly DeckCoverageEntry[];
+  readonly cardCoverage?: CardCoverageSummary;
   readonly coverageWarning?: string;
 }
 
