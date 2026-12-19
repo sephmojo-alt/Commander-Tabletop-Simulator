@@ -370,7 +370,7 @@ describe('Guide of Souls, Simic Growth Chamber, and Compound Clause-Contract Aud
           oracleText: 'Whenever another creature you control enters, you gain 1 life and get {E}.',
         },
       },
-      // Simulate Simic Growth Chamber trigger resolving without bouncing or prompting
+      // Simulate Simic Growth Chamber trigger resolving with PARTIAL coverage and without bouncing or prompting
       {
         id: 'ev_res2',
         type: EventType.StackItemResolved,
@@ -384,6 +384,8 @@ describe('Guide of Souls, Simic Growth Chamber, and Compound Clause-Contract Aud
           kind: 'TRIGGERED_ABILITY',
           sourceName: 'Simic Growth Chamber',
           oracleText: "When this land enters, return a land you control to its owner's hand.",
+          compileCoverage: 'PARTIAL',
+          unparsedClauses: ["When ~ enters, return a land you control to its owner's hand."],
         },
       },
     ]);
@@ -391,12 +393,26 @@ describe('Guide of Souls, Simic Growth Chamber, and Compound Clause-Contract Aud
     const res = auditWithRulesOracle(ledger, 303);
     expect(
       res.violations.some(
-        (v) => v.checkName === 'clause-contract' && v.cardNameOrRule.includes('Missing Life Gain'),
+        (v) =>
+          v.checkName === 'clause-contract' &&
+          v.cardNameOrRule.includes('partial-execution') &&
+          v.cardNameOrRule.includes('Missing Life Gain'),
       ),
     ).toBe(true);
     expect(
       res.violations.some(
-        (v) => v.checkName === 'clause-contract' && v.cardNameOrRule.includes('Missing Bounce Choice/Return'),
+        (v) =>
+          v.checkName === 'clause-contract' &&
+          v.cardNameOrRule.includes('unhandled-clause') &&
+          v.cardNameOrRule.includes('Simic Growth Chamber'),
+      ),
+    ).toBe(true);
+    expect(
+      res.violations.some(
+        (v) =>
+          v.checkName === 'clause-contract' &&
+          v.cardNameOrRule.includes('partial-execution') &&
+          v.cardNameOrRule.includes('Missing Bounce Choice/Return'),
       ),
     ).toBe(true);
   });

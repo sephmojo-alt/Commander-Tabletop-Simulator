@@ -106,7 +106,13 @@ describe('Independent Board-State Rules Oracle (rulesOracle.ts)', () => {
     ]);
 
     const res = auditWithRulesOracle(ledger, 2);
-    expect(res.violations.some((v) => v.category === 'resolution' && v.cardNameOrRule.includes('Galvanic Discharge'))).toBe(true);
+    expect(
+      res.violations.some(
+        (v) =>
+          (v.category === 'resolution' || v.category === 'contract') &&
+          v.cardNameOrRule.includes('Galvanic Discharge'),
+      ),
+    ).toBe(true);
   });
 
   it('catches bypassed replacement effect ("If a creature would die, exile it instead")', () => {

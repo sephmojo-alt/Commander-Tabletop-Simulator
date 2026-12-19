@@ -281,19 +281,29 @@ export function evaluateStep(
     ) {
       const clauses = parseCardClauses(srcObj!.cardDefId, eff.oracleText);
       if (clauses.requiresTarget && targetIds.length === 0) {
-        oracle.violations.push({
-          category: 'contract',
-          checkName: 'clause-contract',
-          cardNameOrRule: `${eff.name} (Missing Cast Target)`,
-          oracleClause: eff.oracleText.slice(0, 120),
-          summary: `${eff.name} was cast/pushed without any target despite requiring a target`,
-          seed,
-          seq: entry.seq,
-          turn: entry.turn,
-          step: entry.step,
-          expected: '>= 1 target',
-          actual: 0,
+        const lowerText = eff.oracleText.toLowerCase();
+        const needsCreatureOrPw = /target\s+creature(?:\s+or\s+planeswalker)?\b/.test(lowerText);
+        const hasCreatureOrPw = state.battlefield.some((id) => {
+          const o = state.objects[id];
+          const oe = o ? (o.computed?.effective ?? o.base) : undefined;
+          return oe && (oe.cardTypes.includes(CardType.Creature) || oe.cardTypes.includes(CardType.Planeswalker));
         });
+        const hadLegalTargets = !needsCreatureOrPw || hasCreatureOrPw;
+        if (hadLegalTargets) {
+          oracle.violations.push({
+            category: 'contract',
+            checkName: 'clause-contract',
+            cardNameOrRule: `${eff.name} (missing-prompt :: Missing Cast Target)`,
+            oracleClause: eff.oracleText.slice(0, 120),
+            summary: `${eff.name} was cast/pushed without any target despite legal targets existing (hadLegalTargets=true, promptedForTarget=false)`,
+            seed,
+            seq: entry.seq,
+            turn: entry.turn,
+            step: entry.step,
+            expected: '>= 1 target',
+            actual: 0,
+          });
+        }
       }
     }
   }
@@ -317,14 +327,53 @@ export function evaluateStep(
         : undefined;
     const oracleText = explicitOracle ?? matchedAbText ?? (isInstantOrSorcery ? (eff?.oracleText ?? '') : '');
     const sourceName = String(entry.payload.sourceName ?? entry.payload.name ?? eff?.name ?? 'Spell');
+
+    // 5a. Flag PARTIAL DSL coverage or unparsed clauses on execution
+    const payloadCoverage = entry.payload.compileCoverage;
+    const payloadUnparsed = Array.isArray(entry.payload.unparsedClauses)
+      ? (entry.payload.unparsedClauses as string[])
+      : [];
+    const baseAny = srcObj?.base as unknown as
+      | { compileCoverage?: string; unparsedClauses?: string[] }
+      | undefined;
+    const baseCoverage = baseAny?.compileCoverage;
+    const baseUnparsed = Array.isArray(baseAny?.unparsedClauses) ? baseAny.unparsedClauses : [];
+    const unparsedList = payloadUnparsed.length > 0 ? payloadUnparsed : baseUnparsed;
+    const isPartialCoverage =
+      payloadCoverage === 'PARTIAL' || baseCoverage === 'PARTIAL' || unparsedList.length > 0;
+    if (isPartialCoverage) {
+      oracle.violations.push({
+        category: 'contract',
+        checkName: 'clause-contract',
+        cardNameOrRule: `${sourceName} (unhandled-clause)`,
+        oracleClause: (unparsedList[0] ?? oracleText).slice(0, 120),
+        summary: `${sourceName} resolved with PARTIAL DSL coverage (${unparsedList.length} unparsed clause(s))`,
+        seed,
+        seq: entry.seq,
+        turn: entry.turn,
+        step: entry.step,
+        expected: 'compileCoverage=FULL',
+        actual: `compileCoverage=${String(payloadCoverage ?? baseCoverage ?? 'PARTIAL')}, unparsed=${unparsedList.join(' | ').slice(0, 100)}`,
+      });
+    }
+
     if (oracleText) {
       const clauses = parseCardClauses(sourceName, oracleText);
       const controllerId = String(entry.payload.controllerId ?? entry.event?.playerId ?? state.activePlayerId);
+      const prevSnapshot = entryIndex > 0 ? entries[entryIndex - 1]?.stateSnapshot : undefined;
       const controllerEnergy = state.players[controllerId]?.energyCounters ?? 0;
+      const snapLifeDelta =
+        prevSnapshot?.players[controllerId] && state.players[controllerId]
+          ? state.players[controllerId]!.life - prevSnapshot.players[controllerId]!.life
+          : 0;
+      const snapEnergyDelta =
+        prevSnapshot?.players[controllerId] && state.players[controllerId]
+          ? state.players[controllerId]!.energyCounters - prevSnapshot.players[controllerId]!.energyCounters
+          : 0;
       let lifeDelta = 0;
       let energyDelta = 0;
       let zoneChanges = 0;
-      let sawEnergyGain = false;
+      let sawEnergyGain = snapEnergyDelta > 0;
       let promptedForPayment = state.pendingChoice?.kind === PendingChoiceKind.OptionalPayment;
       let promptedForBounce = state.pendingChoice?.kind === PendingChoiceKind.ChoosePermanentToBounce;
       let sawEnergyPayOrChoice = state.pendingChoice !== null;
@@ -385,26 +434,28 @@ export function evaluateStep(
       }
 
       if (!fizzled && (!isTrigger || explicitOracle !== undefined || matchedAbText !== undefined)) {
-        if (clauses.expectsLifeGain && lifeDelta <= 0) {
+        const effectiveLifeDelta = Math.max(lifeDelta, snapLifeDelta);
+        const effectiveEnergyDelta = energyDelta !== 0 ? energyDelta : snapEnergyDelta;
+        if (clauses.expectsLifeGain && effectiveLifeDelta <= 0) {
           oracle.violations.push({
             category: 'contract',
             checkName: 'clause-contract',
-            cardNameOrRule: `${sourceName} (Missing Life Gain)`,
+            cardNameOrRule: `${sourceName} (partial-execution :: Missing Life Gain)`,
             oracleClause: oracleText.slice(0, 120),
-            summary: `${sourceName} resolved without expected life gain`,
+            summary: `${sourceName} resolved without expected life gain (gain N life dropped)`,
             seed,
             seq: entry.seq,
             turn: entry.turn,
             step: entry.step,
             expected: 'lifeDelta > 0',
-            actual: `lifeDelta=${lifeDelta}, energyDelta=${energyDelta}`,
+            actual: `lifeDelta=${effectiveLifeDelta}, energyDelta=${effectiveEnergyDelta}`,
           });
         }
         if (clauses.expectsBounceOwnPermanent && !promptedForBounce) {
           oracle.violations.push({
             category: 'contract',
             checkName: 'clause-contract',
-            cardNameOrRule: `${sourceName} (Missing Bounce Choice/Return)`,
+            cardNameOrRule: `${sourceName} (partial-execution :: Missing Bounce Choice/Return)`,
             oracleClause: oracleText.slice(0, 120),
             summary: `${sourceName} resolved without returning a controlled permanent or prompting ChoosePermanentToBounce`,
             seed,
@@ -417,9 +468,9 @@ export function evaluateStep(
         }
         if (clauses.expectsEnergyGain && !sawEnergyGain) {
           oracle.violations.push({
-            category: 'resolution',
-            checkName: 'triggers',
-            cardNameOrRule: `${sourceName} (Missing Energy Gain)`,
+            category: 'contract',
+            checkName: 'clause-contract',
+            cardNameOrRule: `${sourceName} (partial-execution :: Missing Energy Gain)`,
             oracleClause: oracleText.slice(0, 120),
             summary: `${sourceName} resolved without adding expected {E} counters`,
             seed,
@@ -427,28 +478,28 @@ export function evaluateStep(
             turn: entry.turn,
             step: entry.step,
             expected: 'CounterAdded(ENERGY)',
-            actual: `energyDelta=${energyDelta}`,
+            actual: `energyDelta=${effectiveEnergyDelta}`,
           });
         }
         if (clauses.requiresPayEnergyOnResolve && (controllerEnergy > 0 || sawEnergyGain) && !promptedForPayment) {
           oracle.violations.push({
             category: 'contract',
             checkName: 'clause-contract',
-            cardNameOrRule: `${sourceName} (Missing Payment Prompt)`,
+            cardNameOrRule: `${sourceName} (missing-prompt :: Missing Payment Prompt)`,
             oracleClause: oracleText.slice(0, 120),
-            summary: `${sourceName} resolved with ${controllerEnergy} {E} available without prompting for optional energy payment`,
+            summary: `${sourceName} resolved with ${controllerEnergy} {E} available without prompting for optional energy payment (hadPaymentResources=true, promptedForPayment=false)`,
             seed,
             seq: entry.seq,
             turn: entry.turn,
             step: entry.step,
             expected: 'PendingChoice(OPTIONAL_PAYMENT) or CounterRemoved(ENERGY)',
-            actual: `pendingChoice=${state.pendingChoice?.kind ?? 'none'}, energyDelta=${energyDelta}, damageDealt=${damageDealt}`,
+            actual: `pendingChoice=${state.pendingChoice?.kind ?? 'none'}, energyDelta=${effectiveEnergyDelta}, damageDealt=${damageDealt}`,
           });
         } else if (clauses.requiresOptionalOrPaymentPrompt && !sawEnergyPayOrChoice && !sawDamage) {
           oracle.violations.push({
             category: 'contract',
             checkName: 'clause-contract',
-            cardNameOrRule: `${sourceName} (Resolution Contract)`,
+            cardNameOrRule: `${sourceName} (missing-prompt :: Resolution Contract)`,
             oracleClause: oracleText.slice(0, 120),
             summary: `${sourceName} resolved without energy/payment choice, damage dealt, or pending choice`,
             seed,
@@ -461,9 +512,9 @@ export function evaluateStep(
         }
         if (clauses.expectsTokenCreation && !sawToken) {
           oracle.violations.push({
-            category: 'resolution',
-            checkName: 'triggers',
-            cardNameOrRule: `${sourceName} (Missing Token Creation)`,
+            category: 'contract',
+            checkName: 'clause-contract',
+            cardNameOrRule: `${sourceName} (partial-execution :: Missing Token Creation)`,
             oracleClause: oracleText.slice(0, 120),
             summary: `${sourceName} resolved without creating expected token`,
             seed,
@@ -476,9 +527,9 @@ export function evaluateStep(
         }
         if (clauses.expectsDraw && !sawDraw) {
           oracle.violations.push({
-            category: 'resolution',
-            checkName: 'triggers',
-            cardNameOrRule: `${sourceName} (Missing Card Draw)`,
+            category: 'contract',
+            checkName: 'clause-contract',
+            cardNameOrRule: `${sourceName} (partial-execution :: Missing Card Draw)`,
             oracleClause: oracleText.slice(0, 120),
             summary: `${sourceName} resolved without drawing expected card(s)`,
             seed,
@@ -491,9 +542,9 @@ export function evaluateStep(
         }
         if (clauses.expectsDamage && !clauses.requiresPayEnergyOnResolve && !sawDamage) {
           oracle.violations.push({
-            category: 'resolution',
-            checkName: 'triggers',
-            cardNameOrRule: `${sourceName} (Missing Damage)`,
+            category: 'contract',
+            checkName: 'clause-contract',
+            cardNameOrRule: `${sourceName} (partial-execution :: Missing Damage)`,
             oracleClause: oracleText.slice(0, 120),
             summary: `${sourceName} resolved without dealing expected damage`,
             seed,
