@@ -858,6 +858,20 @@ function parseSingleSentenceEffects(
     effects.push({ kind: 'BOUNCE', target: 'nonland_permanent' });
   } else if (/\breturn all creatures to their owners' hands\b/i.test(low)) {
     effects.push({ kind: 'BOUNCE', target: 'all_creatures' });
+  } else if (/\breturn\s+(?:a|another|an)\s+(land|creature|artifact|enchantment|permanent)\s+you\s+control\s+to\s+its\s+owner'?s\s+hand\b/i.test(low)) {
+    const m = low.match(/\breturn\s+(a|another|an)\s+(land|creature|artifact|enchantment|permanent)\s+you\s+control\s+to\s+its\s+owner'?s\s+hand\b/i)!;
+    const kindMap: Record<string, import('../types/index.js').SpellEffectSpec['target']> = {
+      land: 'your_land',
+      creature: 'your_creature',
+      artifact: 'your_artifact',
+      enchantment: 'your_enchantment',
+      permanent: 'your_permanent',
+    };
+    effects.push({
+      kind: 'BOUNCE',
+      target: kindMap[m[2]] || 'your_land',
+      ...(m[1] === 'another' ? { excludeSelf: true } : {}),
+    });
   }
 
   // 4b. Reanimate / Regrow from graveyard

@@ -114,6 +114,10 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
       const choice = myPrompt.cardIds[0] || 'DECLINE';
       return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice };
     }
+    if (myPrompt.kind === 'BOUNCE_OWN_CHOICE') {
+      const choice = myPrompt.cardIds[0] || '';
+      return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice };
+    }
     if (myPrompt.kind === 'HAND_CHOICE') {
       const handCards = player.zones.hand.map(id => state.cards[id]).filter(Boolean);
       const ranked = [...handCards].sort((a, b) => b.manaValue - a.manaValue);

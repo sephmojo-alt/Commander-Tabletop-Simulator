@@ -1386,6 +1386,55 @@ function executeEffectListInternal(
               if (c && d?.isCreature) executeMoveCardWithReplacement(state, c, 'hand', events);
             }
           }
+        } else if (
+          eff.target === 'your_land' ||
+          eff.target === 'your_creature' ||
+          eff.target === 'your_artifact' ||
+          eff.target === 'your_enchantment' ||
+          eff.target === 'your_permanent'
+        ) {
+          const p = state.players[ctrlSeat];
+          if (!p) break;
+          const candidates = p.zones.battlefield
+            .map(cid => state.cards[cid])
+            .filter((c): c is NonNullable<typeof c> => {
+              if (!c || c.zone !== 'battlefield') return false;
+              if (eff.excludeSelf && item.cardId && c.id === item.cardId) return false;
+              const d = state.derived.byCardId[c.id];
+              const tl = (d?.typeLine || c.typeLine || '').toLowerCase();
+              if (eff.target === 'your_land') return d?.isLand ?? /\bland\b/.test(tl);
+              if (eff.target === 'your_creature') return d?.isCreature ?? /\bcreature\b/.test(tl);
+              if (eff.target === 'your_artifact') return d?.isArtifact ?? /\bartifact\b/.test(tl);
+              if (eff.target === 'your_enchantment') return d?.isEnchantment ?? /\benchantment\b/.test(tl);
+              return true;
+            });
+          if (candidates.length === 0) break;
+          if (candidates.length === 1 || p.isAI) {
+            // Single legal permanent or AI: bounce tapped land first (preserving untapped mana), else first candidate
+            const chosen =
+              candidates.find(c => c.tapped && c.id !== item.cardId) ||
+              candidates.find(c => c.id !== item.cardId) ||
+              candidates[0]!;
+            executeMoveCardWithReplacement(state, chosen, 'hand', events);
+            appendLog(state, ctrlSeat, 'action', `${item.name} returned ${chosen.name} to its owner's hand.`);
+          } else {
+            const labelMap: Record<string, string> = {
+              your_land: 'land',
+              your_creature: 'creature',
+              your_artifact: 'artifact',
+              your_enchantment: 'enchantment',
+              your_permanent: 'permanent',
+            };
+            state.prompts.push({
+              id: `bounce_own_${state.seq}_${state.nextTimestamp++}`,
+              kind: 'BOUNCE_OWN_CHOICE',
+              seatIdx: ctrlSeat,
+              sourceName: item.name,
+              filterLabel: labelMap[eff.target] || 'permanent',
+              cardIds: candidates.map(c => c.id),
+            });
+            appendLog(state, ctrlSeat, 'action', `${p.name} must choose a ${labelMap[eff.target] || 'permanent'} to return to its owner's hand (${item.name}).`);
+          }
         } else if (primaryTarget && primaryTarget.kind === 'card' && primaryTarget.id) {
           const tc = state.cards[primaryTarget.id];
           if (tc && tc.zone === 'battlefield') {
@@ -4153,6 +4202,13 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           }
         } else if (p) {
           appendLog(state, prompt.seatIdx, 'action', `${p.name} chose to pay 0 {E} for ${prompt.sourceName}.`);
+        }
+      } else if (prompt.kind === 'BOUNCE_OWN_CHOICE') {
+        const chosenId = String(action.choice || '');
+        const tc = prompt.cardIds.includes(chosenId) ? state.cards[chosenId] : undefined;
+        if (tc && tc.zone === 'battlefield') {
+          executeMoveCardWithReplacement(state, tc, 'hand', events);
+          appendLog(state, prompt.seatIdx, 'action', `${prompt.sourceName} returned ${tc.name} to its owner's hand.`);
         }
       }
       break;

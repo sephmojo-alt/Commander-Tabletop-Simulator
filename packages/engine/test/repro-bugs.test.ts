@@ -188,4 +188,78 @@ describe('Reported gameplay bugs (feat/mind-sculptor)', () => {
       expect(resolved.state.cards['bear_1']?.zone).toBe('graveyard');
     }
   });
+
+  it('Simic Growth Chamber enters tapped, compiles FULL, and prompts to return a land you control', () => {
+    const sgc = makeCard('sgc_1', 'Simic Growth Chamber', 0, {
+      manaCost: '',
+      manaValue: 0,
+      colors: [],
+      colorIdentity: ['G', 'U'],
+      typeLine: 'Land',
+      oracleText:
+        "This land enters tapped.\nWhen this land enters, return a land you control to its owner's hand.\n{T}: Add {G}{U}.",
+      basePower: '',
+      baseToughness: '',
+    });
+    const forest = makeCard('forest_1', 'Forest', 0, {
+      manaCost: '',
+      manaValue: 0,
+      colors: [],
+      colorIdentity: ['G'],
+      typeLine: 'Basic Land — Forest',
+      oracleText: '{T}: Add {G}.',
+      basePower: '',
+      baseToughness: '',
+    });
+
+    const dsl = compileCardDSL(sgc);
+    expect(dsl.compileCoverage).toBe('FULL');
+    expect(dsl.unparsedClauses).toBeUndefined();
+    expect(dsl.triggers[0]?.spellEffects).toEqual([{ kind: 'BOUNCE', target: 'your_land' }]);
+
+    let state = createInitialGameState({ format: 'MODERN', rulesMode: 'STRICT', rngSeed: 42 });
+    state.match.status = 'IN_GAME';
+    state.step = 'MAIN_1';
+    state.activeSeat = 0;
+    state.priority.holderSeat = 0;
+
+    state.cards[sgc.id] = sgc;
+    state.cards[forest.id] = forest;
+    sgc.zone = 'hand';
+    state.players[0]!.zones.hand.push(sgc.id);
+    forest.zone = 'battlefield';
+    state.players[0]!.zones.battlefield.push(forest.id);
+
+    state = reduce(state, { type: 'PLAY_LAND', seatIdx: 0, cardId: sgc.id }).state;
+    expect(state.cards[sgc.id]?.tapped).toBe(true);
+    expect(state.triggerQueue.length).toBe(1);
+
+    // Stack the ETB trigger and pass priority to resolve it
+    state = reduce(state, {
+      type: 'STACK_TRIGGER',
+      seatIdx: 0,
+      triggerId: state.triggerQueue[0]!.id,
+    }).state;
+    if (state.stack.length > 0) {
+      state = reduce(state, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+      if (state.priority.holderSeat === 1 && state.stack.length > 0) {
+        state = reduce(state, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+      }
+    }
+
+    const prompt = state.prompts.find((p) => p.kind === 'BOUNCE_OWN_CHOICE');
+    expect(prompt).toBeDefined();
+    if (prompt && prompt.kind === 'BOUNCE_OWN_CHOICE') {
+      expect(prompt.cardIds).toContain(forest.id);
+      expect(prompt.cardIds).toContain(sgc.id);
+      state = reduce(state, {
+        type: 'RESOLVE_PROMPT',
+        seatIdx: 0,
+        promptId: prompt.id,
+        choice: forest.id,
+      }).state;
+      expect(state.cards[forest.id]?.zone).toBe('hand');
+      expect(state.cards[sgc.id]?.zone).toBe('battlefield');
+    }
+  });
 });

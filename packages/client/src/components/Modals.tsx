@@ -1513,7 +1513,7 @@ export const HandChoiceModal: React.FC<{
 
 export const ChoicePromptModal: React.FC<{
   state: GameState;
-  prompt: Extract<EnginePrompt, { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'WARD_PAYMENT' | 'PAY_OR_SACRIFICE' | 'PAY_ENERGY_CHOICE' }>;
+  prompt: Extract<EnginePrompt, { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'WARD_PAYMENT' | 'PAY_OR_SACRIFICE' | 'PAY_ENERGY_CHOICE' | 'BOUNCE_OWN_CHOICE' }>;
   onDispatch: (a: GameAction) => void;
   onClose: () => void;
 }> = ({ state, prompt, onDispatch, onClose }) => {
@@ -1678,6 +1678,40 @@ export const ChoicePromptModal: React.FC<{
             >
               Pay 0 {'{E}'}
             </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (prompt.kind === 'BOUNCE_OWN_CHOICE') {
+    return (
+      <div className="modal-backdrop">
+        <div className="modal-card" style={{ maxWidth: 480 }} onClick={e => e.stopPropagation()}>
+          <div className="modal-head">
+            <h3>↩️ Return {prompt.filterLabel} to Hand &mdash; {prompt.sourceName}</h3>
+            <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
+          </div>
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontSize: 13, color: '#e2e8f0', lineHeight: 1.5 }}>
+              Choose a {prompt.filterLabel} you control to return to its owner&apos;s hand:
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {prompt.cardIds.map((cid) => {
+                const c = state.cards[cid];
+                if (!c) return null;
+                return (
+                  <button
+                    key={cid}
+                    type="button"
+                    className="primary"
+                    onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: prompt.seatIdx, promptId: prompt.id, choice: cid })}
+                  >
+                    {c.name}{c.tapped ? ' (Tapped)' : ''}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>

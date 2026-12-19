@@ -341,11 +341,17 @@ export interface SpellEffectSpec {
     | 'all_artifacts_creatures_enchantments'
     | 'all_graveyards'
     | 'your_creatures'
+    | 'your_land'
+    | 'your_creature'
+    | 'your_artifact'
+    | 'your_enchantment'
+    | 'your_permanent'
     | 'each_opponent'
     | 'each_player'
     | 'self'
     | 'damaged_player'
     | 'triggering_card';
+  excludeSelf?: boolean;
   amount?: number;
   count?: number;
   amountExpr?: AmountExprKind;
@@ -768,6 +774,14 @@ export type EnginePrompt =
       targetCardId: string;
       targetName: string;
       maxEnergy: number;
+    }
+  | {
+      id: string;
+      kind: 'BOUNCE_OWN_CHOICE';
+      seatIdx: number;
+      sourceName: string;
+      filterLabel: string;
+      cardIds: string[];
     };
 
 export interface ReplaceableEvent {
