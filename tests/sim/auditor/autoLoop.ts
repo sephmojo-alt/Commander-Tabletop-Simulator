@@ -37,8 +37,10 @@ import {
 import type { AuditBatchSummary, GroupedAuditViolation } from './report';
 
 export const DEFAULT_GENERATE_OLLAMA_URL = 'http://127.0.0.1:11434/api/generate';
+export const DEFAULT_AGY_MODEL = 'gemini-4-neon-high';
 export const OLLAMA_TIMEOUT_MS = 90_000;
 export const SUBPROCESS_TIMEOUT_MS = 60_000;
+export const AGY_TIMEOUT_MS = 320_000;
 
 export interface ParsedAutoLoopArgs {
   readonly format: AuditFormatMode;
@@ -46,6 +48,8 @@ export interface ParsedAutoLoopArgs {
   readonly maxTurns: number;
   readonly check: AuditCheckSelection;
   readonly push: boolean;
+  readonly escalateToAgy: boolean;
+  readonly agyModel: string;
   readonly bot: SimBotMode;
   readonly seed?: number;
   readonly failureOutputDir: string;
@@ -81,6 +85,11 @@ export interface AutoLoopDeps {
   readonly fileExists: (filePath: string) => boolean;
   readonly moveFile: (fromPath: string, toPath: string) => void;
   readonly appendEscalation: (entry: EscalationEntry) => void;
+  readonly removeEscalation: (seedOrTicket: string) => void;
+  readonly callAgy: (
+    prompt: string,
+    agyModel: string,
+  ) => { readonly ok: boolean; readonly stdout: string; readonly stderr: string };
   readonly log: (line: string) => void;
 }
 
@@ -116,6 +125,8 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
   let maxTurns = 120;
   let check: AuditCheckSelection = 'all';
   let push = false;
+  let escalateToAgy = false;
+  let agyModel = DEFAULT_AGY_MODEL;
   let bot: SimBotMode = 'heuristic';
   let seed: number | undefined;
   let failureOutputDir = path.join('tests', 'sim', 'failures');
@@ -125,6 +136,11 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
   for (const arg of argv) {
     if (arg === '--push') {
       push = true;
+    } else if (arg === '--escalate-to-agy') {
+      escalateToAgy = true;
+    } else if (arg.startsWith('--agy-model=')) {
+      const val = arg.slice('--agy-model='.length).trim();
+      if (val) agyModel = val;
     } else if (arg.startsWith('--format=')) {
       const val = arg.slice('--format='.length);
       if (val === 'commander' || val === '60card') format = val;
@@ -157,6 +173,8 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
     maxTurns,
     check,
     push,
+    escalateToAgy,
+    agyModel,
     bot,
     ...(seed !== undefined ? { seed } : {}),
     failureOutputDir,
@@ -289,6 +307,47 @@ function defaultRunVitest() {
   };
 }
 
+function defaultCallAgy(
+  prompt: string,
+  agyModel: string,
+): { readonly ok: boolean; readonly stdout: string; readonly stderr: string } {
+  const cmd = process.platform === 'win32' ? 'agy.cmd' : 'agy';
+  const res = spawnSync(
+    cmd,
+    [
+      '-p',
+      prompt,
+      '--model',
+      agyModel,
+      '--print-timeout',
+      '300s',
+      '--output-format',
+      'json',
+    ],
+    {
+      encoding: 'utf8',
+      timeout: AGY_TIMEOUT_MS,
+      windowsHide: true,
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0',
+      },
+    },
+  );
+  const errCode = (res.error as NodeJS.ErrnoException | undefined)?.code;
+  const timedOut = errCode === 'ETIMEDOUT' || res.signal === 'SIGTERM';
+  const missing = errCode === 'ENOENT';
+  return {
+    ok: !timedOut && !missing && res.status === 0,
+    stdout: (res.stdout ?? '').trim(),
+    stderr: missing
+      ? 'agy CLI not found on PATH'
+      : timedOut
+        ? `agy timed out after ${AGY_TIMEOUT_MS}ms`
+        : (res.stderr ?? '').trim(),
+  };
+}
+
 function createDefaultDeps(escalationsFile: string): AutoLoopDeps {
   return {
     execGit: defaultExecGit,
@@ -317,6 +376,13 @@ function createDefaultDeps(escalationsFile: string): AutoLoopDeps {
       );
       fs.writeFileSync(escalationsFile, `${cleaned.trimEnd()}\n${row}\n`, 'utf8');
     },
+    removeEscalation: (seedOrTicket) => {
+      if (!fs.existsSync(escalationsFile)) return;
+      const lines = fs.readFileSync(escalationsFile, 'utf8').split(/\r?\n/);
+      const filtered = lines.filter((l) => !l.includes(`| ${seedOrTicket} |`));
+      fs.writeFileSync(escalationsFile, `${filtered.join('\n').trimEnd()}\n`, 'utf8');
+    },
+    callAgy: defaultCallAgy,
     log: flushLog,
   };
 }
@@ -671,38 +737,120 @@ export async function runAuditAutoLoop(
       deps.execGit(['reset', '--hard', 'HEAD']);
       deps.execGit(['checkout', baseBranch]);
 
+      const seedOrTicket = `audit-seed-${bug.sampleSeed}`;
       const diffSummary = `seq=${bug.sampleSeq} T${bug.sampleTurn}/${bug.sampleStep} exp=${JSON.stringify(bug.expected)} act=${JSON.stringify(bug.actual)} | ${bug.signature}`;
       deps.appendEscalation({
         dateUtc: new Date().toISOString(),
-        seedOrTicket: `audit-seed-${bug.sampleSeed}`,
+        seedOrTicket,
         branch: branchName,
         category: bug.checkName.toUpperCase(),
         summary: `${diffSummary} | err=${lastFeedback}`.slice(0, 240),
         dumpPath: dumpFilePath,
       });
 
-      if (args.push) {
-        deps.log(`[AUDIT:AUTO] ${bugTag} pushing ESCALATIONS.md to ${baseBranch}...`);
-        deps.execGit(['add', args.escalationsFile]);
-        deps.execGit(['commit', '-m', `chore: log audit escalation ${slug}`]);
-        const pushRes = deps.execGit(['push', 'origin', baseBranch]);
-        if (!pushRes.ok) {
-          deps.log(`[AUDIT:AUTO] ${bugTag} warning: git push ESCALATIONS.md failed: ${pushRes.stderr}`);
+      let agyResolved = false;
+      if (args.escalateToAgy) {
+        const agyPrompt = [
+          `Fix the escalated MTG rules bug in src/engine/ logged in ${args.escalationsFile} (${seedOrTicket}).`,
+          `Signature: ${bug.signature}`,
+          `Ledger diff: seq=${bug.sampleSeq} T${bug.sampleTurn}/${bug.sampleStep} expected=${JSON.stringify(bug.expected)} actual=${JSON.stringify(bug.actual)}`,
+          `Sample seed dump: ${dumpFilePath}`,
+          `Do NOT weaken tests/sim/invariants.ts or tests/sim/auditor/.`,
+        ].join('\n');
+
+        deps.log(
+          `[AUDIT:AUTO] ${bugTag} escalating to agy (${args.agyModel})...`,
+        );
+        const agyRes = deps.callAgy(agyPrompt, args.agyModel);
+        if (agyRes.stdout) deps.log(`[AUDIT:AUTO] ${bugTag} agy stdout: ${agyRes.stdout.slice(0, 300)}`);
+        if (agyRes.stderr) deps.log(`[AUDIT:AUTO] ${bugTag} agy stderr: ${agyRes.stderr.slice(0, 300)}`);
+
+        if (agyRes.ok) {
+          const vitestAfterAgy = deps.runVitest();
+          const reAuditAfterAgy = vitestAfterAgy.ok
+            ? deps.runSingleAudit({
+                format: args.format,
+                seed: bug.sampleSeed,
+                maxTurns: args.maxTurns,
+                check: args.check,
+                bot: args.bot,
+                contracts,
+                reportOnly: true,
+                failureOutputDir: args.failureOutputDir,
+              })
+            : null;
+
+          if (
+            vitestAfterAgy.ok &&
+            reAuditAfterAgy !== null &&
+            reAuditAfterAgy.violations.length === 0
+          ) {
+            agyResolved = true;
+            autoFixed += 1;
+            deps.log(`[AUDIT:AUTO] ${bugTag} agy resolved ${seedOrTicket}`);
+
+            const regressionPath = path.join(args.regressionsDir, path.basename(dumpFilePath));
+            if (deps.fileExists(dumpFilePath)) {
+              deps.moveFile(dumpFilePath, regressionPath);
+              movedToRegressionPath = regressionPath;
+            }
+            deps.removeEscalation(seedOrTicket);
+
+            if (args.push) {
+              deps.execGit(['add', 'src/engine', args.regressionsDir, args.escalationsFile]);
+              deps.execGit([
+                'commit',
+                '-m',
+                `fix(audit): resolve ${slug} via agy (${seedOrTicket})`,
+              ]);
+              deps.execGit(['push', 'origin', baseBranch]);
+            }
+
+            const hashRes = deps.execGit(['rev-parse', '--short', 'HEAD']);
+            outcomes.push({
+              signature: bug.signature,
+              slug,
+              branchName: baseBranch,
+              sampleSeed: bug.sampleSeed,
+              duplicateCount: bug.count,
+              fixed: true,
+              attempts,
+              committedHash: hashRes.stdout || 'unknown',
+              ...(movedToRegressionPath !== undefined ? { movedToRegressionPath } : {}),
+              escalated: false,
+            });
+          } else {
+            deps.log(`[AUDIT:AUTO] ${bugTag} agy left open (${seedOrTicket}: verification failed)`);
+          }
+        } else {
+          deps.log(`[AUDIT:AUTO] ${bugTag} agy left open (${seedOrTicket}: ${agyRes.stderr || 'non-zero exit'})`);
         }
       }
 
-      escalated += 1;
-      outcomes.push({
-        signature: bug.signature,
-        slug,
-        branchName,
-        sampleSeed: bug.sampleSeed,
-        duplicateCount: bug.count,
-        fixed: false,
-        attempts,
-        escalated: true,
-        error: lastFeedback,
-      });
+      if (!agyResolved) {
+        if (args.push) {
+          deps.log(`[AUDIT:AUTO] ${bugTag} pushing ESCALATIONS.md to ${baseBranch}...`);
+          deps.execGit(['add', args.escalationsFile]);
+          deps.execGit(['commit', '-m', `chore: log audit escalation ${slug}`]);
+          const pushRes = deps.execGit(['push', 'origin', baseBranch]);
+          if (!pushRes.ok) {
+            deps.log(`[AUDIT:AUTO] ${bugTag} warning: git push ESCALATIONS.md failed: ${pushRes.stderr}`);
+          }
+        }
+
+        escalated += 1;
+        outcomes.push({
+          signature: bug.signature,
+          slug,
+          branchName,
+          sampleSeed: bug.sampleSeed,
+          duplicateCount: bug.count,
+          fixed: false,
+          attempts,
+          escalated: true,
+          error: lastFeedback,
+        });
+      }
     }
   }
 
@@ -724,7 +872,7 @@ export async function runAuditAutoLoop(
 async function runCli(): Promise<void> {
   const args = parseAutoLoopCliArgs(process.argv.slice(2));
   const summary = await runAuditAutoLoop(args);
-  process.exitCode = summary.escalated > 0 ? 1 : 0;
+  process.exitCode = summary.escalated > 0 ? 2 : 0;
 }
 
 const isDirectEntry =
