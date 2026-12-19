@@ -686,6 +686,7 @@ export function evaluateStep(
             actual: 'zero-delta',
             details: {
               oracleText,
+              provenance: entry.provenance,
               ...(entry.stateDiff !== undefined ? { stateDiff: entry.stateDiff } : {}),
             },
           });
@@ -725,6 +726,7 @@ export function evaluateStep(
               eventType: 'STACK_RESOLVE',
               ...(entry.targetSelection !== undefined ? { targetSelection: entry.targetSelection } : {}),
               ...(entry.stateDiff !== undefined ? { diff: entry.stateDiff } : {}),
+              provenance: entry.provenance,
               delta: deltaSummary,
               turn: entry.turn,
               step: entry.step,
@@ -755,6 +757,7 @@ export function evaluateStep(
                 confidence: judged.verdict.confidence,
                 cacheKey: judged.cacheKey,
                 oracleText,
+                provenance: entry.provenance,
                 ...(entry.stateDiff !== undefined ? { stateDiff: entry.stateDiff } : {}),
               },
             });
@@ -801,6 +804,7 @@ export function evaluateStep(
           seq: entry.seq,
           seed,
           diff,
+          provenance: entry.provenance,
         },
         battlefieldCards,
         mergedOpts,
@@ -827,6 +831,7 @@ export function evaluateStep(
             cacheKey: finding.result.cacheKey,
             oracleText: finding.card.oracleText,
             stateDiff: diff,
+            provenance: entry.provenance,
           },
         });
       }
@@ -885,18 +890,25 @@ export function auditWithRulesOracle(
     })),
   ];
 
-  // Enrich with local cached Comprehensive Rule snippet & official card rulings if synced
+  // Enrich with 5W1H step provenance, local cached Comprehensive Rule snippet & official card rulings
+  const entryBySeq = new Map<number, LedgerEntry>();
+  for (const e of entries) {
+    entryBySeq.set(e.seq, e);
+  }
   const combined = rawCombined.map((v) => {
     const crMatch = /\b(\d{3}(?:\.\d+[a-z]?)?)\b/.exec(v.cardNameOrRule);
     const crSnippet = crMatch ? getComprehensiveRule(crMatch[1]!) : undefined;
     const cardName = v.cardNameOrRule.split(' (')[0]?.trim() ?? '';
     const cachedCard = cardName ? getOracleCard(cardName) : undefined;
     const rulings = cachedCard ? getRulings(cachedCard.oracle_id).slice(0, 2).map((r) => r.comment) : [];
-    if (!crSnippet && rulings.length === 0) return v;
+    const matchedProvenance =
+      v.details?.provenance !== undefined ? undefined : entryBySeq.get(v.seq)?.provenance;
+    if (!crSnippet && rulings.length === 0 && !matchedProvenance) return v;
     return {
       ...v,
       details: {
         ...(v.details ?? {}),
+        ...(matchedProvenance ? { provenance: matchedProvenance } : {}),
         ...(crSnippet ? { crSnippet: crSnippet.slice(0, 220) } : {}),
         ...(rulings.length > 0 ? { officialRulings: rulings } : {}),
       },

@@ -24,7 +24,11 @@ import {
 import { moveObjectToZone } from '../../../src/engine/zones';
 import { parseAutoLoopCliArgs } from './autoLoop';
 import { parseAuditorCliArgs } from './cli';
-import { createAuditLedger } from './ledger';
+import {
+  createAuditLedger,
+  explainLedgerWindow,
+  formatStepProvenance,
+} from './ledger';
 import { saveAuditFailureDump, type AuditFailureDump } from './report';
 import { auditWithRulesOracle } from './rulesOracle';
 import {
@@ -421,6 +425,7 @@ describe('Generic Cached Semantic Oracle Judge (Mocked Ollama)', () => {
     expect(fs.existsSync(cachePath)).toBe(true);
     const firstPassCalls = promptsSeen.length;
     expect(firstPassCalls).toBeGreaterThanOrEqual(4);
+    expect(promptsSeen.every((p) => p.includes('Provenance (5W1H):'))).toBe(true);
 
     // Reload cache from disk into a fresh Map and re-audit -> 0 new transport calls
     clearSemanticJudgeCache();
@@ -456,6 +461,228 @@ describe('Generic Cached Semantic Oracle Judge (Mocked Ollama)', () => {
     expect(typeof dump.semanticFindings?.[0]?.seq).toBe('number');
     expect(dump.semanticFindings?.[0]?.oracleText.length).toBeGreaterThan(0);
     expect(dump.semanticFindings?.[0]?.diff).toBeDefined();
+    expect(dump.semanticFindings?.[0]?.provenance).toBeDefined();
+    expect(dump.semanticFindings?.[0]?.provenance?.who.actorId).toBe('p1');
+    expect(dump.semanticFindings?.[0]?.provenance?.why.ruleRef).toMatch(/^CR /);
+    expect(dump.ledgerTail.every((e) => e.provenance && e.provenance.why.ruleRef.startsWith('CR '))).toBe(
+      true,
+    );
+  });
+
+  it('records complete 5W1H StepProvenance (Who/What/When/Where/How/Why) and causal chaining on every ledger step', () => {
+    const dfcFront: CardCharacteristics = {
+      name: 'Delver of Secrets',
+      manaCost: parseManaCost('{U}'),
+      manaValue: 1,
+      colors: [Color.Blue],
+      colorIdentity: [Color.Blue],
+      supertypes: [],
+      cardTypes: [CardType.Creature],
+      subtypes: ['Human', 'Wizard'],
+      oracleText: 'At the beginning of your upkeep, look at the top card of your library.',
+      abilities: [],
+      keywords: [],
+      power: 1,
+      toughness: 1,
+      loyalty: null,
+      defense: null,
+    };
+    const dfcBack: CardCharacteristics = {
+      name: 'Insectile Aberration',
+      manaCost: null,
+      manaValue: 1,
+      colors: [Color.Blue],
+      colorIdentity: [Color.Blue],
+      supertypes: [],
+      cardTypes: [CardType.Creature],
+      subtypes: ['Human', 'Insect'],
+      oracleText: 'Flying',
+      abilities: [
+        {
+          id: 'ab_back_ping',
+          kind: AbilityKind.Activated,
+          text: 'Deal 1 damage.',
+          costs: [],
+          timing: ActivationTiming.Anytime,
+          targetSpecs: [],
+          effects: [{ kind: EffectPrimitiveKind.NoOp }],
+        },
+      ],
+      keywords: [],
+      power: 3,
+      toughness: 2,
+      loyalty: null,
+      defense: null,
+    };
+
+    const decks: PlayerDeckInput[] = [
+      {
+        playerId: 'p1',
+        name: 'P1',
+        commanders: [],
+        library: [
+          { cardDefId: 'def_delver', base: dfcFront, backFace: dfcBack },
+          ...Array.from({ length: 9 }, (_, i) => ({ cardDefId: `p1_cat_${i}`, base: makeCatCreature() })),
+        ],
+      },
+      {
+        playerId: 'p2',
+        name: 'P2',
+        commanders: [],
+        library: Array.from({ length: 10 }, (_, i) => ({ cardDefId: `p2_cat_${i}`, base: makeCatCreature() })),
+      },
+    ];
+
+    let state = createInitialGameState(decks, 99).state;
+    const findP1 = (name: string) =>
+      [...state.players.p1!.hand, ...state.players.p1!.library].find(
+        (id) => state.objects[id]?.base.name === name,
+      )!;
+
+    const delverBf = moveObjectToZone(state, findP1('Delver of Secrets'), Zone.Battlefield, {
+      controllerId: 'p1',
+    });
+    state = {
+      ...delverBf.nextState,
+      objects: {
+        ...delverBf.nextState.objects,
+        [delverBf.newObjectId]: {
+          ...delverBf.nextState.objects[delverBf.newObjectId]!,
+          isTransformed: true,
+        },
+      },
+    };
+
+    const catId = findP1('Savannah Lions');
+    const catInHand =
+      state.objects[catId]?.zone === Zone.Hand
+        ? { nextState: state, newObjectId: catId }
+        : moveObjectToZone(state, catId, Zone.Hand);
+    state = {
+      ...catInHand.nextState,
+      step: TurnStep.Main1,
+      activePlayerId: 'p1',
+      priorityPlayerId: 'p1',
+      players: {
+        ...catInHand.nextState.players,
+        p1: {
+          ...catInHand.nextState.players.p1!,
+          manaPool: addManaToPool(catInHand.nextState.players.p1!.manaPool, { [ManaType.White]: 1 }),
+        },
+      },
+    };
+
+    const ledger = createAuditLedger();
+
+    // 1. Record a real CastSpell action + resulting events (ZONE_CHANGED, STACK_PUSH, SPELL_CAST, etc.)
+    const castAction = {
+      type: ActionType.CastSpell,
+      playerId: 'p1',
+      objectId: catInHand.newObjectId,
+      fromZone: Zone.Hand,
+    } as const;
+    const castActionEntry = ledger.recordAction(state, castAction);
+    const castRes = dispatchAction(state, castAction);
+    expect(castRes.errors).toEqual([]);
+    state = castRes.nextState;
+    ledger.recordEvents(state, castRes.events);
+
+    // 2. Record SBA_CHECK and LAYER_EVAL entries
+    ledger.recordSbaCheck(state, 0);
+    ledger.recordLayerEval(state);
+
+    // 3. Pass priority to resolve the spell
+    for (const pid of ['p1', 'p2']) {
+      const passAction = { type: ActionType.PassPriority, playerId: pid } as const;
+      ledger.recordAction(state, passAction);
+      const passRes = dispatchAction(state, passAction);
+      expect(passRes.errors).toEqual([]);
+      state = passRes.nextState;
+      ledger.recordEvents(state, passRes.events);
+    }
+
+    // 4. Push & resolve a DFC back-face ability so activeFace === 'BACK' is recorded
+    const pushBack = pushStackItem(state, {
+      id: 'stk_delver_back',
+      kind: StackItemKind.ActivatedAbility,
+      sourceId: delverBf.newObjectId,
+      abilityId: 'ab_back_ping',
+      controllerId: 'p1',
+      ownerId: 'p1',
+      name: 'Insectile Aberration ping',
+      chosenModes: [],
+      xValue: 0,
+      targets: [],
+      targetSpecs: [],
+      effects: [{ kind: EffectPrimitiveKind.NoOp }],
+      isCopy: false,
+      timestamp: 500,
+    });
+    state = pushBack.nextState;
+    ledger.recordEvents(state, pushBack.events);
+    const resBack = resolveTopOfStack(state);
+    state = resBack.nextState;
+    ledger.recordEvents(state, resBack.events);
+
+    const entries = ledger.getEntries();
+    expect(entries.length).toBeGreaterThan(5);
+
+    // Every single entry must answer Who, What, When, Where, How, Why
+    for (const entry of entries) {
+      const p = entry.provenance;
+      expect(p.who.actorId.length).toBeGreaterThan(0);
+      expect(Array.isArray(p.who.targetIds)).toBe(true);
+      expect(p.what.kind).toBe(entry.kind);
+      expect(p.what.actionOrEvent.length).toBeGreaterThan(0);
+      expect(p.what.summary.length).toBeGreaterThan(0);
+      expect(p.when.seq).toBe(entry.seq);
+      expect(p.when.turn).toBe(entry.turn);
+      expect(p.when.step).toBe(entry.step);
+      expect(p.how.mechanism.length).toBeGreaterThan(0);
+      expect(p.why.ruleRef).toMatch(/^CR \d+/);
+      expect(p.why.reason.length).toBeGreaterThan(0);
+    }
+
+    // Action provenance checks (CR 601 for CAST_SPELL)
+    expect(castActionEntry.provenance.who.actorId).toBe('p1');
+    expect(castActionEntry.provenance.what.cardName).toBe('Savannah Lions');
+    expect(castActionEntry.provenance.where.fromZone).toBe(Zone.Hand);
+    expect(castActionEntry.provenance.how.mechanism).toBe('ACTION:CAST_SPELL');
+    expect(castActionEntry.provenance.why.ruleRef).toBe('CR 601');
+
+    // Causal chaining: EVENT entries after CAST_SPELL trace back to castActionEntry.seq
+    const castZoneEvt = entries.find(
+      (e) => e.kind === 'EVENT' && e.event?.type === EventType.ZoneChanged && e.zoneChange?.toZone === Zone.Stack,
+    );
+    expect(castZoneEvt).toBeDefined();
+    expect(castZoneEvt!.provenance.why.causedBySeq).toBe(castActionEntry.seq);
+    expect(castZoneEvt!.provenance.where.fromZone).toBe(Zone.Hand);
+    expect(castZoneEvt!.provenance.where.toZone).toBe(Zone.Stack);
+
+    // Causal chaining: STACK_RESOLVE traces directly back to its matching STACK_PUSH seq
+    const backPush = entries.find(
+      (e) => e.kind === 'STACK_PUSH' && e.targetSelection?.stackItemId === 'stk_delver_back',
+    );
+    const backResolve = entries.find(
+      (e) => e.kind === 'STACK_RESOLVE' && e.event?.stackItemId === 'stk_delver_back',
+    );
+    expect(backPush).toBeDefined();
+    expect(backResolve).toBeDefined();
+    expect(backResolve!.provenance.why.causedBySeq).toBe(backPush!.seq);
+    expect(backResolve!.provenance.why.ruleRef).toBe('CR 608');
+    expect(backResolve!.provenance.where.activeFace).toBe('BACK');
+    expect(backResolve!.provenance.what.cardName).toBe('Insectile Aberration');
+
+    // Human-readable 5W1H formatters produce Who/What/Where/How/Why lines
+    const formattedLine = formatStepProvenance(backResolve!);
+    expect(formattedLine).toContain('WHO=p1');
+    expect(formattedLine).toContain('WHAT=STACK_ITEM_RESOLVED(Insectile Aberration)');
+    expect(formattedLine).toContain('face=BACK');
+    expect(formattedLine).toContain('HOW=STACK_RESOLUTION');
+    expect(formattedLine).toContain(`WHY=CR 608 (causedBy=seq#${backPush!.seq})`);
+
+    const windowText = explainLedgerWindow(entries.slice(0, 4));
+    expect(windowText.split('\n')).toHaveLength(4);
   });
 
   it('parses --semantic-judge CLI flags in autoLoop and cli', () => {

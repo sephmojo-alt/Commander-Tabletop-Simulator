@@ -261,6 +261,48 @@ export function computeCompactStateDiff(
   };
 }
 
+export interface StepProvenance {
+  readonly who: {
+    readonly actorId: string;
+    readonly ownerId?: string;
+    readonly targetIds: readonly string[];
+  };
+  readonly what: {
+    readonly kind: LedgerEntryKind;
+    readonly actionOrEvent: string;
+    readonly cardName?: string;
+    readonly abilityId?: string;
+    readonly summary: string;
+  };
+  readonly when: {
+    readonly seq: number;
+    readonly turn: number;
+    readonly phase: TurnPhase;
+    readonly step: TurnStep;
+    readonly timestamp: Timestamp;
+    readonly activePlayerId: PlayerId;
+    readonly priorityPlayerId: PlayerId | null;
+    readonly stackDepth: number;
+  };
+  readonly where: {
+    readonly sourceZone?: string;
+    readonly fromZone?: string;
+    readonly toZone?: string;
+    readonly activeFace?: 'FRONT' | 'BACK';
+  };
+  readonly how: {
+    readonly mechanism: string;
+    readonly pendingChoice?: string;
+    readonly targetKinds?: readonly string[];
+  };
+  readonly why: {
+    readonly causedBySeq?: number;
+    readonly ruleRef: string;
+    readonly oracleText?: string;
+    readonly reason: string;
+  };
+}
+
 export interface LedgerEntry {
   readonly seq: number;
   readonly turn: number;
@@ -279,8 +321,141 @@ export interface LedgerEntry {
   readonly targetSelection?: TargetSelectionRecord;
   readonly continuousEffect?: ContinuousEffectTimestampRecord;
   readonly stateDiff?: CompactStateDiff;
+  readonly provenance: StepProvenance;
   /** Read-only GameState reference at the moment of recording (omitted when serialized to failure JSON). */
   readonly stateSnapshot?: GameState;
+}
+
+export function formatProvenance(p: StepProvenance): string {
+  const whoStr =
+    p.who.targetIds.length > 0
+      ? `${p.who.actorId} -> [${p.who.targetIds.join(', ')}]`
+      : p.who.actorId;
+  const whereParts = [
+    p.where.fromZone && p.where.toZone
+      ? `${p.where.fromZone}->${p.where.toZone}`
+      : p.where.sourceZone,
+    p.where.activeFace ? `face=${p.where.activeFace}` : undefined,
+  ].filter(Boolean);
+  const whereStr = whereParts.length > 0 ? whereParts.join(' ') : 'GAME';
+  const causeStr = p.why.causedBySeq !== undefined ? ` (causedBy=seq#${p.why.causedBySeq})` : '';
+  return [
+    `[seq=${p.when.seq} T${p.when.turn} ${p.when.step} stack=${p.when.stackDepth}]`,
+    `WHO=${whoStr}`,
+    `WHAT=${p.what.actionOrEvent}${p.what.cardName ? `(${p.what.cardName})` : ''}`,
+    `WHERE=${whereStr}`,
+    `HOW=${p.how.mechanism}${p.how.pendingChoice ? `[choice=${p.how.pendingChoice}]` : ''}`,
+    `WHY=${p.why.ruleRef}${causeStr}: ${p.why.reason}`,
+  ].join(' | ');
+}
+
+export function formatStepProvenance(entry: LedgerEntry): string {
+  return formatProvenance(entry.provenance);
+}
+
+export function explainLedgerWindow(entries: readonly LedgerEntry[]): string {
+  return entries.map((e) => formatStepProvenance(e)).join('\n');
+}
+
+function inferRuleRefAndMechanism(
+  kind: LedgerEntryKind,
+  action?: Action,
+  event?: GameEvent,
+  payload?: Readonly<Record<string, unknown>>,
+): { readonly ruleRef: string; readonly mechanism: string } {
+  if (kind === 'ACTION' && action) {
+    switch (action.type) {
+      case 'CAST_SPELL':
+        return { ruleRef: 'CR 601', mechanism: 'ACTION:CAST_SPELL' };
+      case 'PLAY_LAND':
+        return { ruleRef: 'CR 305.1', mechanism: 'SPECIAL_ACTION:PLAY_LAND' };
+      case 'ACTIVATE_ABILITY':
+        return { ruleRef: 'CR 602', mechanism: 'ACTION:ACTIVATE_ABILITY' };
+      case 'ACTIVATE_MANA_ABILITY':
+        return { ruleRef: 'CR 605', mechanism: 'MANA_ABILITY' };
+      case 'PASS_PRIORITY':
+        return { ruleRef: 'CR 117', mechanism: 'PRIORITY_PASS' };
+      case 'DECLARE_ATTACKERS':
+        return { ruleRef: 'CR 508', mechanism: 'COMBAT:DECLARE_ATTACKERS' };
+      case 'DECLARE_BLOCKERS':
+        return { ruleRef: 'CR 509', mechanism: 'COMBAT:DECLARE_BLOCKERS' };
+      case 'ASSIGN_COMBAT_DAMAGE':
+        return { ruleRef: 'CR 510', mechanism: 'COMBAT:ASSIGN_DAMAGE' };
+      case 'ORDER_TRIGGERS':
+        return { ruleRef: 'CR 603.3b', mechanism: 'APNAP:ORDER_TRIGGERS' };
+      case 'CHOOSE_REPLACEMENT':
+        return { ruleRef: 'CR 616', mechanism: 'REPLACEMENT:CHOOSE_ORDER' };
+      case 'RESOLVE_OPTIONAL_PAYMENT':
+      case 'CHOOSE_PERMANENT_TO_BOUNCE':
+      case 'CHOOSE_LEGEND_TO_KEEP':
+      case 'DISCARD_CARDS':
+      case 'EXECUTE_SEARCH':
+      case 'RESOLVE_SCRY_OR_SURVEIL':
+        return { ruleRef: 'CR 608.2d', mechanism: `CHOICE:${action.type}` };
+      default:
+        return { ruleRef: 'CR 117', mechanism: `ACTION:${action.type}` };
+    }
+  }
+  if (kind === 'TRIGGER_CHECK' || kind === 'TRIGGER_QUEUE') {
+    return { ruleRef: 'CR 603', mechanism: `TRIGGER:${kind}` };
+  }
+  if (kind === 'STACK_PUSH') {
+    const sk = String(payload?.stackItemKind ?? payload?.kind ?? 'ITEM');
+    const ruleRef = sk.includes('TRIGGER') ? 'CR 603.3' : sk.includes('ACTIVATED') ? 'CR 602.2' : 'CR 601.2';
+    return { ruleRef, mechanism: `STACK_PUSH:${sk}` };
+  }
+  if (kind === 'STACK_RESOLVE') {
+    const isFizzled = event?.type === EventType.StackItemFizzled;
+    return {
+      ruleRef: isFizzled ? 'CR 608.2b' : 'CR 608',
+      mechanism: isFizzled ? 'STACK_FIZZLED' : 'STACK_RESOLUTION',
+    };
+  }
+  if (kind === 'SBA_CHECK' || kind === 'SBA_APPLY') {
+    return { ruleRef: 'CR 704', mechanism: `SBA:${kind}` };
+  }
+  if (kind === 'LAYER_EVAL') {
+    return { ruleRef: 'CR 613', mechanism: 'LAYER_EVALUATION' };
+  }
+  if (event) {
+    switch (event.type) {
+      case EventType.PriorityGranted:
+      case EventType.PriorityPassed:
+        return { ruleRef: 'CR 117', mechanism: `PRIORITY:${event.type}` };
+      case EventType.StepChanged:
+      case EventType.PhaseChanged:
+      case EventType.TurnStarted:
+      case EventType.TurnEnded:
+        return { ruleRef: 'CR 500', mechanism: `TURN_STRUCTURE:${event.type}` };
+      case EventType.ZoneChanged:
+      case EventType.EntersBattlefield:
+      case EventType.LeavesBattlefield:
+      case EventType.Died:
+        return { ruleRef: 'CR 400', mechanism: `ZONE:${event.type}` };
+      case EventType.AttackersDeclared:
+        return { ruleRef: 'CR 508', mechanism: 'COMBAT:ATTACKERS_DECLARED' };
+      case EventType.BlockersDeclared:
+        return { ruleRef: 'CR 509', mechanism: 'COMBAT:BLOCKERS_DECLARED' };
+      case EventType.DamageDealt:
+        return { ruleRef: 'CR 120', mechanism: 'DAMAGE_DEALT' };
+      case EventType.LifeChanged:
+        return { ruleRef: 'CR 119', mechanism: 'LIFE_CHANGE' };
+      case EventType.CounterAdded:
+      case EventType.CounterRemoved:
+        return { ruleRef: 'CR 122', mechanism: `COUNTERS:${event.type}` };
+      case EventType.ReplacementApplied:
+        return { ruleRef: 'CR 614', mechanism: 'REPLACEMENT_EFFECT' };
+      case EventType.PermanentTransformed:
+        return { ruleRef: 'CR 712', mechanism: 'DFC_TRANSFORM' };
+      case EventType.TokenCreated:
+        return { ruleRef: 'CR 111', mechanism: 'TOKEN_CREATION' };
+      case EventType.CardDrawn:
+        return { ruleRef: 'CR 121', mechanism: 'CARD_DRAW' };
+      default:
+        return { ruleRef: 'CR 100', mechanism: `EVENT:${event.type}` };
+    }
+  }
+  return { ruleRef: 'CR 100', mechanism: kind };
 }
 
 export interface SerializableLedgerEntry extends Omit<LedgerEntry, 'stateSnapshot'> {}
@@ -289,6 +464,9 @@ export class RulesAuditLedger {
   private seq = 0;
   private readonly entries: LedgerEntry[] = [];
   private lastSnapshot: GameState | undefined;
+  private lastActionSeq: number | undefined;
+  private readonly eventIdToSeq = new Map<string, number>();
+  private readonly stackItemIdToPushSeq = new Map<string, number>();
 
   private push(
     state: GameState,
@@ -307,6 +485,159 @@ export class RulesAuditLedger {
     },
   ): LedgerEntry {
     this.seq += 1;
+    const payload = extra?.payload ?? {};
+    const action = extra?.action;
+    const event = extra?.event;
+    const zoneChange = extra?.zoneChange;
+    const targetSelection = extra?.targetSelection;
+    const combatDeclaration = extra?.combatDeclaration;
+
+    const actionObjId =
+      action && 'objectId' in action && typeof action.objectId === 'string'
+        ? action.objectId
+        : action && 'sourceId' in action && typeof action.sourceId === 'string'
+          ? action.sourceId
+          : undefined;
+    const refObjId =
+      targetSelection?.sourceId ??
+      (typeof payload.sourceId === 'string' ? payload.sourceId : undefined) ??
+      event?.sourceId ??
+      event?.objectId ??
+      zoneChange?.objectId ??
+      actionObjId;
+    const refObj = refObjId ? state.objects[refObjId] : undefined;
+    const activeChars = refObj
+      ? (refObj.computed?.effective ?? (refObj.isTransformed && refObj.backFace ? refObj.backFace : refObj.base))
+      : undefined;
+
+    const actorId =
+      action?.playerId ??
+      targetSelection?.controllerId ??
+      (typeof payload.controllerId === 'string' ? payload.controllerId : undefined) ??
+      event?.playerId ??
+      refObj?.controllerId ??
+      state.activePlayerId;
+    const ownerId = zoneChange?.ownerId ?? refObj?.ownerId;
+    const actionTargets =
+      action && 'targets' in action && Array.isArray(action.targets)
+        ? action.targets.map((t) => t.id)
+        : [];
+    const targetIds: readonly string[] =
+      targetSelection?.targetIds ??
+      (actionTargets.length > 0
+        ? actionTargets
+        : combatDeclaration
+          ? combatDeclaration.attackerIds
+          : []);
+
+    const cardName =
+      targetSelection?.sourceName ??
+      (typeof payload.sourceName === 'string' ? payload.sourceName : undefined) ??
+      activeChars?.name;
+    const abilityId =
+      (typeof payload.abilityId === 'string' ? payload.abilityId : undefined) ??
+      targetSelection?.abilityId ??
+      (action && 'abilityId' in action && typeof action.abilityId === 'string'
+        ? action.abilityId
+        : undefined);
+    const actionOrEvent = action?.type ?? event?.type ?? kind;
+    const { ruleRef, mechanism } = inferRuleRefAndMechanism(kind, action, event, payload);
+
+    let causedBySeq: number | undefined;
+    if (kind === 'STACK_RESOLVE' && event?.stackItemId) {
+      causedBySeq = this.stackItemIdToPushSeq.get(event.stackItemId) ?? this.lastActionSeq;
+    } else if (kind === 'TRIGGER_QUEUE' && typeof payload.triggerEventId === 'string') {
+      causedBySeq = this.eventIdToSeq.get(payload.triggerEventId) ?? this.lastActionSeq;
+    } else if (kind !== 'ACTION') {
+      causedBySeq = this.lastActionSeq;
+    } else if (this.entries.length > 0) {
+      causedBySeq = this.entries[this.entries.length - 1]!.seq;
+    }
+
+    const oracleText =
+      typeof payload.oracleText === 'string' && payload.oracleText.trim().length > 0
+        ? payload.oracleText
+        : activeChars?.oracleText && activeChars.oracleText.trim().length > 0
+          ? activeChars.oracleText
+          : undefined;
+
+    const fromZone =
+      zoneChange?.fromZone ??
+      event?.fromZone ??
+      (action && 'fromZone' in action && typeof action.fromZone === 'string' ? action.fromZone : undefined);
+    const toZone = zoneChange?.toZone ?? event?.toZone;
+    const sourceZone = refObj?.zone ?? fromZone;
+    const activeFace: 'FRONT' | 'BACK' | undefined =
+      payload.faceKey === 'BACK' || refObj?.isTransformed
+        ? 'BACK'
+        : payload.faceKey === 'FRONT' || refObj !== undefined
+          ? 'FRONT'
+          : undefined;
+
+    let reason: string;
+    if (kind === 'ACTION' && action) {
+      reason = `Player ${action.playerId} chose ${action.type}${cardName ? ` on ${cardName}` : ''} during T${state.turnNumber} ${state.step}`;
+    } else if (kind === 'STACK_RESOLVE') {
+      reason =
+        event?.type === EventType.StackItemFizzled
+          ? `${cardName ?? 'Stack item'} fizzled because all targets became illegal`
+          : `All players passed priority; top of stack (${cardName ?? summary}) resolved${causedBySeq !== undefined ? ` (pushed at seq #${causedBySeq})` : ''}`;
+    } else if (kind === 'STACK_PUSH') {
+      reason = `${cardName ?? 'Item'} placed on stack via ${mechanism}`;
+    } else if (kind === 'TRIGGER_QUEUE') {
+      reason = `${cardName ?? 'Source'} triggered ability queued in response to event${causedBySeq !== undefined ? ` at seq #${causedBySeq}` : ''}`;
+    } else if (kind === 'SBA_APPLY') {
+      reason = `State-based action ${String(payload.sbaType ?? 'CHECK')} enforced before granting priority`;
+    } else if (kind === 'LAYER_EVAL') {
+      reason = `Continuous effect evaluated in Layer 1-7 timestamp order`;
+    } else {
+      reason = summary;
+    }
+
+    const provenance: StepProvenance = {
+      who: {
+        actorId,
+        ...(ownerId !== undefined ? { ownerId } : {}),
+        targetIds,
+      },
+      what: {
+        kind,
+        actionOrEvent,
+        ...(cardName !== undefined ? { cardName } : {}),
+        ...(abilityId !== undefined ? { abilityId } : {}),
+        summary,
+      },
+      when: {
+        seq: this.seq,
+        turn: state.turnNumber,
+        phase: state.phase,
+        step: state.step,
+        timestamp: event?.timestamp ?? state.globalTimestamp,
+        activePlayerId: state.activePlayerId,
+        priorityPlayerId: state.priorityPlayerId,
+        stackDepth: state.stack.length,
+      },
+      where: {
+        ...(sourceZone !== undefined ? { sourceZone } : {}),
+        ...(fromZone !== undefined ? { fromZone } : {}),
+        ...(toZone !== undefined ? { toZone } : {}),
+        ...(activeFace !== undefined ? { activeFace } : {}),
+      },
+      how: {
+        mechanism,
+        ...(state.pendingChoice !== null ? { pendingChoice: state.pendingChoice.kind } : {}),
+        ...(targetSelection?.targetKinds && targetSelection.targetKinds.length > 0
+          ? { targetKinds: targetSelection.targetKinds }
+          : {}),
+      },
+      why: {
+        ...(causedBySeq !== undefined ? { causedBySeq } : {}),
+        ruleRef,
+        ...(oracleText !== undefined ? { oracleText } : {}),
+        reason,
+      },
+    };
+
     const entry: LedgerEntry = {
       seq: this.seq,
       turn: state.turnNumber,
@@ -314,26 +645,32 @@ export class RulesAuditLedger {
       step: state.step,
       activePlayerId: state.activePlayerId,
       priorityPlayerId: state.priorityPlayerId,
-      timestamp: extra?.event?.timestamp ?? state.globalTimestamp,
+      timestamp: event?.timestamp ?? state.globalTimestamp,
       kind,
       summary,
-      payload: extra?.payload ?? {},
-      ...(extra?.action !== undefined ? { action: extra.action } : {}),
-      ...(extra?.event !== undefined ? { event: extra.event } : {}),
-      ...(extra?.zoneChange !== undefined ? { zoneChange: extra.zoneChange } : {}),
-      ...(extra?.combatDeclaration !== undefined
-        ? { combatDeclaration: extra.combatDeclaration }
-        : {}),
-      ...(extra?.targetSelection !== undefined
-        ? { targetSelection: extra.targetSelection }
-        : {}),
+      payload,
+      ...(action !== undefined ? { action } : {}),
+      ...(event !== undefined ? { event } : {}),
+      ...(zoneChange !== undefined ? { zoneChange } : {}),
+      ...(combatDeclaration !== undefined ? { combatDeclaration } : {}),
+      ...(targetSelection !== undefined ? { targetSelection } : {}),
       ...(extra?.continuousEffect !== undefined
         ? { continuousEffect: extra.continuousEffect }
         : {}),
       ...(extra?.stateDiff !== undefined ? { stateDiff: extra.stateDiff } : {}),
+      provenance,
       ...(extra?.includeSnapshot !== false ? { stateSnapshot: state } : {}),
     };
     this.entries.push(entry);
+    if (kind === 'ACTION') {
+      this.lastActionSeq = entry.seq;
+    }
+    if (event?.id) {
+      this.eventIdToSeq.set(event.id, entry.seq);
+    }
+    if (kind === 'STACK_PUSH' && (targetSelection?.stackItemId ?? event?.stackItemId)) {
+      this.stackItemIdToPushSeq.set((targetSelection?.stackItemId ?? event?.stackItemId)!, entry.seq);
+    }
     if (extra?.includeSnapshot !== false) {
       this.lastSnapshot = state;
     }

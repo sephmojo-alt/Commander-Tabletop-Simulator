@@ -11,7 +11,12 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { CompactStateDiff, TargetSelectionRecord } from './ledger';
+import {
+  formatProvenance,
+  type CompactStateDiff,
+  type StepProvenance,
+  type TargetSelectionRecord,
+} from './ledger';
 
 export type SemanticJudgeStatus =
   | 'OK'
@@ -69,6 +74,7 @@ export interface SemanticJudgeInput {
   readonly deltaSignature: string;
   readonly delta: ResolutionDeltaSummary;
   readonly diff?: CompactStateDiff;
+  readonly provenance?: StepProvenance;
 }
 
 export type SemanticClauseJudge = (
@@ -123,6 +129,7 @@ export interface ResolutionTrace {
   readonly eventType: string;
   readonly targetSelection?: TargetSelectionRecord;
   readonly diff?: CompactStateDiff;
+  readonly provenance?: StepProvenance;
   readonly delta: ResolutionDeltaSummary;
   readonly turn: number;
   readonly step: string;
@@ -153,6 +160,7 @@ export interface EventTransitionTrace {
   readonly seq: number;
   readonly seed: number;
   readonly diff: CompactStateDiff;
+  readonly provenance?: StepProvenance;
 }
 
 export interface SemanticJudgeCallResult {
@@ -416,6 +424,7 @@ function buildResolutionPrompt(trace: ResolutionTrace): string {
     `Card: ${trace.cardName} (${trace.kind}, face/ability=${trace.abilityOrFaceKey})`,
     `Turn/Step: T${trace.turn} ${trace.step}`,
     `Targets: ${trace.targetSelection ? JSON.stringify(trace.targetSelection.targetIds) : '[]'}`,
+    ...(trace.provenance ? [`Provenance (5W1H): ${formatProvenance(trace.provenance)}`] : []),
     `OracleText: ${trace.oracleText}`,
     `DeltaSummary: ${formatDeltaSignature(trace.delta)}`,
     `StateDiff: ${diffSummary}`,
@@ -438,6 +447,7 @@ function buildEventTriggerPrompt(
     '',
     `Event: ${eventTrace.eventType} (${eventTrace.eventSummary}) on T${eventTrace.turn} ${eventTrace.step}`,
     `EventObject: ${eventTrace.eventObjectName ?? 'none'}, EventPlayer: ${eventTrace.eventPlayerId ?? 'none'}`,
+    ...(eventTrace.provenance ? [`Provenance (5W1H): ${formatProvenance(eventTrace.provenance)}`] : []),
     `StateDiff: ${JSON.stringify({
       zoneTransitions: eventTrace.diff.zoneTransitions,
       battlefieldAdded: eventTrace.diff.battlefieldAdded,
@@ -498,6 +508,7 @@ export function judgeResolution(
       deltaSignature: formatDeltaSignature(trace.delta),
       delta: trace.delta,
       ...(trace.diff !== undefined ? { diff: trace.diff } : {}),
+      ...(trace.provenance !== undefined ? { provenance: trace.provenance } : {}),
     });
     verdict = normalizeVerdict(raw, isZeroDelta(trace.delta) ? 'NOOP' : 'PARTIAL');
   } else {
@@ -625,6 +636,7 @@ export function judgeEventTriggers(
             pendingChoiceKind: eventTrace.diff.pendingChoiceAfter,
           },
           diff: eventTrace.diff,
+          ...(eventTrace.provenance !== undefined ? { provenance: eventTrace.provenance } : {}),
         });
         verdict = normalizeVerdict(raw, 'MISSING_TRIGGER');
       } else {
@@ -726,6 +738,7 @@ export function createOllamaSemanticJudge(options?: {
       oracleText: input.oracleText,
       eventType: input.eventType ?? 'STACK_RESOLVE',
       ...(input.diff !== undefined ? { diff: input.diff } : {}),
+      ...(input.provenance !== undefined ? { provenance: input.provenance } : {}),
       delta: input.delta,
       turn: 1,
       step: 'MAIN_1',

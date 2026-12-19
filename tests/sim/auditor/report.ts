@@ -11,7 +11,7 @@ import * as path from 'node:path';
 import type { Action, GameState, TurnStep } from '../../../src/engine/types';
 import type { AuditCheckName, AuditCheckSelection, AuditFormatMode, AuditViolation } from './checks';
 import { canonicalizeViolationSignature } from './bugHistory';
-import type { SerializableLedgerEntry } from './ledger';
+import type { SerializableLedgerEntry, StepProvenance } from './ledger';
 
 export interface GroupedAuditViolation {
   readonly signature: string;
@@ -38,6 +38,7 @@ export interface SemanticFailureFinding {
   readonly confidence?: number;
   readonly oracleText: string;
   readonly diff?: unknown;
+  readonly provenance?: StepProvenance;
 }
 
 export interface AuditFailureDump {
@@ -204,6 +205,9 @@ export function saveAuditFailureDump(
       ...(typeof v.details?.confidence === 'number' ? { confidence: v.details.confidence } : {}),
       oracleText: String(v.details?.oracleText ?? ''),
       ...(v.details?.stateDiff !== undefined ? { diff: v.details.stateDiff } : {}),
+      ...(v.details?.provenance !== undefined
+        ? { provenance: v.details.provenance as StepProvenance }
+        : {}),
     }));
 
   const dump: AuditFailureDump = {
