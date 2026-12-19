@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { TurnStep } from '../../../src/engine/types';
 import type { EscalationEntry } from '../autofix';
 import {
+  DEFAULT_AGY_COMPLEX_MODEL,
+  DEFAULT_AGY_SIMPLE_MODEL,
   DEFAULT_GENERATE_OLLAMA_URL,
   parseAutoLoopCliArgs,
   runAuditAutoLoop,
+  selectAgyModelTier,
   slugifyAuditSignature,
+  sortEscalationBugs,
   type AutoLoopDeps,
 } from './autoLoop';
 import type { AuditViolation } from './checks';
@@ -139,7 +143,13 @@ describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
       },
     };
 
-    const args = parseAutoLoopCliArgs(['--format=commander', '--games=5', '--check=all', '--push']);
+    const args = parseAutoLoopCliArgs([
+      '--format=commander',
+      '--games=5',
+      '--check=all',
+      '--no-skip-local-complex',
+      '--push',
+    ]);
     const summary = await runAuditAutoLoop(args, {}, deps);
 
     expect(summary.gamesRun).toBe(5);
@@ -220,7 +230,12 @@ describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
     };
 
     const res = await runAuditAutoLoop(
-      parseAutoLoopCliArgs(['--format=commander', '--games=1', '--check=layers']),
+      parseAutoLoopCliArgs([
+        '--format=commander',
+        '--games=1',
+        '--check=layers',
+        '--no-skip-local-complex',
+      ]),
       {},
       deps,
     );
@@ -230,49 +245,66 @@ describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
     expect(logs.some((l) => l.includes('timed out after 90000ms'))).toBe(true);
   });
 
-  it('escalates to agy when --escalate-to-agy is set, resolving on pass or leaving open on failure', async () => {
+  it('batches, sorts, and model-tiers a single agy call at the end of the loop', async () => {
     const parsed = parseAutoLoopCliArgs([
       '--format=commander',
-      '--games=2',
+      '--games=3',
       '--escalate-to-agy',
-      '--agy-model=gemini-4-neon-high',
+      '--max-escalations=2',
       '--push',
     ]);
     expect(parsed.escalateToAgy).toBe(true);
-    expect(parsed.agyModel).toBe('gemini-4-neon-high');
+    expect(parsed.maxEscalations).toBe(2);
+    expect(parsed.skipLocalComplex).toBe(true);
+    expect(parsed.agyComplexModel).toBe(DEFAULT_AGY_COMPLEX_MODEL);
+    expect(parsed.agySimpleModel).toBe(DEFAULT_AGY_SIMPLE_MODEL);
 
-    const bug1 = makeViolation(11, 'layers', 'Rule 613 Layers', 'Bug A', 10);
-    const bug2 = makeViolation(12, 'layers', 'Rule 613 Layers', 'Bug B', 20);
-    const grouped = groupViolations([bug1, bug2]);
+    // 1x triggers, 2x layers, 1x apnap -> sorted order: layers (2x), apnap (1x), triggers (1x)
+    const bugTrig = makeViolation(10, 'triggers', 'Guide of Souls', 'Trigger bug', 5);
+    const bugLayer1 = makeViolation(11, 'layers', 'Rule 613 Layers', 'Layer bug', 10);
+    const bugLayer2 = makeViolation(12, 'layers', 'Rule 613 Layers', 'Layer bug', 15);
+    const bugApnap = makeViolation(13, 'apnap', 'Rule 101.4 APNAP', 'APNAP bug', 20);
+    const grouped = groupViolations([bugTrig, bugLayer1, bugLayer2, bugApnap]);
+
+    const sorted = sortEscalationBugs(grouped);
+    expect(sorted.map((b) => b.checkName)).toEqual(['layers', 'apnap', 'triggers']);
+
+    // Model tier selection check: simple-only vs complex
+    expect(selectAgyModelTier([sorted[2]!], 'neon', 'hydrogen').model).toBe('hydrogen');
+    expect(selectAgyModelTier([sorted[0]!], 'neon', 'hydrogen').model).toBe('neon');
 
     const removedEscalations: string[] = [];
     const movedFiles: Array<[string, string]> = [];
     const logs: string[] = [];
     let agyCallCount = 0;
+    let ollamaCallCount = 0;
 
     const deps: AutoLoopDeps = {
       execGit: (args) =>
         args[0] === 'rev-parse'
           ? { ok: true, stdout: 'main', stderr: '' }
           : { ok: true, stdout: '', stderr: '' },
-      callOllamaGenerate: async () => JSON.stringify({ patches: [] }),
+      callOllamaGenerate: async () => {
+        ollamaCallCount += 1;
+        return JSON.stringify({ patches: [] });
+      },
       runBatch: () => ({
         format: 'commander',
         check: 'all',
-        gamesRun: 2,
+        gamesRun: 3,
         cleanGames: 0,
-        gamesWithViolations: 2,
-        totalViolations: 2,
+        gamesWithViolations: 3,
+        totalViolations: 4,
         grouped,
-        dumpPaths: ['tests/sim/failures/audit-11.json', 'tests/sim/failures/audit-12.json'],
+        dumpPaths: ['tests/sim/failures/audit-11.json'],
       }),
       runSingleAudit: ({ seed }) => ({
         seed,
         turnsPlayed: 5,
         actionsExecuted: 10,
         winnerId: null,
-        // seed 11 fixed by agy; seed 12 still fails
-        violations: seed === 11 ? [] : [bug2],
+        // seed 11 fixed by agy; seed 13 still fails
+        violations: seed === 11 ? [] : [bugApnap],
       }),
       runVitest: () => ({ ok: true, output: 'PASS' }),
       readFile: () => '// src',
@@ -285,13 +317,14 @@ describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
       removeEscalation: (id) => {
         removedEscalations.push(id);
       },
-      callAgy: (_prompt, model) => {
-        expect(model).toBe('gemini-4-neon-high');
+      callAgy: (prompt, model) => {
         agyCallCount += 1;
-        // First bug succeeds via agy; second bug simulates missing/failed agy
-        return agyCallCount === 1
-          ? { ok: true, stdout: '{"status":"fixed"}', stderr: '' }
-          : { ok: false, stdout: '', stderr: 'agy CLI not found on PATH' };
+        expect(model).toBe(DEFAULT_AGY_COMPLEX_MODEL);
+        // Batched prompt includes top 2 (layers + apnap) and excludes 3rd (triggers)
+        expect(prompt).toContain('audit-seed-11');
+        expect(prompt).toContain('audit-seed-13');
+        expect(prompt).not.toContain('audit-seed-10');
+        return { ok: true, stdout: '{"status":"partial"}', stderr: '' };
       },
       log: (l) => {
         logs.push(l);
@@ -299,13 +332,14 @@ describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
     };
 
     const res = await runAuditAutoLoop(parsed, {}, deps);
-    expect(agyCallCount).toBe(2);
+    // Only 1 batched agy call at the end; layers & apnap skipped local Ollama (only triggers ran 3 Ollama retries)
+    expect(agyCallCount).toBe(1);
+    expect(ollamaCallCount).toBe(3);
     expect(res.autoFixed).toBe(1);
-    expect(res.escalated).toBe(1);
+    expect(res.escalated).toBe(2);
     expect(removedEscalations).toEqual(['audit-seed-11']);
     expect(movedFiles).toHaveLength(1);
-    expect(movedFiles[0]?.[1]).toContain('regressions');
+    expect(logs.some((l) => l.includes(`Escalating 2 bug(s) via ${DEFAULT_AGY_COMPLEX_MODEL}`))).toBe(true);
     expect(logs.some((l) => l.includes('agy resolved audit-seed-11'))).toBe(true);
-    expect(logs.some((l) => l.includes('agy left open (audit-seed-12'))).toBe(true);
   });
 });

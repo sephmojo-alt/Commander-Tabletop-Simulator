@@ -37,10 +37,22 @@ import {
 import type { AuditBatchSummary, GroupedAuditViolation } from './report';
 
 export const DEFAULT_GENERATE_OLLAMA_URL = 'http://127.0.0.1:11434/api/generate';
-export const DEFAULT_AGY_MODEL = 'gemini-4-neon-high';
+export const DEFAULT_AGY_COMPLEX_MODEL = 'gemini-4-neon-high';
+export const DEFAULT_AGY_SIMPLE_MODEL = 'gemini-4-hydrogen-medium';
+export const DEFAULT_AGY_MODEL = DEFAULT_AGY_COMPLEX_MODEL;
 export const OLLAMA_TIMEOUT_MS = 90_000;
 export const SUBPROCESS_TIMEOUT_MS = 60_000;
 export const AGY_TIMEOUT_MS = 320_000;
+
+const COMPLEX_CHECK_CATEGORIES: ReadonlySet<AuditCheckName> = new Set(['layers', 'apnap', 'sba']);
+const CATEGORY_PRIORITY: Readonly<Record<AuditCheckName, number>> = {
+  layers: 0,
+  apnap: 1,
+  sba: 2,
+  triggers: 3,
+  targets: 4,
+  format: 5,
+};
 
 export interface ParsedAutoLoopArgs {
   readonly format: AuditFormatMode;
@@ -49,7 +61,10 @@ export interface ParsedAutoLoopArgs {
   readonly check: AuditCheckSelection;
   readonly push: boolean;
   readonly escalateToAgy: boolean;
-  readonly agyModel: string;
+  readonly agyComplexModel: string;
+  readonly agySimpleModel: string;
+  readonly maxEscalations: number;
+  readonly skipLocalComplex: boolean;
   readonly bot: SimBotMode;
   readonly seed?: number;
   readonly failureOutputDir: string;
@@ -126,7 +141,10 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
   let check: AuditCheckSelection = 'all';
   let push = false;
   let escalateToAgy = false;
-  let agyModel = DEFAULT_AGY_MODEL;
+  let agyComplexModel = DEFAULT_AGY_COMPLEX_MODEL;
+  let agySimpleModel = DEFAULT_AGY_SIMPLE_MODEL;
+  let maxEscalations = 3;
+  let skipLocalComplex = true;
   let bot: SimBotMode = 'heuristic';
   let seed: number | undefined;
   let failureOutputDir = path.join('tests', 'sim', 'failures');
@@ -138,9 +156,19 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
       push = true;
     } else if (arg === '--escalate-to-agy') {
       escalateToAgy = true;
-    } else if (arg.startsWith('--agy-model=')) {
-      const val = arg.slice('--agy-model='.length).trim();
-      if (val) agyModel = val;
+    } else if (arg === '--skip-local-complex') {
+      skipLocalComplex = true;
+    } else if (arg === '--no-skip-local-complex') {
+      skipLocalComplex = false;
+    } else if (arg.startsWith('--agy-complex-model=') || arg.startsWith('--agy-model=')) {
+      const val = arg.split('=')[1]?.trim() ?? '';
+      if (val) agyComplexModel = val;
+    } else if (arg.startsWith('--agy-simple-model=')) {
+      const val = arg.slice('--agy-simple-model='.length).trim();
+      if (val) agySimpleModel = val;
+    } else if (arg.startsWith('--max-escalations=')) {
+      const n = Number.parseInt(arg.slice('--max-escalations='.length), 10);
+      if (Number.isInteger(n) && n > 0) maxEscalations = n;
     } else if (arg.startsWith('--format=')) {
       const val = arg.slice('--format='.length);
       if (val === 'commander' || val === '60card') format = val;
@@ -174,7 +202,10 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
     check,
     push,
     escalateToAgy,
-    agyModel,
+    agyComplexModel,
+    agySimpleModel,
+    maxEscalations,
+    skipLocalComplex,
     bot,
     ...(seed !== undefined ? { seed } : {}),
     failureOutputDir,
@@ -493,6 +524,37 @@ export function formatAutoLoopSummaryTable(summary: AutoLoopSummary): string {
   return lines.join('\n');
 }
 
+export function sortEscalationBugs(
+  bugs: readonly GroupedAuditViolation[],
+): readonly GroupedAuditViolation[] {
+  return [...bugs].sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count;
+    const pa = CATEGORY_PRIORITY[a.checkName] ?? 99;
+    const pb = CATEGORY_PRIORITY[b.checkName] ?? 99;
+    if (pa !== pb) return pa - pb;
+    return a.signature.localeCompare(b.signature);
+  });
+}
+
+export function selectAgyModelTier(
+  bugs: readonly GroupedAuditViolation[],
+  complexModel: string,
+  simpleModel: string,
+): { readonly model: string; readonly reason: string } {
+  const complexCats = [...new Set(bugs.map((b) => b.checkName).filter((c) => COMPLEX_CHECK_CATEGORIES.has(c)))];
+  if (complexCats.length > 0) {
+    return {
+      model: complexModel,
+      reason: `complex category: ${complexCats.join('/')}`,
+    };
+  }
+  const simpleCats = [...new Set(bugs.map((b) => b.checkName))];
+  return {
+    model: simpleModel,
+    reason: `${simpleCats.join('/') || 'simple'} only`,
+  };
+}
+
 export async function runAuditAutoLoop(
   args: ParsedAutoLoopArgs,
   options?: {
@@ -553,17 +615,57 @@ export async function runAuditAutoLoop(
   const baseBranchRes = deps.execGit(['rev-parse', '--abbrev-ref', 'HEAD']);
   const baseBranch = baseBranchRes.ok && baseBranchRes.stdout ? baseBranchRes.stdout : 'main';
 
+  const sortedBugs = sortEscalationBugs(batch.grouped);
   const outcomes: UniqueBugFixOutcome[] = [];
+  const pendingEscalations: Array<{
+    readonly bug: GroupedAuditViolation;
+    readonly slug: string;
+    readonly branchName: string;
+    readonly dumpFilePath: string;
+    readonly seedOrTicket: string;
+    readonly attempts: number;
+  }> = [];
   let autoFixed = 0;
   let escalated = 0;
 
-  const totalBugs = batch.grouped.length;
+  const totalBugs = sortedBugs.length;
   for (let bugIdx = 0; bugIdx < totalBugs; bugIdx += 1) {
-    const bug = batch.grouped[bugIdx]!;
+    const bug = sortedBugs[bugIdx]!;
     const bugTag = `[${bugIdx + 1}/${totalBugs}]`;
     const slug = slugifyAuditSignature(bug.signature);
     const branchName = `autofix/audit-${slug}`;
     const dumpFilePath = path.join(args.failureOutputDir, `audit-${bug.sampleSeed}.json`);
+
+    const skipLocal = args.skipLocalComplex && COMPLEX_CHECK_CATEGORIES.has(bug.checkName);
+    if (skipLocal) {
+      deps.log(
+        `[AUDIT:AUTO] ${bugTag} Skipping local Ollama for complex category "${bug.checkName}" (${bug.count}x, sample seed=${bug.sampleSeed}, seq=${bug.sampleSeq}, T${bug.sampleTurn}/${bug.sampleStep})`,
+      );
+      const seedOrTicket = `audit-seed-${bug.sampleSeed}`;
+      const diffSummary = `seq=${bug.sampleSeq} T${bug.sampleTurn}/${bug.sampleStep} exp=${JSON.stringify(bug.expected)} act=${JSON.stringify(bug.actual)} | ${bug.signature}`;
+      deps.appendEscalation({
+        dateUtc: new Date().toISOString(),
+        seedOrTicket,
+        branch: branchName,
+        category: bug.checkName.toUpperCase(),
+        summary: `${diffSummary} | skipped local (complex)`.slice(0, 240),
+        dumpPath: dumpFilePath,
+      });
+      escalated += 1;
+      pendingEscalations.push({ bug, slug, branchName, dumpFilePath, seedOrTicket, attempts: 0 });
+      outcomes.push({
+        signature: bug.signature,
+        slug,
+        branchName,
+        sampleSeed: bug.sampleSeed,
+        duplicateCount: bug.count,
+        fixed: false,
+        attempts: 0,
+        escalated: true,
+        error: 'Skipped local Ollama for complex category',
+      });
+      continue;
+    }
 
     deps.log(
       `[AUDIT:AUTO] ${bugTag} Fixing unique bug (${bug.count}x, sample seed=${bug.sampleSeed}, seq=${bug.sampleSeq}, T${bug.sampleTurn}/${bug.sampleStep}) on branch ${branchName}`,
@@ -748,109 +850,106 @@ export async function runAuditAutoLoop(
         dumpPath: dumpFilePath,
       });
 
-      let agyResolved = false;
-      if (args.escalateToAgy) {
-        const agyPrompt = [
-          `Fix the escalated MTG rules bug in src/engine/ logged in ${args.escalationsFile} (${seedOrTicket}).`,
-          `Signature: ${bug.signature}`,
-          `Ledger diff: seq=${bug.sampleSeq} T${bug.sampleTurn}/${bug.sampleStep} expected=${JSON.stringify(bug.expected)} actual=${JSON.stringify(bug.actual)}`,
-          `Sample seed dump: ${dumpFilePath}`,
-          `Do NOT weaken tests/sim/invariants.ts or tests/sim/auditor/.`,
-        ].join('\n');
+      escalated += 1;
+      pendingEscalations.push({ bug, slug, branchName, dumpFilePath, seedOrTicket, attempts });
+      outcomes.push({
+        signature: bug.signature,
+        slug,
+        branchName,
+        sampleSeed: bug.sampleSeed,
+        duplicateCount: bug.count,
+        fixed: false,
+        attempts,
+        escalated: true,
+        error: lastFeedback,
+      });
+    }
+  }
 
-        deps.log(
-          `[AUDIT:AUTO] ${bugTag} escalating to agy (${args.agyModel})...`,
-        );
-        const agyRes = deps.callAgy(agyPrompt, args.agyModel);
-        if (agyRes.stdout) deps.log(`[AUDIT:AUTO] ${bugTag} agy stdout: ${agyRes.stdout.slice(0, 300)}`);
-        if (agyRes.stderr) deps.log(`[AUDIT:AUTO] ${bugTag} agy stderr: ${agyRes.stderr.slice(0, 300)}`);
+  // Batched, sorted, model-tiered agy escalation pass at the very end of the loop
+  if (args.escalateToAgy && pendingEscalations.length > 0) {
+    const topEscalations = pendingEscalations.slice(0, args.maxEscalations);
+    const tier = selectAgyModelTier(
+      topEscalations.map((e) => e.bug),
+      args.agyComplexModel,
+      args.agySimpleModel,
+    );
+    deps.log(
+      `[AUDIT:AUTO] Escalating ${topEscalations.length} bug(s) via ${tier.model} (${tier.reason})`,
+    );
 
-        if (agyRes.ok) {
-          const vitestAfterAgy = deps.runVitest();
-          const reAuditAfterAgy = vitestAfterAgy.ok
-            ? deps.runSingleAudit({
-                format: args.format,
-                seed: bug.sampleSeed,
-                maxTurns: args.maxTurns,
-                check: args.check,
-                bot: args.bot,
-                contracts,
-                reportOnly: true,
-                failureOutputDir: args.failureOutputDir,
-              })
-            : null;
+    const batchedPrompt = [
+      `Fix the top ${topEscalations.length} escalated MTG rules bug(s) in src/engine/ logged in ${args.escalationsFile}:`,
+      ...topEscalations.map(
+        (item, idx) =>
+          `${idx + 1}. [${item.seedOrTicket}] (${item.bug.count}x) ${item.bug.signature}\n   Ledger diff: seq=${item.bug.sampleSeq} T${item.bug.sampleTurn}/${item.bug.sampleStep} expected=${JSON.stringify(item.bug.expected)} actual=${JSON.stringify(item.bug.actual)}\n   Dump: ${item.dumpFilePath}`,
+      ),
+      `After fixing in src/engine/, verify with \`npx vitest run\` and \`npx tsx tests/sim/auditor/cli.ts\`. Do NOT weaken tests/sim/invariants.ts or tests/sim/auditor/.`,
+    ].join('\n\n');
 
-          if (
-            vitestAfterAgy.ok &&
-            reAuditAfterAgy !== null &&
-            reAuditAfterAgy.violations.length === 0
-          ) {
-            agyResolved = true;
+    const agyRes = deps.callAgy(batchedPrompt, tier.model);
+    if (agyRes.stdout) deps.log(`[AUDIT:AUTO] agy stdout: ${agyRes.stdout.slice(0, 300)}`);
+    if (agyRes.stderr) deps.log(`[AUDIT:AUTO] agy stderr: ${agyRes.stderr.slice(0, 300)}`);
+
+    if (agyRes.ok) {
+      const vitestAfterAgy = deps.runVitest();
+      if (vitestAfterAgy.ok) {
+        let resolvedAny = false;
+        for (const item of topEscalations) {
+          const reAudit = deps.runSingleAudit({
+            format: args.format,
+            seed: item.bug.sampleSeed,
+            maxTurns: args.maxTurns,
+            check: args.check,
+            bot: args.bot,
+            contracts,
+            reportOnly: true,
+            failureOutputDir: args.failureOutputDir,
+          });
+          if (reAudit.violations.length === 0) {
+            resolvedAny = true;
             autoFixed += 1;
-            deps.log(`[AUDIT:AUTO] ${bugTag} agy resolved ${seedOrTicket}`);
-
-            const regressionPath = path.join(args.regressionsDir, path.basename(dumpFilePath));
-            if (deps.fileExists(dumpFilePath)) {
-              deps.moveFile(dumpFilePath, regressionPath);
-              movedToRegressionPath = regressionPath;
+            escalated = Math.max(0, escalated - 1);
+            deps.log(`[AUDIT:AUTO] agy resolved ${item.seedOrTicket}`);
+            const regressionPath = path.join(args.regressionsDir, path.basename(item.dumpFilePath));
+            if (deps.fileExists(item.dumpFilePath)) {
+              deps.moveFile(item.dumpFilePath, regressionPath);
             }
-            deps.removeEscalation(seedOrTicket);
-
-            if (args.push) {
-              deps.execGit(['add', 'src/engine', args.regressionsDir, args.escalationsFile]);
-              deps.execGit([
-                'commit',
-                '-m',
-                `fix(audit): resolve ${slug} via agy (${seedOrTicket})`,
-              ]);
-              deps.execGit(['push', 'origin', baseBranch]);
+            deps.removeEscalation(item.seedOrTicket);
+            const idx = outcomes.findIndex((o) => o.signature === item.bug.signature);
+            if (idx !== -1) {
+              outcomes[idx] = {
+                ...outcomes[idx]!,
+                branchName: baseBranch,
+                fixed: true,
+                escalated: false,
+                movedToRegressionPath: regressionPath,
+              };
             }
-
-            const hashRes = deps.execGit(['rev-parse', '--short', 'HEAD']);
-            outcomes.push({
-              signature: bug.signature,
-              slug,
-              branchName: baseBranch,
-              sampleSeed: bug.sampleSeed,
-              duplicateCount: bug.count,
-              fixed: true,
-              attempts,
-              committedHash: hashRes.stdout || 'unknown',
-              ...(movedToRegressionPath !== undefined ? { movedToRegressionPath } : {}),
-              escalated: false,
-            });
           } else {
-            deps.log(`[AUDIT:AUTO] ${bugTag} agy left open (${seedOrTicket}: verification failed)`);
-          }
-        } else {
-          deps.log(`[AUDIT:AUTO] ${bugTag} agy left open (${seedOrTicket}: ${agyRes.stderr || 'non-zero exit'})`);
-        }
-      }
-
-      if (!agyResolved) {
-        if (args.push) {
-          deps.log(`[AUDIT:AUTO] ${bugTag} pushing ESCALATIONS.md to ${baseBranch}...`);
-          deps.execGit(['add', args.escalationsFile]);
-          deps.execGit(['commit', '-m', `chore: log audit escalation ${slug}`]);
-          const pushRes = deps.execGit(['push', 'origin', baseBranch]);
-          if (!pushRes.ok) {
-            deps.log(`[AUDIT:AUTO] ${bugTag} warning: git push ESCALATIONS.md failed: ${pushRes.stderr}`);
+            deps.log(`[AUDIT:AUTO] agy left open (${item.seedOrTicket}: ${reAudit.violations.length} violation(s) remain)`);
           }
         }
-
-        escalated += 1;
-        outcomes.push({
-          signature: bug.signature,
-          slug,
-          branchName,
-          sampleSeed: bug.sampleSeed,
-          duplicateCount: bug.count,
-          fixed: false,
-          attempts,
-          escalated: true,
-          error: lastFeedback,
-        });
+        if (resolvedAny && args.push) {
+          deps.execGit(['add', 'src/engine', args.regressionsDir, args.escalationsFile]);
+          deps.execGit(['commit', '-m', `fix(audit): resolve ${autoFixed} escalated bug(s) via agy`]);
+          deps.execGit(['push', 'origin', baseBranch]);
+        }
+      } else {
+        deps.log('[AUDIT:AUTO] agy left open (npx vitest run failed after agy)');
       }
+    } else {
+      deps.log(`[AUDIT:AUTO] agy left open (${agyRes.stderr || 'non-zero exit'})`);
+    }
+  }
+
+  if (args.push && escalated > 0) {
+    deps.log(`[AUDIT:AUTO] pushing ESCALATIONS.md to ${baseBranch}...`);
+    deps.execGit(['add', args.escalationsFile]);
+    deps.execGit(['commit', '-m', 'chore: update audit ESCALATIONS.md']);
+    const pushRes = deps.execGit(['push', 'origin', baseBranch]);
+    if (!pushRes.ok) {
+      deps.log(`[AUDIT:AUTO] warning: git push ESCALATIONS.md failed: ${pushRes.stderr}`);
     }
   }
 
