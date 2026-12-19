@@ -96,6 +96,7 @@ export interface ParsedAuditorCliArgs {
   readonly bot: SimBotMode;
   readonly failureOutputDir: string;
   readonly bo3?: boolean;
+  readonly decks?: readonly PlayerDeckInput[];
 }
 
 export interface CardActivityCounts {
@@ -915,7 +916,7 @@ export function runBo3AuditedMatch(params: {
 
 export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
   const contracts = loadCardContracts();
-  const registeredDecks = buildAuditorDecks(args.format);
+  const registeredDecks = args.decks && args.decks.length > 0 ? args.decks : buildAuditorDecks(args.format);
   const playersPerGame: 2 | 4 = args.format === 'commander' ? 4 : 2;
   const schedule = buildRoundRobinMatchupSchedule(registeredDecks, playersPerGame);
 

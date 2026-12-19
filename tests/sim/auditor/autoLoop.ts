@@ -13,6 +13,18 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  createBloodMoon,
+  createGalvanicDischarge,
+  createGuideOfSouls,
+  createOcelotPride,
+  createPheliaExuberantShepherd,
+  createRestInPeace,
+  createWinotaJoinerOfForces,
+} from '../../../src/data/cardPrimitives';
+import { buildPlayerDeckInput, parseDecklistText } from '../../../src/data/deckParser';
+import type { ConfiguredFormatId } from '../../../src/data/formats';
+import type { CardCharacteristics, PlayerDeckInput } from '../../../src/engine/types';
+import {
   DEFAULT_OLLAMA_MODEL,
   HARD_MAX_RETRIES,
   formatEscalationRow,
@@ -83,6 +95,7 @@ export interface ParsedAutoLoopArgs {
   readonly skipLocalComplex: boolean;
   readonly bot: SimBotMode;
   readonly seed?: number;
+  readonly deckFile?: string;
   readonly bo3: boolean;
   readonly failureOutputDir: string;
   readonly regressionsDir: string;
@@ -179,6 +192,7 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
   let skipLocalComplex = true;
   let bot: SimBotMode = 'heuristic';
   let seed: number | undefined;
+  let deckFile: string | undefined;
   let bo3 = false;
   let failureOutputDir = path.join('tests', 'sim', 'failures');
   let regressionsDir = path.join('tests', 'sim', 'regressions');
@@ -217,6 +231,9 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
     } else if (arg.startsWith('--seed=')) {
       const n = Number.parseInt(arg.slice('--seed='.length), 10);
       if (Number.isInteger(n)) seed = n;
+    } else if (arg.startsWith('--deck=')) {
+      const val = arg.slice('--deck='.length).trim();
+      if (val) deckFile = val;
     } else if (arg.startsWith('--check=')) {
       check = parseAuditCheckSelection(arg.slice('--check='.length));
     } else if (arg.startsWith('--bot=')) {
@@ -246,6 +263,7 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
     skipLocalComplex,
     bot,
     ...(seed !== undefined ? { seed } : {}),
+    ...(deckFile !== undefined ? { deckFile } : {}),
     bo3,
     failureOutputDir,
     regressionsDir,
@@ -707,6 +725,64 @@ export function selectAgyModelTier(
   };
 }
 
+function mapAuditFormatToConfiguredFormat(format: AuditFormatMode): ConfiguredFormatId {
+  switch (format) {
+    case 'commander':
+      return 'EDH4';
+    case 'standard':
+      return 'STANDARD_2P';
+    case 'modern':
+      return 'MODERN';
+    case 'pioneer':
+      return 'PIONEER';
+    case 'legacy':
+      return 'LEGACY';
+    case '60card':
+      return 'DUEL60';
+  }
+}
+
+export function loadDecksFromFile(
+  deckFile: string,
+  format: AuditFormatMode,
+  readFileFn: (filePath: string) => string = (p) => fs.readFileSync(p, 'utf8'),
+): readonly PlayerDeckInput[] {
+  const raw = readFileFn(deckFile);
+  const parsed = parseDecklistText(raw, mapAuditFormatToConfiguredFormat(format));
+  const knownCards: readonly CardCharacteristics[] = [
+    createGuideOfSouls(),
+    createPheliaExuberantShepherd(),
+    createOcelotPride(),
+    createRestInPeace(),
+    createWinotaJoinerOfForces(),
+    createBloodMoon(),
+    createGalvanicDischarge(),
+  ];
+  const catalog: Record<string, CardCharacteristics> = {};
+  for (const card of knownCards) {
+    catalog[card.name] = card;
+    catalog[card.name.toLowerCase()] = card;
+  }
+
+  const baseName = parsed.deckName ?? path.basename(deckFile, path.extname(deckFile));
+  const primary = buildPlayerDeckInput(parsed, 'p1', baseName, catalog);
+  const defaults = buildAuditorDecks(format);
+  const targetCount = format === 'commander' ? 4 : 2;
+  const opponents = defaults
+    .slice(1, targetCount)
+    .map((deck, idx) => ({ ...deck, playerId: `p${idx + 2}` }));
+
+  if (opponents.length + 1 >= targetCount) {
+    return [primary, ...opponents];
+  }
+
+  const padded: PlayerDeckInput[] = [primary];
+  for (let i = 1; i < targetCount; i += 1) {
+    padded.push({ ...primary, playerId: `p${i + 1}`, name: `${primary.name} (P${i + 1})` });
+  }
+  return padded;
+}
+
 export async function runAuditAutoLoop(
   args: ParsedAutoLoopArgs,
   options?: {
@@ -728,7 +804,9 @@ export async function runAuditAutoLoop(
     Math.min(options?.maxRetries ?? HARD_MAX_RETRIES, HARD_MAX_RETRIES),
   );
 
-  const loadedDecks = buildAuditorDecks(args.format);
+  const loadedDecks = args.deckFile
+    ? loadDecksFromFile(args.deckFile, args.format, deps.readFile)
+    : buildAuditorDecks(args.format);
   deps.log(
     `[AUDIT:AUTO] Loaded ${loadedDecks.length} deck(s) for format=${args.format}: ${loadedDecks.map((d) => d.name).join(', ')}`,
   );
@@ -746,6 +824,7 @@ export async function runAuditAutoLoop(
     bot: args.bot,
     failureOutputDir: args.failureOutputDir,
     bo3: args.bo3,
+    ...(args.deckFile !== undefined ? { decks: loadedDecks } : {}),
   });
 
   if (batch.coverageWarning) {

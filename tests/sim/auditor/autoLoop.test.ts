@@ -13,6 +13,7 @@ import {
   DEFAULT_GENERATE_OLLAMA_URL,
   formatAutoLoopSummaryTable,
   formatTailLines,
+  loadDecksFromFile,
   parseAutoLoopCliArgs,
   resolveAgyBinary,
   runAuditAutoLoop,
@@ -606,5 +607,39 @@ describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
     expect(table).toContain('=== DECK COVERAGE ===');
     expect(table).toContain('Boros Energy P1 | 20    | 0');
     expect(table).toContain('Boros Energy P2 | 20    | 0');
+  });
+
+  it('parses --deck=<path> and loads .txt decklists matching the requested format', () => {
+    const parsed = parseAutoLoopCliArgs(['--format=modern', '--deck=decks/boros.txt', '--games=5']);
+    expect(parsed.deckFile).toBe('decks/boros.txt');
+
+    const modernTxt = [
+      '4 Guide of Souls',
+      '4 Ocelot Pride',
+      '20 Plains',
+      '32 Swift Scout',
+      '',
+      'Sideboard',
+      '2 Rest in Peace',
+    ].join('\n');
+    const modernDecks = loadDecksFromFile('decks/boros.txt', 'modern', () => modernTxt);
+    expect(modernDecks).toHaveLength(2);
+    expect(modernDecks[0]?.name).toBe('boros');
+    expect(modernDecks[0]?.library).toHaveLength(60);
+    expect(modernDecks[0]?.sideboard).toHaveLength(2);
+
+    const commanderTxt = [
+      'Commander',
+      '1 Winota, Joiner of Forces',
+      '',
+      'Deck',
+      '37 Plains',
+      '62 Swift Scout',
+    ].join('\n');
+    const commanderDecks = loadDecksFromFile('decks/winota.txt', 'commander', () => commanderTxt);
+    expect(commanderDecks).toHaveLength(4);
+    expect(commanderDecks[0]?.name).toBe('winota');
+    expect(commanderDecks[0]?.commanders).toHaveLength(1);
+    expect(commanderDecks[0]?.library).toHaveLength(99);
   });
 });
