@@ -83,12 +83,17 @@ export function buildStackItemDetails(
   item: StackItem,
 ): Readonly<Record<string, unknown>> {
   const srcObj = state.objects[item.sourceId];
-  const eff = srcObj ? (srcObj.computed?.effective ?? srcObj.base) : undefined;
+  const activeBase = srcObj
+    ? srcObj.isTransformed && srcObj.backFace
+      ? srcObj.backFace
+      : srcObj.base
+    : undefined;
+  const eff = srcObj ? (srcObj.computed?.effective ?? activeBase) : undefined;
   const matchedAb =
     item.abilityId !== undefined && eff
       ? eff.abilities.find((a) => a.id === item.abilityId)
       : undefined;
-  const baseMeta = srcObj?.base as unknown as
+  const baseMeta = activeBase as unknown as
     | { compileCoverage?: unknown; unparsedClauses?: unknown }
     | undefined;
   const isTriggeredOrActivated =
@@ -97,13 +102,15 @@ export function buildStackItemDetails(
   const isInstantOrSorcery = eff
     ? eff.cardTypes.includes(CardType.Instant) || eff.cardTypes.includes(CardType.Sorcery)
     : false;
+  const isSaga = eff?.subtypes.some((s) => s.toLowerCase() === 'saga') ?? false;
   const oracleText = isTriggeredOrActivated
-    ? matchedAb?.text
+    ? (matchedAb?.text ?? (isSaga ? eff?.oracleText : undefined))
     : isInstantOrSorcery
       ? eff?.oracleText
       : undefined;
   return {
     kind: item.kind,
+    controllerId: item.controllerId,
     ...(item.abilityId !== undefined ? { abilityId: item.abilityId } : {}),
     sourceId: item.sourceId,
     sourceName: eff?.name ?? item.name,
@@ -111,6 +118,7 @@ export function buildStackItemDetails(
     ...(baseMeta?.compileCoverage !== undefined ? { compileCoverage: baseMeta.compileCoverage } : {}),
     ...(baseMeta?.unparsedClauses !== undefined ? { unparsedClauses: baseMeta.unparsedClauses } : {}),
     targetIds: item.targets.map((t) => t.id),
+    targetKinds: item.targets.map((t) => t.kind),
   };
 }
 

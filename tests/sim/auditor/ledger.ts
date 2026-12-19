@@ -289,18 +289,42 @@ export class RulesAuditLedger {
         case EventType.StackItemPushed:
         case EventType.TriggerPutOnStack: {
           const stackItem = stateAfter.stack.find((s) => s.id === evt.stackItemId);
-          const sourceObj = stackItem ? stateAfter.objects[stackItem.sourceId] : undefined;
+          const sourceId = stackItem?.sourceId ?? String(evt.details?.sourceId ?? evt.sourceId ?? evt.objectId ?? '');
+          const sourceObj = sourceId ? stateAfter.objects[sourceId] : undefined;
+          const activeSourceChars = sourceObj
+            ? sourceObj.computed?.effective ??
+              (sourceObj.isTransformed && sourceObj.backFace ? sourceObj.backFace : sourceObj.base)
+            : undefined;
+          const detailTargetIds = Array.isArray(evt.details?.targetIds)
+            ? (evt.details.targetIds as string[])
+            : [];
+          const detailTargetKinds = Array.isArray(evt.details?.targetKinds)
+            ? (evt.details.targetKinds as ('OBJECT' | 'PLAYER' | 'STACK_ITEM')[])
+            : detailTargetIds.map(() => 'OBJECT' as const);
           const targetSelection: TargetSelectionRecord | undefined = stackItem
             ? {
                 sourceId: stackItem.sourceId,
-                sourceName: sourceObj?.base.name ?? stackItem.name,
+                sourceName: activeSourceChars?.name ?? stackItem.name,
                 ...(stackItem.abilityId !== undefined ? { abilityId: stackItem.abilityId } : {}),
                 stackItemId: stackItem.id,
                 controllerId: stackItem.controllerId,
                 targetIds: stackItem.targets.map((t) => t.id),
                 targetKinds: stackItem.targets.map((t) => t.kind),
               }
-            : undefined;
+            : sourceId
+              ? {
+                  sourceId,
+                  sourceName:
+                    typeof evt.details?.sourceName === 'string'
+                      ? evt.details.sourceName
+                      : activeSourceChars?.name ?? sourceId,
+                  ...(typeof evt.details?.abilityId === 'string' ? { abilityId: evt.details.abilityId } : {}),
+                  ...(evt.stackItemId !== undefined ? { stackItemId: evt.stackItemId } : {}),
+                  controllerId: String(evt.details?.controllerId ?? evt.playerId ?? ''),
+                  targetIds: detailTargetIds,
+                  targetKinds: detailTargetKinds,
+                }
+              : undefined;
           added.push(
             this.push(
               stateAfter,
@@ -313,9 +337,11 @@ export class RulesAuditLedger {
                   ...(evt.details ?? {}),
                   stackItemKind:
                     stackItem?.kind ??
-                    (evt.type === EventType.TriggerPutOnStack
-                      ? StackItemKind.TriggeredAbility
-                      : StackItemKind.Spell),
+                    (typeof evt.details?.kind === 'string'
+                      ? evt.details.kind
+                      : evt.type === EventType.TriggerPutOnStack
+                        ? StackItemKind.TriggeredAbility
+                        : StackItemKind.Spell),
                   controllerId: stackItem?.controllerId ?? evt.playerId ?? null,
                 },
               },
@@ -342,6 +368,25 @@ export class RulesAuditLedger {
           }
           const pushSel = matchedPush?.targetSelection;
           const pushPayload = matchedPush?.payload ?? {};
+          const detailTargetIds = Array.isArray(evt.details?.targetIds)
+            ? (evt.details.targetIds as string[])
+            : undefined;
+          const detailTargetKinds = Array.isArray(evt.details?.targetKinds)
+            ? (evt.details.targetKinds as ('OBJECT' | 'PLAYER' | 'STACK_ITEM')[])
+            : detailTargetIds?.map(() => 'OBJECT' as const);
+          const resolvedSel: TargetSelectionRecord | undefined =
+            pushSel ??
+            (detailTargetIds !== undefined && (evt.sourceId || typeof evt.details?.sourceId === 'string')
+              ? {
+                  sourceId: String(evt.details?.sourceId ?? evt.sourceId ?? ''),
+                  ...(typeof evt.details?.sourceName === 'string' ? { sourceName: evt.details.sourceName } : {}),
+                  ...(typeof evt.details?.abilityId === 'string' ? { abilityId: evt.details.abilityId } : {}),
+                  ...(evt.stackItemId !== undefined ? { stackItemId: evt.stackItemId } : {}),
+                  controllerId: String(evt.details?.controllerId ?? evt.playerId ?? ''),
+                  targetIds: detailTargetIds,
+                  targetKinds: detailTargetKinds ?? [],
+                }
+              : undefined);
           const mergedPayload: Record<string, unknown> = {
             ...(pushPayload.abilityId !== undefined || pushSel?.abilityId !== undefined
               ? { abilityId: pushPayload.abilityId ?? pushSel?.abilityId }
@@ -362,7 +407,7 @@ export class RulesAuditLedger {
               `${evt.type} stackItem=${evt.stackItemId ?? '?'}`,
               {
                 event: evt,
-                ...(pushSel !== undefined ? { targetSelection: pushSel } : {}),
+                ...(resolvedSel !== undefined ? { targetSelection: resolvedSel } : {}),
                 payload: mergedPayload,
               },
             ),

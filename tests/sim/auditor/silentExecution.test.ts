@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { addManaToPool, parseManaCost } from '../../../src/engine/mana';
 import { dispatchAction } from '../../../src/engine/priority';
+import { pushStackItem, resolveTopOfStack } from '../../../src/engine/stack';
 import { createInitialGameState } from '../../../src/engine/state';
 import {
   AbilityKind,
   ActionType,
+  ActivationTiming,
   CardType,
   Color,
   EffectPrimitiveKind,
   EventType,
   ManaType,
+  StackItemKind,
   TurnStep,
   Zone,
   type CardCharacteristics,
@@ -312,5 +315,193 @@ describe('Silent Partial Execution via Real Engine + Ledger + RulesOracle', () =
 
     const res = auditWithRulesOracle(ledger, 3);
     expect(res.violations.some((v) => v.checkName === 'clause-contract')).toBe(true);
+  });
+
+  it('4. Saga & active DFC backFace retain oracleText/abilityId/targetSelection and deduplicate semanticJudge by hash+delta', () => {
+    const saga: CardCharacteristics = {
+      name: 'Fable of the Mirror-Breaker',
+      manaCost: parseManaCost('{2}{R}'),
+      manaValue: 3,
+      colors: [Color.Red],
+      colorIdentity: [Color.Red],
+      supertypes: [],
+      cardTypes: [CardType.Enchantment],
+      subtypes: ['Saga'],
+      oracleText: 'I — Create a 2/2 red Goblin Shaman creature token.',
+      abilities: [
+        {
+          id: 'saga_ch1',
+          kind: AbilityKind.Triggered,
+          text: 'I — Create a 2/2 red Goblin Shaman creature token.',
+          condition: { eventType: EventType.CounterAdded },
+          targetSpecs: [{ id: 't_p', allowedKinds: ['PLAYER'], minTargets: 1, maxTargets: 1 }],
+          effects: [{ kind: EffectPrimitiveKind.NoOp }],
+        },
+      ],
+      keywords: [],
+      power: null,
+      toughness: null,
+      loyalty: null,
+      defense: null,
+    };
+    const dfcFront: CardCharacteristics = {
+      name: 'Ajani, Nacatl Pariah',
+      manaCost: parseManaCost('{1}{W}'),
+      manaValue: 2,
+      colors: [Color.White],
+      colorIdentity: [Color.White, Color.Red],
+      supertypes: [],
+      cardTypes: [CardType.Creature],
+      subtypes: ['Cat'],
+      oracleText: 'Front face text.',
+      abilities: [],
+      keywords: [],
+      power: 1,
+      toughness: 2,
+      loyalty: null,
+      defense: null,
+    };
+    const dfcBack: CardCharacteristics = {
+      name: 'Ajani, Nacatl Avenger',
+      manaCost: null,
+      manaValue: 2,
+      colors: [Color.Red, Color.White],
+      colorIdentity: [Color.White, Color.Red],
+      supertypes: [],
+      cardTypes: [CardType.Planeswalker],
+      subtypes: ['Ajani'],
+      oracleText: '0: Create a 2/1 white Cat Warrior creature token.',
+      abilities: [
+        {
+          id: 'ajani_back_0',
+          kind: AbilityKind.Activated,
+          text: '0: Create a 2/1 white Cat Warrior creature token.',
+          costs: [],
+          timing: ActivationTiming.SorcerySpeed,
+          targetSpecs: [],
+          effects: [{ kind: EffectPrimitiveKind.NoOp }],
+        },
+      ],
+      keywords: [],
+      power: null,
+      toughness: null,
+      loyalty: 3,
+      defense: null,
+    };
+
+    const decks: PlayerDeckInput[] = [
+      {
+        playerId: 'p1',
+        name: 'P1',
+        commanders: [],
+        library: [
+          { cardDefId: 'saga_1', base: saga },
+          { cardDefId: 'dfc_1', base: dfcFront, backFace: dfcBack },
+          ...Array.from({ length: 8 }, (_, i) => ({ cardDefId: `b_${i}`, base: makeBear() })),
+        ],
+      },
+      {
+        playerId: 'p2',
+        name: 'P2',
+        commanders: [],
+        library: Array.from({ length: 10 }, (_, i) => ({ cardDefId: `p2_${i}`, base: makeBear() })),
+      },
+    ];
+
+    let state = createInitialGameState(decks, 4).state;
+    const sagaLib = [...state.players.p1!.hand, ...state.players.p1!.library].find(
+      (id) => state.objects[id]?.base.name === 'Fable of the Mirror-Breaker',
+    )!;
+    const sagaBf = moveObjectToZone(state, sagaLib, Zone.Battlefield, { controllerId: 'p1' });
+    state = sagaBf.nextState;
+
+    const dfcLib = [...state.players.p1!.hand, ...state.players.p1!.library].find(
+      (id) => state.objects[id]?.base.name === 'Ajani, Nacatl Pariah',
+    )!;
+    const dfcBf = moveObjectToZone(state, dfcLib, Zone.Battlefield, { controllerId: 'p1' });
+    state = {
+      ...dfcBf.nextState,
+      objects: {
+        ...dfcBf.nextState.objects,
+        [dfcBf.newObjectId]: {
+          ...dfcBf.nextState.objects[dfcBf.newObjectId]!,
+          isTransformed: true,
+        },
+      },
+    };
+
+    const ledger = createAuditLedger();
+    // Push & resolve Saga chapter trigger twice (same oracleText + zero-delta -> judge called once)
+    for (let k = 0; k < 2; k += 1) {
+      const pushed = pushStackItem(state, {
+        id: `stk_saga_${k}`,
+        kind: StackItemKind.TriggeredAbility,
+        sourceId: sagaBf.newObjectId,
+        abilityId: 'saga_ch1',
+        controllerId: 'p1',
+        ownerId: 'p1',
+        name: 'Fable of the Mirror-Breaker chapter I',
+        chosenModes: [],
+        xValue: 0,
+        targets: [{ kind: 'PLAYER', id: 'p2' }],
+        targetSpecs: [{ id: 't_p', allowedKinds: ['PLAYER'], minTargets: 1, maxTargets: 1 }],
+        effects: [{ kind: EffectPrimitiveKind.NoOp }],
+        isCopy: false,
+        timestamp: 100 + k,
+      });
+      state = pushed.nextState;
+      ledger.recordEvents(state, pushed.events);
+
+      const resolved = resolveTopOfStack(state);
+      state = resolved.nextState;
+      ledger.recordEvents(state, resolved.events);
+    }
+
+    // Push & resolve transformed DFC back-face loyalty ability
+    const pushedDfc = pushStackItem(state, {
+      id: 'stk_dfc_back',
+      kind: StackItemKind.ActivatedAbility,
+      sourceId: dfcBf.newObjectId,
+      abilityId: 'ajani_back_0',
+      controllerId: 'p1',
+      ownerId: 'p1',
+      name: 'Ajani, Nacatl Avenger +0',
+      chosenModes: [],
+      xValue: 0,
+      targets: [],
+      targetSpecs: [],
+      effects: [{ kind: EffectPrimitiveKind.NoOp }],
+      isCopy: false,
+      timestamp: 200,
+    });
+    state = pushedDfc.nextState;
+    ledger.recordEvents(state, pushedDfc.events);
+    const resolvedDfc = resolveTopOfStack(state);
+    state = resolvedDfc.nextState;
+    ledger.recordEvents(state, resolvedDfc.events);
+
+    const resolveEntries = ledger.getEntries().filter((e) => e.kind === 'STACK_RESOLVE');
+    expect(resolveEntries[0]?.payload.abilityId).toBe('saga_ch1');
+    expect(resolveEntries[0]?.targetSelection?.targetIds).toEqual(['p2']);
+    expect(resolveEntries[2]?.payload.abilityId).toBe('ajani_back_0');
+    expect(resolveEntries[2]?.payload.oracleText).toBe('0: Create a 2/1 white Cat Warrior creature token.');
+
+    let judgeCalls = 0;
+    const judgeCache = new Map();
+    const res = auditWithRulesOracle(ledger, 4, {
+      judgeCache,
+      semanticJudge: (input) => {
+        judgeCalls += 1;
+        return {
+          ok: false,
+          droppedClause: input.oracleText,
+          reason: `Judge caught ${input.cardName}`,
+        };
+      },
+    });
+    // 3 resolutions, but Saga resolved twice with identical oracleTextHash + deltaSignature -> only 2 judge calls
+    expect(judgeCalls).toBe(2);
+    expect(res.violations.some((v) => v.cardNameOrRule.includes('zero-delta-noop'))).toBe(true);
+    expect(res.violations.some((v) => v.cardNameOrRule.includes('semantic-judge'))).toBe(true);
   });
 });

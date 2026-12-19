@@ -28,6 +28,13 @@ import {
   type OracleWatcherState,
   type ParsedOracleTrigger,
 } from './oracleTriggerCheck';
+import {
+  evaluateWithSemanticJudge,
+  isZeroDelta,
+  type ResolutionDeltaSummary,
+  type SemanticClauseJudge,
+  type SemanticJudgeVerdict,
+} from './semanticJudge';
 
 export interface ParsedCardClauses {
   readonly cantGainLife: boolean;
@@ -128,6 +135,11 @@ function playerHasInstantSpeedInHand(state: GameState, playerId: PlayerId): bool
   });
 }
 
+export interface RulesOracleOptions {
+  readonly semanticJudge?: SemanticClauseJudge;
+  readonly judgeCache?: Map<string, SemanticJudgeVerdict>;
+}
+
 export function evaluateStep(
   oracle: RulesOracleState,
   prevState: GameState | undefined,
@@ -136,6 +148,7 @@ export function evaluateStep(
   entries: readonly LedgerEntry[],
   entryIndex: number,
   seed: number,
+  options?: RulesOracleOptions,
 ): void {
   oracle.eventsAudited += 1;
   const state = nextState ?? prevState;
@@ -323,10 +336,12 @@ export function evaluateStep(
     const isInstantOrSorcery = eff
       ? eff.cardTypes.includes(CardType.Instant) || eff.cardTypes.includes(CardType.Sorcery)
       : true;
-    const isTrigger =
+    const isTriggeredOrActivated =
       String(entry.payload.kind ?? '').includes('TRIGGER') ||
+      String(entry.payload.kind ?? '').includes('ACTIVATED') ||
       Boolean(entry.event?.details?.triggerId) ||
-      entry.payload.stackItemKind === 'TRIGGERED_ABILITY';
+      entry.payload.stackItemKind === 'TRIGGERED_ABILITY' ||
+      entry.payload.stackItemKind === 'ACTIVATED_ABILITY';
     const explicitOracle =
       typeof entry.payload.oracleText === 'string' ? entry.payload.oracleText : undefined;
     const matchedAbText =
@@ -381,6 +396,10 @@ export function evaluateStep(
       let lifeDelta = 0;
       let energyDelta = 0;
       let zoneChanges = 0;
+      let countersDelta = 0;
+      let tokensCreated = 0;
+      let cardsDrawn = 0;
+      let continuousEffectsAdded = 0;
       let sawEnergyGain = snapEnergyDelta > 0;
       let promptedForPayment = state.pendingChoice?.kind === PendingChoiceKind.OptionalPayment;
       let promptedForBounce = state.pendingChoice?.kind === PendingChoiceKind.ChoosePermanentToBounce;
@@ -399,32 +418,44 @@ export function evaluateStep(
         if (rel.event?.type === EventType.LifeChanged) {
           lifeDelta += rel.event.amount ?? 0;
         }
-        if (
-          rel.event?.type === EventType.ZoneChanged &&
-          rel.event.fromZone === Zone.Battlefield &&
-          rel.event.toZone === Zone.Hand
-        ) {
-          zoneChanges += 1;
-          promptedForBounce = true;
+        if (rel.event?.type === EventType.ZoneChanged) {
+          if (rel.event.fromZone === Zone.Battlefield && rel.event.toZone === Zone.Hand) {
+            promptedForBounce = true;
+          }
+          if (rel.event.fromZone !== Zone.Stack) {
+            zoneChanges += 1;
+          }
         }
-        if (rel.event?.type === EventType.CounterAdded && rel.event.details?.counterType === 'ENERGY') {
-          sawEnergyGain = true;
-          energyDelta += rel.event.amount ?? 0;
+        if (rel.event?.type === EventType.CounterAdded) {
+          countersDelta += rel.event.amount ?? 1;
+          if (rel.event.details?.counterType === 'ENERGY') {
+            sawEnergyGain = true;
+            energyDelta += rel.event.amount ?? 0;
+          }
         }
-        if (
-          rel.event?.type === EventType.CounterRemoved &&
-          rel.event.details?.counterType === 'ENERGY'
-        ) {
-          sawEnergyPayOrChoice = true;
-          promptedForPayment = true;
-          energyDelta -= rel.event.amount ?? 0;
+        if (rel.event?.type === EventType.CounterRemoved) {
+          countersDelta -= rel.event.amount ?? 1;
+          if (rel.event.details?.counterType === 'ENERGY') {
+            sawEnergyPayOrChoice = true;
+            promptedForPayment = true;
+            energyDelta -= rel.event.amount ?? 0;
+          }
+        }
+        if (rel.event?.type === EventType.ContinuousEffectAdded) {
+          continuousEffectsAdded += 1;
         }
         if (rel.event?.type === EventType.DamageDealt) {
           sawDamage = true;
           damageDealt += rel.event.amount ?? 0;
         }
-        if (rel.event?.type === EventType.TokenCreated) sawToken = true;
-        if (rel.event?.type === EventType.CardDrawn) sawDraw = true;
+        if (rel.event?.type === EventType.TokenCreated) {
+          sawToken = true;
+          tokensCreated += 1;
+        }
+        if (rel.event?.type === EventType.CardDrawn) {
+          sawDraw = true;
+          cardsDrawn += rel.event.amount ?? 1;
+        }
       };
 
       // Real engine emits resolution effects before StackItemResolved
@@ -443,8 +474,8 @@ export function evaluateStep(
 
       if (
         !fizzled &&
-        ((isTrigger && (explicitOracle !== undefined || matchedAbText !== undefined)) ||
-          (!isTrigger && isInstantOrSorcery))
+        ((isTriggeredOrActivated && (explicitOracle !== undefined || matchedAbText !== undefined)) ||
+          (!isTriggeredOrActivated && isInstantOrSorcery))
       ) {
         const effectiveLifeDelta = Math.max(lifeDelta, snapLifeDelta);
         const effectiveEnergyDelta = energyDelta !== 0 ? energyDelta : snapEnergyDelta;
@@ -499,7 +530,7 @@ export function evaluateStep(
           clauses.requiresPayEnergyOnResolve &&
           hasEnoughEnergy &&
           !promptedForPayment &&
-          (clauses.requiresAnyAmountPayEnergy || !isTrigger)
+          (clauses.requiresAnyAmountPayEnergy || !isTriggeredOrActivated)
         ) {
           oracle.violations.push({
             category: 'contract',
@@ -516,7 +547,7 @@ export function evaluateStep(
           });
         } else if (
           clauses.requiresOptionalOrPaymentPrompt &&
-          !isTrigger &&
+          !isTriggeredOrActivated &&
           !sawEnergyPayOrChoice &&
           !sawDamage
         ) {
@@ -579,6 +610,64 @@ export function evaluateStep(
             actual: 'none',
           });
         }
+
+        // Generic zero-delta no-op check + deduplicated semantic clause-judge hook
+        const deltaSummary: ResolutionDeltaSummary = {
+          lifeDelta: effectiveLifeDelta,
+          energyDelta: effectiveEnergyDelta,
+          zoneChanges,
+          countersDelta,
+          damageDealt,
+          tokensCreated,
+          cardsDrawn,
+          continuousEffectsAdded,
+          pendingChoiceKind: state.pendingChoice?.kind ?? 'none',
+        };
+        const isOptionalOrLookOnly =
+          /\byou may\b/i.test(oracleText) ||
+          /\blook at the top\b/i.test(oracleText) ||
+          entry.payload.optional === true;
+        if (isZeroDelta(deltaSummary) && !isOptionalOrLookOnly) {
+          oracle.violations.push({
+            category: 'contract',
+            checkName: 'clause-contract',
+            cardNameOrRule: `${sourceName} (zero-delta-noop)`,
+            oracleClause: oracleText.slice(0, 120),
+            summary: `${sourceName} resolved with non-empty oracleText but produced zero state delta and no pendingChoice`,
+            seed,
+            seq: entry.seq,
+            turn: entry.turn,
+            step: entry.step,
+            expected: 'non-zero state delta or pendingChoice',
+            actual: 'zero-delta',
+          });
+        }
+        if (options?.semanticJudge || process.env.AUDIT_SEMANTIC_JUDGE === 'ollama') {
+          const judged = evaluateWithSemanticJudge(
+            sourceName,
+            oracleText,
+            deltaSummary,
+            options?.semanticJudge,
+            options?.judgeCache,
+          );
+          if (!judged.verdict.ok) {
+            oracle.violations.push({
+              category: 'contract',
+              checkName: 'clause-contract',
+              cardNameOrRule: `${sourceName} (semantic-judge :: ${judged.verdict.droppedClause ?? 'partial-execution'})`,
+              oracleClause: oracleText.slice(0, 120),
+              summary:
+                judged.verdict.reason ??
+                `Semantic judge flagged dropped clause (${judged.verdict.droppedClause ?? 'unknown'}) for ${judged.deltaSignature}`,
+              seed,
+              seq: entry.seq,
+              turn: entry.turn,
+              step: entry.step,
+              expected: judged.verdict.droppedClause ?? 'full clause execution',
+              actual: judged.deltaSignature,
+            });
+          }
+        }
       }
     }
   }
@@ -607,6 +696,7 @@ export function evaluateStep(
 export function auditWithRulesOracle(
   ledger: RulesAuditLedger,
   seed: number,
+  options?: RulesOracleOptions,
 ): {
   readonly violations: readonly RulesOracleViolation[];
   readonly eventsAudited: number;
@@ -619,7 +709,7 @@ export function auditWithRulesOracle(
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i]!;
     const nextState = entry.stateSnapshot ?? prevState;
-    evaluateStep(oracle, prevState, entry, nextState, entries, i, seed);
+    evaluateStep(oracle, prevState, entry, nextState, entries, i, seed, options);
     if (entry.stateSnapshot) {
       prevState = entry.stateSnapshot;
     }
