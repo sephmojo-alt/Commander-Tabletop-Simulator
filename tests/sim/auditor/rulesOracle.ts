@@ -46,6 +46,8 @@ export interface ParsedCardClauses {
   readonly expectsDraw: boolean;
   readonly expectsDamage: boolean;
   readonly requiresPayEnergyOnResolve: boolean;
+  readonly requiresAnyAmountPayEnergy: boolean;
+  readonly minPayEnergyAmount: number;
   readonly dealsDamageOnResolve: boolean;
 }
 
@@ -92,6 +94,12 @@ export function parseCardClauses(cardDefId: string, oracleText: string): ParsedC
     expectsDraw: /\bdraw\s+(?:a|two|three|\d+)\s+cards?\b/i.test(lower),
     expectsDamage: /\bdeals?\s+(?:that much|\d+)\s+damage/i.test(lower),
     requiresPayEnergyOnResolve: /you may pay (?:any amount of )?\{e\}/i.test(lower),
+    requiresAnyAmountPayEnergy: /you may pay any amount of \{e\}/i.test(lower),
+    minPayEnergyAmount: (() => {
+      if (/you may pay any amount of \{e\}/i.test(lower)) return 1;
+      const m = lower.match(/you may pay\s+((?:\{e\})+)/i);
+      return m ? (m[1]!.match(/\{e\}/gi)?.length ?? 1) : 1;
+    })(),
     dealsDamageOnResolve: /deals (?:that much|\d+) damage/i.test(lower),
   };
 
@@ -433,7 +441,11 @@ export function evaluateStep(
         if (fizzled) break;
       }
 
-      if (!fizzled && (!isTrigger || explicitOracle !== undefined || matchedAbText !== undefined)) {
+      if (
+        !fizzled &&
+        ((isTrigger && (explicitOracle !== undefined || matchedAbText !== undefined)) ||
+          (!isTrigger && isInstantOrSorcery))
+      ) {
         const effectiveLifeDelta = Math.max(lifeDelta, snapLifeDelta);
         const effectiveEnergyDelta = energyDelta !== 0 ? energyDelta : snapEnergyDelta;
         if (clauses.expectsLifeGain && effectiveLifeDelta <= 0) {
@@ -481,7 +493,14 @@ export function evaluateStep(
             actual: `energyDelta=${effectiveEnergyDelta}`,
           });
         }
-        if (clauses.requiresPayEnergyOnResolve && (controllerEnergy > 0 || sawEnergyGain) && !promptedForPayment) {
+        const hasEnoughEnergy =
+          controllerEnergy >= clauses.minPayEnergyAmount || (sawEnergyGain && clauses.requiresAnyAmountPayEnergy);
+        if (
+          clauses.requiresPayEnergyOnResolve &&
+          hasEnoughEnergy &&
+          !promptedForPayment &&
+          (clauses.requiresAnyAmountPayEnergy || !isTrigger)
+        ) {
           oracle.violations.push({
             category: 'contract',
             checkName: 'clause-contract',
@@ -495,7 +514,12 @@ export function evaluateStep(
             expected: 'PendingChoice(OPTIONAL_PAYMENT) or CounterRemoved(ENERGY)',
             actual: `pendingChoice=${state.pendingChoice?.kind ?? 'none'}, energyDelta=${effectiveEnergyDelta}, damageDealt=${damageDealt}`,
           });
-        } else if (clauses.requiresOptionalOrPaymentPrompt && !sawEnergyPayOrChoice && !sawDamage) {
+        } else if (
+          clauses.requiresOptionalOrPaymentPrompt &&
+          !isTrigger &&
+          !sawEnergyPayOrChoice &&
+          !sawDamage
+        ) {
           oracle.violations.push({
             category: 'contract',
             checkName: 'clause-contract',

@@ -273,9 +273,18 @@ export function onLedgerEvent(
     }
   }
 
-  // Track delayed triggers created on STACK_RESOLVE
+  // Track delayed triggers created on STACK_RESOLVE (skip permanent spells entering the battlefield)
   if (entry.kind === 'STACK_RESOLVE') {
-    const delayedText = String(entry.payload.oracleText ?? entry.payload.delayedText ?? '');
+    const srcObj = event?.sourceId ? state?.objects[event.sourceId] : undefined;
+    const isPermanentSpell =
+      entry.payload.stackItemKind === 'SPELL' &&
+      srcObj !== undefined &&
+      !(srcObj.computed?.effective ?? srcObj.base).cardTypes.some(
+        (t) => t === CardType.Instant || t === CardType.Sorcery,
+      );
+    const delayedText = isPermanentSpell
+      ? ''
+      : String(entry.payload.oracleText ?? entry.payload.delayedText ?? '');
     const m = DELAYED_STEP_RE.exec(delayedText);
     const sourceId = String(entry.payload.sourceId ?? event?.sourceId ?? '');
     const controllerId = String(entry.payload.controllerId ?? event?.playerId ?? '');
@@ -502,7 +511,8 @@ export function auditOracleTriggers(
 
     // Detect FALSE_TRIGGER when an intervening-if trigger fires while condition is false
     if (
-      (entry.kind === 'STACK_PUSH' || entry.kind === 'TRIGGER_QUEUE') &&
+      (entry.kind === 'TRIGGER_QUEUE' ||
+        (entry.kind === 'STACK_PUSH' && entry.payload.stackItemKind === 'TRIGGERED_ABILITY')) &&
       nextState
     ) {
       const srcId = String(entry.event?.sourceId ?? entry.payload.sourceId ?? '');

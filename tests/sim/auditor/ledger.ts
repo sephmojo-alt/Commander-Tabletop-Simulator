@@ -311,7 +311,11 @@ export class RulesAuditLedger {
                 ...(targetSelection !== undefined ? { targetSelection } : {}),
                 payload: {
                   ...(evt.details ?? {}),
-                  stackItemKind: stackItem?.kind ?? StackItemKind.Spell,
+                  stackItemKind:
+                    stackItem?.kind ??
+                    (evt.type === EventType.TriggerPutOnStack
+                      ? StackItemKind.TriggeredAbility
+                      : StackItemKind.Spell),
                   controllerId: stackItem?.controllerId ?? evt.playerId ?? null,
                 },
               },
@@ -322,12 +326,45 @@ export class RulesAuditLedger {
 
         case EventType.StackItemResolved:
         case EventType.StackItemFizzled: {
+          let matchedPush: LedgerEntry | undefined;
+          if (evt.stackItemId) {
+            for (let idx = this.entries.length - 1; idx >= 0; idx -= 1) {
+              const cand = this.entries[idx]!;
+              if (
+                cand.kind === 'STACK_PUSH' &&
+                (cand.targetSelection?.stackItemId === evt.stackItemId ||
+                  cand.event?.stackItemId === evt.stackItemId)
+              ) {
+                matchedPush = cand;
+                break;
+              }
+            }
+          }
+          const pushSel = matchedPush?.targetSelection;
+          const pushPayload = matchedPush?.payload ?? {};
+          const mergedPayload: Record<string, unknown> = {
+            ...(pushPayload.abilityId !== undefined || pushSel?.abilityId !== undefined
+              ? { abilityId: pushPayload.abilityId ?? pushSel?.abilityId }
+              : {}),
+            ...(pushPayload.stackItemKind !== undefined
+              ? { stackItemKind: pushPayload.stackItemKind }
+              : {}),
+            ...(pushPayload.sourceName !== undefined || pushSel?.sourceName !== undefined
+              ? { sourceName: pushPayload.sourceName ?? pushSel?.sourceName }
+              : {}),
+            ...(pushPayload.oracleText !== undefined ? { oracleText: pushPayload.oracleText } : {}),
+            ...(evt.details ?? {}),
+          };
           added.push(
             this.push(
               stateAfter,
               'STACK_RESOLVE',
               `${evt.type} stackItem=${evt.stackItemId ?? '?'}`,
-              { event: evt, payload: evt.details ?? {} },
+              {
+                event: evt,
+                ...(pushSel !== undefined ? { targetSelection: pushSel } : {}),
+                payload: mergedPayload,
+              },
             ),
           );
           break;

@@ -6,6 +6,7 @@
 
 import { calculateTotalCost, payManaCost } from './mana';
 import { allocateEventId, allocateStackItemId, allocateTimestamp } from './rng';
+import { buildStackItemDetails } from './stack';
 import { hasKeyword, validateTargetDivisions, validateTargetSelection } from './targeting';
 import {
   AbilityKind,
@@ -640,7 +641,9 @@ export function castSpell(
     type: EventType.StackItemPushed,
     playerId: action.playerId,
     objectId: moved.newObjectId,
+    sourceId: moved.newObjectId,
     stackItemId: stackItem.id,
+    details: buildStackItemDetails(current, stackItem),
   });
   current = pushedEvt.nextState;
   emitted.push(pushedEvt.event);
@@ -904,6 +907,7 @@ export function activateAbility(
     playerId: action.playerId,
     sourceId: source.id,
     stackItemId: stackItem.id,
+    details: buildStackItemDetails(current, stackItem),
   });
   current = pushEvt.nextState;
   emitted.push(pushEvt.event);

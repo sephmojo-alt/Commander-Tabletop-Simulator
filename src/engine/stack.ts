@@ -78,6 +78,42 @@ function appendEvent(
   };
 }
 
+export function buildStackItemDetails(
+  state: GameState,
+  item: StackItem,
+): Readonly<Record<string, unknown>> {
+  const srcObj = state.objects[item.sourceId];
+  const eff = srcObj ? (srcObj.computed?.effective ?? srcObj.base) : undefined;
+  const matchedAb =
+    item.abilityId !== undefined && eff
+      ? eff.abilities.find((a) => a.id === item.abilityId)
+      : undefined;
+  const baseMeta = srcObj?.base as unknown as
+    | { compileCoverage?: unknown; unparsedClauses?: unknown }
+    | undefined;
+  const isTriggeredOrActivated =
+    item.kind === StackItemKind.TriggeredAbility ||
+    item.kind === StackItemKind.ActivatedAbility;
+  const isInstantOrSorcery = eff
+    ? eff.cardTypes.includes(CardType.Instant) || eff.cardTypes.includes(CardType.Sorcery)
+    : false;
+  const oracleText = isTriggeredOrActivated
+    ? matchedAb?.text
+    : isInstantOrSorcery
+      ? eff?.oracleText
+      : undefined;
+  return {
+    kind: item.kind,
+    ...(item.abilityId !== undefined ? { abilityId: item.abilityId } : {}),
+    sourceId: item.sourceId,
+    sourceName: eff?.name ?? item.name,
+    ...(oracleText !== undefined ? { oracleText } : {}),
+    ...(baseMeta?.compileCoverage !== undefined ? { compileCoverage: baseMeta.compileCoverage } : {}),
+    ...(baseMeta?.unparsedClauses !== undefined ? { unparsedClauses: baseMeta.unparsedClauses } : {}),
+    targetIds: item.targets.map((t) => t.id),
+  };
+}
+
 export function pushStackItem(
   state: GameState,
   item: StackItem,
@@ -94,6 +130,7 @@ export function pushStackItem(
     playerId: item.controllerId,
     sourceId: item.sourceId,
     stackItemId: item.id,
+    details: buildStackItemDetails(updated, item),
   });
   return { nextState: evt.nextState, events: [evt.event] };
 }
@@ -988,6 +1025,7 @@ export function resolveTopOfStack(state: GameState): {
   }
 
   const item = state.stack[state.stack.length - 1]!;
+  const resolvedItemDetails = buildStackItemDetails(state, item);
   let current: GameState = {
     ...state,
     stack: state.stack.slice(0, -1),
@@ -1024,7 +1062,7 @@ export function resolveTopOfStack(state: GameState): {
       playerId: item.controllerId,
       sourceId: item.sourceId,
       stackItemId: item.id,
-      details: { interveningIfFailedOnResolution: true },
+      details: { ...resolvedItemDetails, interveningIfFailedOnResolution: true },
     });
     current = resolvedEvt.nextState;
     emitted.push(resolvedEvt.event);
@@ -1086,6 +1124,7 @@ export function resolveTopOfStack(state: GameState): {
     playerId: item.controllerId,
     sourceId: item.sourceId,
     stackItemId: item.id,
+    details: resolvedItemDetails,
   });
   current = resolvedEvt.nextState;
   emitted.push(resolvedEvt.event);
