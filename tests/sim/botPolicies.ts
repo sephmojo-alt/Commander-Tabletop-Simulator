@@ -75,6 +75,9 @@ function scoreHeuristicAction(state: GameState, playerId: PlayerId, item: LegalA
     if (action.type === ActionType.ChooseReplacement && action.chosenEffectId !== null) {
       return 1000;
     }
+    if (action.type === ActionType.ResolveOptionalPayment) {
+      return action.amount > 0 ? 960 + Math.min(action.amount, 10) : 940;
+    }
     return 950;
   }
 

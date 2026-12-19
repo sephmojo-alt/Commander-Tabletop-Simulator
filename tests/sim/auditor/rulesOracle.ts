@@ -10,6 +10,7 @@
 import {
   CardType,
   EventType,
+  PendingChoiceKind,
   Supertype,
   TurnStep,
   Zone,
@@ -34,6 +35,9 @@ export interface ParsedCardClauses {
   readonly replaceDieWithExile: boolean;
   readonly triggers: readonly ParsedOracleTrigger[];
   readonly requiresTarget: boolean;
+  readonly hasOptionalPayment: boolean;
+  readonly grantsEnergy: boolean;
+  readonly dealsVariableDamage: boolean;
   readonly requiresOptionalOrPaymentPrompt: boolean;
   readonly expectsEnergyGain: boolean;
   readonly expectsTokenCreation: boolean;
@@ -44,7 +48,7 @@ export interface ParsedCardClauses {
 }
 
 export interface RulesOracleViolation extends AuditViolation {
-  readonly category: 'priority' | 'layers' | 'replacement' | 'triggers' | 'resolution' | 'sba';
+  readonly category: 'priority' | 'layers' | 'replacement' | 'triggers' | 'resolution' | 'sba' | 'contract';
   readonly oracleClause: string;
 }
 
@@ -72,6 +76,9 @@ export function parseCardClauses(cardDefId: string, oracleText: string): ParsedC
     replaceDieWithExile: /if a creature would die,\s*exile it instead/i.test(lower),
     triggers: parseOracleTriggerTemplates(cardDefId, oracleText),
     requiresTarget: hasTarget && !hasUpToTarget,
+    hasOptionalPayment: /\byou may pay\b|\bpay any amount\b/i.test(lower),
+    grantsEnergy: /\byou get\s+(?:\{e\})+/i.test(lower),
+    dealsVariableDamage: /\bdeals?\s+(?:that much|x)\s+damage\b/i.test(lower),
     requiresOptionalOrPaymentPrompt: /\byou may pay\b|\bpay any amount\b|\bchoose one\b/i.test(lower),
     expectsEnergyGain: /\byou get\s+(?:\{e\})+/i.test(lower),
     expectsTokenCreation: /\bcreate\s+(?:a|an|two|three|\d+)\b[^.]*\btoken/i.test(lower),
@@ -268,8 +275,8 @@ export function evaluateStep(
       const clauses = parseCardClauses(srcObj!.cardDefId, eff.oracleText);
       if (clauses.requiresTarget && targetIds.length === 0) {
         oracle.violations.push({
-          category: 'resolution',
-          checkName: 'targets',
+          category: 'contract',
+          checkName: 'clause-contract',
           cardNameOrRule: `${eff.name} (Missing Cast Target)`,
           oracleClause: eff.oracleText.slice(0, 120),
           summary: `${eff.name} was cast/pushed without any target despite requiring a target`,
@@ -296,32 +303,55 @@ export function evaluateStep(
     if (oracleText && isInstantOrSorcery) {
       const clauses = parseCardClauses(sourceName, oracleText);
       const isTrigger = String(entry.payload.kind ?? '').includes('TRIGGER');
+      const controllerId = String(entry.payload.controllerId ?? entry.event?.playerId ?? state.activePlayerId);
+      const controllerEnergy = state.players[controllerId]?.energyCounters ?? 0;
+      let energyDelta = 0;
       let sawEnergyGain = false;
+      let promptedForPayment = state.pendingChoice?.kind === PendingChoiceKind.OptionalPayment;
       let sawEnergyPayOrChoice = state.pendingChoice !== null;
+      let damageDealt = 0;
       let sawDamage = false;
       let sawToken = false;
       let sawDraw = false;
       let fizzled = false;
 
+      const recordResolutionWindowEntry = (rel: LedgerEntry) => {
+        if (rel.event?.type === EventType.StackItemFizzled) {
+          fizzled = true;
+          return;
+        }
+        if (rel.event?.type === EventType.CounterAdded && rel.event.details?.counterType === 'ENERGY') {
+          sawEnergyGain = true;
+          energyDelta += rel.event.amount ?? 0;
+        }
+        if (
+          rel.event?.type === EventType.CounterRemoved &&
+          rel.event.details?.counterType === 'ENERGY'
+        ) {
+          sawEnergyPayOrChoice = true;
+          promptedForPayment = true;
+          energyDelta -= rel.event.amount ?? 0;
+        }
+        if (rel.event?.type === EventType.DamageDealt) {
+          sawDamage = true;
+          damageDealt += rel.event.amount ?? 0;
+        }
+        if (rel.event?.type === EventType.TokenCreated) sawToken = true;
+        if (rel.event?.type === EventType.CardDrawn) sawDraw = true;
+      };
+
+      // Real engine emits resolution effects before StackItemResolved
+      for (let j = entryIndex - 1; j >= Math.max(0, entryIndex - 12); j -= 1) {
+        const prev = entries[j]!;
+        if (prev.kind === 'ACTION' || prev.kind === 'STACK_RESOLVE' || prev.kind === 'STACK_PUSH') break;
+        recordResolutionWindowEntry(prev);
+      }
+      // Synthetic ledgers or post-resolution hooks may emit right after StackItemResolved
       for (let j = entryIndex + 1; j < Math.min(entries.length, entryIndex + 12); j += 1) {
         const next = entries[j]!;
         if (next.kind === 'ACTION' || next.kind === 'STACK_RESOLVE') break;
-        if (next.event?.type === EventType.StackItemFizzled) {
-          fizzled = true;
-          break;
-        }
-        if (next.event?.type === EventType.CounterAdded && next.event.details?.counterType === 'ENERGY') {
-          sawEnergyGain = true;
-        }
-        if (
-          next.event?.type === EventType.CounterRemoved &&
-          next.event.details?.counterType === 'ENERGY'
-        ) {
-          sawEnergyPayOrChoice = true;
-        }
-        if (next.event?.type === EventType.DamageDealt) sawDamage = true;
-        if (next.event?.type === EventType.TokenCreated) sawToken = true;
-        if (next.event?.type === EventType.CardDrawn) sawDraw = true;
+        recordResolutionWindowEntry(next);
+        if (fizzled) break;
       }
 
       if (!fizzled && !isTrigger) {
@@ -337,13 +367,27 @@ export function evaluateStep(
             turn: entry.turn,
             step: entry.step,
             expected: 'CounterAdded(ENERGY)',
-            actual: 'none',
+            actual: `energyDelta=${energyDelta}`,
           });
         }
-        if (clauses.requiresOptionalOrPaymentPrompt && !sawEnergyPayOrChoice && !sawDamage) {
+        if (clauses.requiresPayEnergyOnResolve && (controllerEnergy > 0 || sawEnergyGain) && !promptedForPayment) {
           oracle.violations.push({
-            category: 'resolution',
-            checkName: 'triggers',
+            category: 'contract',
+            checkName: 'clause-contract',
+            cardNameOrRule: `${sourceName} (Missing Payment Prompt)`,
+            oracleClause: oracleText.slice(0, 120),
+            summary: `${sourceName} resolved with ${controllerEnergy} {E} available without prompting for optional energy payment`,
+            seed,
+            seq: entry.seq,
+            turn: entry.turn,
+            step: entry.step,
+            expected: 'PendingChoice(OPTIONAL_PAYMENT) or CounterRemoved(ENERGY)',
+            actual: `pendingChoice=${state.pendingChoice?.kind ?? 'none'}, energyDelta=${energyDelta}, damageDealt=${damageDealt}`,
+          });
+        } else if (clauses.requiresOptionalOrPaymentPrompt && !sawEnergyPayOrChoice && !sawDamage) {
+          oracle.violations.push({
+            category: 'contract',
+            checkName: 'clause-contract',
             cardNameOrRule: `${sourceName} (Resolution Contract)`,
             oracleClause: oracleText.slice(0, 120),
             summary: `${sourceName} resolved without energy/payment choice, damage dealt, or pending choice`,

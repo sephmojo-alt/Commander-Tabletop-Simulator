@@ -328,6 +328,37 @@ function enumeratePendingChoiceActions(
         },
       ];
     }
+
+    case PendingChoiceKind.OptionalPayment: {
+      const actions: LegalAction[] = [];
+      const cap = Math.min(choice.maxAmount, choice.minAmount + 12);
+      for (let amt = choice.minAmount; amt <= cap; amt += 1) {
+        actions.push({
+          action: {
+            type: ActionType.ResolveOptionalPayment,
+            playerId,
+            amount: amt,
+          },
+          label:
+            amt === 0
+              ? `${choice.sourceName}: Pay 0 {E}`
+              : `${choice.sourceName}: Pay ${amt} {E}`,
+          category: 'CHOICE',
+        });
+      }
+      if (choice.maxAmount > cap) {
+        actions.push({
+          action: {
+            type: ActionType.ResolveOptionalPayment,
+            playerId,
+            amount: choice.maxAmount,
+          },
+          label: `${choice.sourceName}: Pay ${choice.maxAmount} {E}`,
+          category: 'CHOICE',
+        });
+      }
+      return actions;
+    }
   }
 }
 

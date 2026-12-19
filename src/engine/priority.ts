@@ -10,7 +10,7 @@ import { activateManaAbility } from './mana';
 import { allocateEventId, allocateObjectId, allocateTimestamp } from './rng';
 import { executeSearch, resolveScryOrSurveil } from './search';
 import { createCardObject, getAPNAPOrder, getNextLivingPlayerId } from './state';
-import { resolveTopOfStack } from './stack';
+import { resolveOptionalPaymentChoice, resolveTopOfStack } from './stack';
 import { hasKeyword } from './targeting';
 import {
   collectTriggersForEvents,
@@ -1194,6 +1194,17 @@ export function dispatchAction(
       return bumpActionCount({
         nextState: looped.nextState,
         events: [...emitted, ...looped.events],
+        errors: [],
+      });
+    }
+
+    case ActionType.ResolveOptionalPayment: {
+      const res = resolveOptionalPaymentChoice(state, action);
+      if (res.errors.length > 0) return res;
+      const looped = runPriorityLoop(res.nextState, res.nextState.activePlayerId, hooks);
+      return bumpActionCount({
+        nextState: looped.nextState,
+        events: [...res.events, ...looped.events],
         errors: [],
       });
     }

@@ -77,9 +77,10 @@ const CATEGORY_PRIORITY: Readonly<Record<AuditCheckName, number>> = {
   layers: 0,
   apnap: 1,
   sba: 2,
-  triggers: 3,
-  targets: 4,
-  format: 5,
+  'clause-contract': 3,
+  triggers: 4,
+  targets: 5,
+  format: 6,
 };
 
 export interface ParsedAutoLoopArgs {
@@ -308,6 +309,8 @@ function getRelevantEngineFilesForCheck(checkName: AuditCheckName): readonly str
       return ['src/engine/priority.ts', 'src/engine/stack.ts'];
     case 'format':
       return ['src/engine/state.ts', 'src/engine/sideboard.ts'];
+    case 'clause-contract':
+      return ['src/engine/stack.ts', 'src/engine/legalActions.ts'];
   }
 }
 
@@ -533,6 +536,7 @@ function extractRelevantCodeWindow(
     sba: /runBaselineSbaLoop|runPriorityLoop/,
     layers: /evaluateLayers|ApplyContinuousEffect|ContinuousEffect/,
     format: /createInitialGameState|validateSideboardSession/,
+    'clause-contract': /OptionalPayEnergy|resolveOptionalPaymentChoice|buildTargetSelections/,
   };
 
   const re = anchorPattern[checkName];

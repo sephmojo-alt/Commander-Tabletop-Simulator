@@ -19,18 +19,22 @@ import { createCardObject } from './state';
 import { hasAnyLegalTarget, hasKeyword } from './targeting';
 import { checkInterveningIf } from './triggers';
 import {
+  ActionType,
   CardType,
   EffectPrimitiveKind,
+  EngineErrorCode,
   EventType,
   Keyword,
   Layer,
   PendingChoiceKind,
   StackItemKind,
   Zone,
+  type Action,
   type CardObject,
   type ContinuousEffect,
   type EffectPrimitive,
   type EffectRecipient,
+  type EngineResult,
   type GameEvent,
   type GameState,
   type ObjectId,
@@ -726,6 +730,32 @@ export function executeEffectPrimitive(
       break;
     }
 
+    case EffectPrimitiveKind.OptionalPayEnergy: {
+      const ctrl = current.players[context.controllerId];
+      const available = ctrl?.energyCounters ?? 0;
+      const maxAmount =
+        effect.maxAmount !== undefined ? Math.min(available, Math.max(0, effect.maxAmount)) : available;
+      if (maxAmount > 0) {
+        const chc = allocateChoiceId(current);
+        current = {
+          ...chc.nextState,
+          pendingChoice: {
+            id: chc.id,
+            kind: PendingChoiceKind.OptionalPayment,
+            playerId: context.controllerId,
+            sourceId: context.sourceId,
+            sourceName: effect.sourceName,
+            resource: 'ENERGY',
+            minAmount: 0,
+            maxAmount,
+            targets: context.targets,
+            variableEffects: effect.variableEffects,
+          },
+        };
+      }
+      break;
+    }
+
     case EffectPrimitiveKind.SearchLibrary: {
       const pid = resolvePlayerRecipients(current, effect.recipient, context)[0] ?? context.controllerId;
       const chc = allocateChoiceId(current);
@@ -1031,4 +1061,88 @@ export function resolveTopOfStack(state: GameState): {
   emitted.push(resolvedEvt.event);
 
   return { nextState: current, events: emitted };
+}
+
+export function resolveOptionalPaymentChoice(
+  state: GameState,
+  action: Extract<Action, { type: ActionType.ResolveOptionalPayment }>,
+): EngineResult {
+  const choice = state.pendingChoice;
+  if (!choice || choice.kind !== PendingChoiceKind.OptionalPayment) {
+    return {
+      nextState: state,
+      events: [],
+      errors: [{ code: EngineErrorCode.NoPendingChoice, message: 'No optional payment choice pending' }],
+    };
+  }
+  if (choice.playerId !== action.playerId) {
+    return {
+      nextState: state,
+      events: [],
+      errors: [{ code: EngineErrorCode.NotYourPriority, message: 'Not your optional payment choice' }],
+    };
+  }
+  if (
+    !Number.isInteger(action.amount) ||
+    action.amount < choice.minAmount ||
+    action.amount > choice.maxAmount
+  ) {
+    return {
+      nextState: state,
+      events: [],
+      errors: [
+        {
+          code: EngineErrorCode.InvalidAction,
+          message: `Optional payment amount must be an integer between ${choice.minAmount} and ${choice.maxAmount}`,
+        },
+      ],
+    };
+  }
+
+  let current: GameState = { ...state, pendingChoice: null };
+  const emitted: GameEvent[] = [];
+
+  if (action.amount > 0) {
+    const player = current.players[action.playerId];
+    if (!player || player.energyCounters < action.amount) {
+      return {
+        nextState: state,
+        events: [],
+        errors: [{ code: EngineErrorCode.InvalidAction, message: 'Insufficient energy counters' }],
+      };
+    }
+    current = {
+      ...current,
+      players: {
+        ...current.players,
+        [action.playerId]: {
+          ...player,
+          energyCounters: player.energyCounters - action.amount,
+        },
+      },
+    };
+    const spentEvt = appendEvent(current, {
+      type: EventType.CounterRemoved,
+      playerId: action.playerId,
+      sourceId: choice.sourceId,
+      amount: action.amount,
+      details: { counterType: 'ENERGY' },
+    });
+    current = spentEvt.nextState;
+    emitted.push(spentEvt.event);
+
+    for (const eff of choice.variableEffects) {
+      const res = executeEffectPrimitive(current, eff, {
+        sourceId: choice.sourceId,
+        controllerId: action.playerId,
+        ownerId: action.playerId,
+        targets: choice.targets,
+        xValue: action.amount,
+      });
+      current = res.nextState;
+      emitted.push(...res.events);
+    }
+  }
+
+  return { nextState: current, events: emitted, errors: [] };
 }

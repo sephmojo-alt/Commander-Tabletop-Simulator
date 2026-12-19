@@ -412,6 +412,7 @@ export enum EffectPrimitiveKind {
   AddMana = 'ADD_MANA',
   GainEnergy = 'GAIN_ENERGY',
   PayEnergyReflexive = 'PAY_ENERGY_REFLEXIVE',
+  OptionalPayEnergy = 'OPTIONAL_PAY_ENERGY',
   SearchLibrary = 'SEARCH_LIBRARY',
   ShuffleLibrary = 'SHUFFLE_LIBRARY',
   CounterSpell = 'COUNTER_SPELL',
@@ -529,6 +530,12 @@ export type EffectPrimitive =
       readonly reflexiveName: string;
       readonly reflexiveTargetSpecs: readonly TargetSpec[];
       readonly reflexiveEffects: readonly EffectPrimitive[];
+    }
+  | {
+      readonly kind: EffectPrimitiveKind.OptionalPayEnergy;
+      readonly sourceName: string;
+      readonly maxAmount?: number;
+      readonly variableEffects: readonly EffectPrimitive[];
     }
   | {
       readonly kind: EffectPrimitiveKind.SearchLibrary;
@@ -982,6 +989,7 @@ export enum PendingChoiceKind {
   AssignCombatDamage = 'ASSIGN_COMBAT_DAMAGE',
   ScryOrSurveil = 'SCRY_OR_SURVEIL',
   ChooseLegendToKeep = 'CHOOSE_LEGEND_TO_KEEP',
+  OptionalPayment = 'OPTIONAL_PAYMENT',
 }
 
 export type PendingChoice =
@@ -1046,6 +1054,18 @@ export type PendingChoice =
       readonly playerId: PlayerId;
       readonly legendName: string;
       readonly duplicateObjectIds: readonly ObjectId[];
+    }
+  | {
+      readonly id: ChoiceId;
+      readonly kind: PendingChoiceKind.OptionalPayment;
+      readonly playerId: PlayerId;
+      readonly sourceId: ObjectId;
+      readonly sourceName: string;
+      readonly resource: 'ENERGY';
+      readonly minAmount: number;
+      readonly maxAmount: number;
+      readonly targets: readonly TargetRef[];
+      readonly variableEffects: readonly EffectPrimitive[];
     };
 
 // ============================================================================
@@ -1163,6 +1183,7 @@ export enum ActionType {
   ExecuteSearch = 'EXECUTE_SEARCH',
   ResolveScryOrSurveil = 'RESOLVE_SCRY_OR_SURVEIL',
   ChooseLegendToKeep = 'CHOOSE_LEGEND_TO_KEEP',
+  ResolveOptionalPayment = 'RESOLVE_OPTIONAL_PAYMENT',
   SetAutoPass = 'SET_AUTO_PASS',
   Concede = 'CONCEDE',
   SandboxOverride = 'SANDBOX_OVERRIDE',
@@ -1288,6 +1309,11 @@ export type Action =
       readonly type: ActionType.ChooseLegendToKeep;
       readonly playerId: PlayerId;
       readonly keepObjectId: ObjectId;
+    }
+  | {
+      readonly type: ActionType.ResolveOptionalPayment;
+      readonly playerId: PlayerId;
+      readonly amount: number;
     }
   | {
       readonly type: ActionType.SetAutoPass;

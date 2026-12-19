@@ -408,7 +408,8 @@ export function createBloodMoon(): CardCharacteristics {
 
 /**
  * Galvanic Discharge ({R}, Instant — MH3):
- * Choose target creature. You get {E}{E}{E}, then deal 3 damage to that permanent.
+ * Choose target creature or planeswalker. You get {E}{E}{E}, then you may pay any amount of {E}.
+ * Galvanic Discharge deals that much damage to that permanent.
  */
 export function createGalvanicDischarge(): CardCharacteristics {
   return {
@@ -426,7 +427,7 @@ export function createGalvanicDischarge(): CardCharacteristics {
       {
         id: 'galvanic_discharge_spell',
         kind: AbilityKind.Spell,
-        text: 'Choose target creature or planeswalker. You get {E}{E}{E}, then deal 3 damage to that permanent.',
+        text: 'Choose target creature or planeswalker. You get {E}{E}{E}, then you may pay any amount of {E}. Galvanic Discharge deals that much damage to that permanent.',
         targetSpecs: [
           {
             id: 'galvanic_target',
@@ -441,7 +442,18 @@ export function createGalvanicDischarge(): CardCharacteristics {
         ],
         effects: [
           { kind: EffectPrimitiveKind.GainEnergy, recipient: { kind: 'CONTROLLER' }, amount: 3 },
-          { kind: EffectPrimitiveKind.DealDamage, recipient: { kind: 'TARGET', targetIndex: 0 }, amount: 3 },
+          {
+            kind: EffectPrimitiveKind.OptionalPayEnergy,
+            sourceName: 'Galvanic Discharge',
+            variableEffects: [
+              {
+                kind: EffectPrimitiveKind.DealDamage,
+                recipient: { kind: 'TARGET', targetIndex: 0 },
+                amount: 0,
+                useXValue: true,
+              },
+            ],
+          },
         ],
       },
     ],

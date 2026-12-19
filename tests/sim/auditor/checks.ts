@@ -42,7 +42,14 @@ import type { LedgerEntry, RulesAuditLedger } from './ledger';
 import { auditOracleTriggers } from './oracleTriggerCheck';
 import { auditWithRulesOracle } from './rulesOracle';
 
-export type AuditCheckName = 'triggers' | 'targets' | 'apnap' | 'sba' | 'layers' | 'format';
+export type AuditCheckName =
+  | 'triggers'
+  | 'targets'
+  | 'apnap'
+  | 'sba'
+  | 'layers'
+  | 'format'
+  | 'clause-contract';
 export type AuditCheckSelection = 'all' | AuditCheckName | readonly AuditCheckName[];
 export type AuditFormatMode = 'commander' | '60card' | 'standard' | 'modern' | 'pioneer' | 'legacy';
 
@@ -53,6 +60,7 @@ const ALL_AUDIT_CHECKS: readonly AuditCheckName[] = [
   'sba',
   'layers',
   'format',
+  'clause-contract',
 ];
 
 export function parseAuditCheckSelection(raw: string): AuditCheckSelection {
@@ -992,10 +1000,11 @@ export function runAuditChecks(
     );
   }
 
-  if (selected === 'all') {
+  if (selected === 'all' || shouldRun('clause-contract')) {
     const oracleRes = auditWithRulesOracle(context.ledger, context.seed);
     const seen = new Set(all.map((v) => `${v.checkName}::${v.seq}::${v.summary}`));
     for (const ov of oracleRes.violations) {
+      if (selected !== 'all' && ov.checkName !== 'clause-contract') continue;
       const key = `${ov.checkName}::${ov.seq}::${ov.summary}`;
       if (!seen.has(key)) {
         seen.add(key);
