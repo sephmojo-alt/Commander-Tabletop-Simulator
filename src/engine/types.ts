@@ -402,6 +402,7 @@ export enum EffectPrimitiveKind {
   Destroy = 'DESTROY',
   Exile = 'EXILE',
   ReturnToHand = 'RETURN_TO_HAND',
+  ChooseAndReturnToHand = 'CHOOSE_AND_RETURN_TO_HAND',
   PutOntoBattlefield = 'PUT_ONTO_BATTLEFIELD',
   MoveZone = 'MOVE_ZONE',
   Tap = 'TAP',
@@ -495,6 +496,11 @@ export type EffectPrimitive =
       readonly recipient: EffectRecipient;
       readonly tapped?: boolean;
       readonly underControllerOfSource?: boolean;
+    }
+  | {
+      readonly kind: EffectPrimitiveKind.ChooseAndReturnToHand;
+      readonly sourceName: string;
+      readonly filter: ObjectFilter;
     }
   | {
       readonly kind: EffectPrimitiveKind.MoveZone;
@@ -990,6 +996,7 @@ export enum PendingChoiceKind {
   ScryOrSurveil = 'SCRY_OR_SURVEIL',
   ChooseLegendToKeep = 'CHOOSE_LEGEND_TO_KEEP',
   OptionalPayment = 'OPTIONAL_PAYMENT',
+  ChoosePermanentToBounce = 'CHOOSE_PERMANENT_TO_BOUNCE',
 }
 
 export type PendingChoice =
@@ -1066,6 +1073,14 @@ export type PendingChoice =
       readonly maxAmount: number;
       readonly targets: readonly TargetRef[];
       readonly variableEffects: readonly EffectPrimitive[];
+    }
+  | {
+      readonly id: ChoiceId;
+      readonly kind: PendingChoiceKind.ChoosePermanentToBounce;
+      readonly playerId: PlayerId;
+      readonly sourceId: ObjectId;
+      readonly sourceName: string;
+      readonly candidateObjectIds: readonly ObjectId[];
     };
 
 // ============================================================================
@@ -1184,6 +1199,7 @@ export enum ActionType {
   ResolveScryOrSurveil = 'RESOLVE_SCRY_OR_SURVEIL',
   ChooseLegendToKeep = 'CHOOSE_LEGEND_TO_KEEP',
   ResolveOptionalPayment = 'RESOLVE_OPTIONAL_PAYMENT',
+  ChoosePermanentToBounce = 'CHOOSE_PERMANENT_TO_BOUNCE',
   SetAutoPass = 'SET_AUTO_PASS',
   Concede = 'CONCEDE',
   SandboxOverride = 'SANDBOX_OVERRIDE',
@@ -1314,6 +1330,11 @@ export type Action =
       readonly type: ActionType.ResolveOptionalPayment;
       readonly playerId: PlayerId;
       readonly amount: number;
+    }
+  | {
+      readonly type: ActionType.ChoosePermanentToBounce;
+      readonly playerId: PlayerId;
+      readonly objectId: ObjectId;
     }
   | {
       readonly type: ActionType.SetAutoPass;

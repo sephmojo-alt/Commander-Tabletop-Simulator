@@ -38,6 +38,8 @@ export interface ParsedCardClauses {
   readonly hasOptionalPayment: boolean;
   readonly grantsEnergy: boolean;
   readonly dealsVariableDamage: boolean;
+  readonly expectsLifeGain: boolean;
+  readonly expectsBounceOwnPermanent: boolean;
   readonly requiresOptionalOrPaymentPrompt: boolean;
   readonly expectsEnergyGain: boolean;
   readonly expectsTokenCreation: boolean;
@@ -79,6 +81,11 @@ export function parseCardClauses(cardDefId: string, oracleText: string): ParsedC
     hasOptionalPayment: /\byou may pay\b|\bpay any amount\b/i.test(lower),
     grantsEnergy: /\byou get\s+(?:\{e\})+/i.test(lower),
     dealsVariableDamage: /\bdeals?\s+(?:that much|x)\s+damage\b/i.test(lower),
+    expectsLifeGain: /\byou\s+gain\s+(?:\d+|a|an|one|two|three)\s+life\b/i.test(lower),
+    expectsBounceOwnPermanent:
+      /\breturn\s+(?:a|another|an)\s+(?:land|creature|artifact|enchantment|permanent)\s+you\s+control\s+to\s+its\s+owner'?s\s+hand\b/i.test(
+        lower,
+      ),
     requiresOptionalOrPaymentPrompt: /\byou may pay\b|\bpay any amount\b|\bchoose one\b/i.test(lower),
     expectsEnergyGain: /\byou get\s+(?:\{e\})+/i.test(lower),
     expectsTokenCreation: /\bcreate\s+(?:a|an|two|three|\d+)\b[^.]*\btoken/i.test(lower),
@@ -298,16 +305,28 @@ export function evaluateStep(
     const isInstantOrSorcery = eff
       ? eff.cardTypes.includes(CardType.Instant) || eff.cardTypes.includes(CardType.Sorcery)
       : true;
-    const oracleText = String(entry.payload.oracleText ?? eff?.oracleText ?? '');
+    const isTrigger =
+      String(entry.payload.kind ?? '').includes('TRIGGER') ||
+      Boolean(entry.event?.details?.triggerId) ||
+      entry.payload.stackItemKind === 'TRIGGERED_ABILITY';
+    const explicitOracle =
+      typeof entry.payload.oracleText === 'string' ? entry.payload.oracleText : undefined;
+    const matchedAbText =
+      typeof entry.payload.abilityId === 'string' && eff
+        ? eff.abilities.find((a) => a.id === entry.payload.abilityId)?.text
+        : undefined;
+    const oracleText = explicitOracle ?? matchedAbText ?? (isInstantOrSorcery ? (eff?.oracleText ?? '') : '');
     const sourceName = String(entry.payload.sourceName ?? entry.payload.name ?? eff?.name ?? 'Spell');
-    if (oracleText && isInstantOrSorcery) {
+    if (oracleText) {
       const clauses = parseCardClauses(sourceName, oracleText);
-      const isTrigger = String(entry.payload.kind ?? '').includes('TRIGGER');
       const controllerId = String(entry.payload.controllerId ?? entry.event?.playerId ?? state.activePlayerId);
       const controllerEnergy = state.players[controllerId]?.energyCounters ?? 0;
+      let lifeDelta = 0;
       let energyDelta = 0;
+      let zoneChanges = 0;
       let sawEnergyGain = false;
       let promptedForPayment = state.pendingChoice?.kind === PendingChoiceKind.OptionalPayment;
+      let promptedForBounce = state.pendingChoice?.kind === PendingChoiceKind.ChoosePermanentToBounce;
       let sawEnergyPayOrChoice = state.pendingChoice !== null;
       let damageDealt = 0;
       let sawDamage = false;
@@ -319,6 +338,17 @@ export function evaluateStep(
         if (rel.event?.type === EventType.StackItemFizzled) {
           fizzled = true;
           return;
+        }
+        if (rel.event?.type === EventType.LifeChanged) {
+          lifeDelta += rel.event.amount ?? 0;
+        }
+        if (
+          rel.event?.type === EventType.ZoneChanged &&
+          rel.event.fromZone === Zone.Battlefield &&
+          rel.event.toZone === Zone.Hand
+        ) {
+          zoneChanges += 1;
+          promptedForBounce = true;
         }
         if (rel.event?.type === EventType.CounterAdded && rel.event.details?.counterType === 'ENERGY') {
           sawEnergyGain = true;
@@ -354,7 +384,37 @@ export function evaluateStep(
         if (fizzled) break;
       }
 
-      if (!fizzled && !isTrigger) {
+      if (!fizzled && (!isTrigger || explicitOracle !== undefined || matchedAbText !== undefined)) {
+        if (clauses.expectsLifeGain && lifeDelta <= 0) {
+          oracle.violations.push({
+            category: 'contract',
+            checkName: 'clause-contract',
+            cardNameOrRule: `${sourceName} (Missing Life Gain)`,
+            oracleClause: oracleText.slice(0, 120),
+            summary: `${sourceName} resolved without expected life gain`,
+            seed,
+            seq: entry.seq,
+            turn: entry.turn,
+            step: entry.step,
+            expected: 'lifeDelta > 0',
+            actual: `lifeDelta=${lifeDelta}, energyDelta=${energyDelta}`,
+          });
+        }
+        if (clauses.expectsBounceOwnPermanent && !promptedForBounce) {
+          oracle.violations.push({
+            category: 'contract',
+            checkName: 'clause-contract',
+            cardNameOrRule: `${sourceName} (Missing Bounce Choice/Return)`,
+            oracleClause: oracleText.slice(0, 120),
+            summary: `${sourceName} resolved without returning a controlled permanent or prompting ChoosePermanentToBounce`,
+            seed,
+            seq: entry.seq,
+            turn: entry.turn,
+            step: entry.step,
+            expected: 'ZoneChanged(Battlefield->Hand) or PendingChoice(CHOOSE_PERMANENT_TO_BOUNCE)',
+            actual: `zoneChanges=${zoneChanges}, pendingChoice=${state.pendingChoice?.kind ?? 'none'}`,
+          });
+        }
         if (clauses.expectsEnergyGain && !sawEnergyGain) {
           oracle.violations.push({
             category: 'resolution',

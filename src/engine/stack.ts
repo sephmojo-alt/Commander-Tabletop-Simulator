@@ -477,6 +477,36 @@ export function executeEffectPrimitive(
       break;
     }
 
+    case EffectPrimitiveKind.ChooseAndReturnToHand: {
+      const candidates: ObjectId[] = [];
+      for (const id of current.battlefield) {
+        const obj = current.objects[id];
+        if (!obj || obj.phasedOut) continue;
+        if (matchesObjectFilter(current, obj, effect.filter, context.controllerId, context.sourceId)) {
+          candidates.push(id);
+        }
+      }
+      if (candidates.length === 1) {
+        const moved = moveObjectToZone(current, candidates[0]!, Zone.Hand);
+        current = moved.nextState;
+        emitted.push(...moved.events);
+      } else if (candidates.length > 1) {
+        const chc = allocateChoiceId(current);
+        current = {
+          ...chc.nextState,
+          pendingChoice: {
+            id: chc.id,
+            kind: PendingChoiceKind.ChoosePermanentToBounce,
+            playerId: context.controllerId,
+            sourceId: context.sourceId,
+            sourceName: effect.sourceName,
+            candidateObjectIds: candidates,
+          },
+        };
+      }
+      break;
+    }
+
     case EffectPrimitiveKind.PutOntoBattlefield: {
       for (const id of resolveObjectRecipients(current, effect.recipient, context)) {
         const obj = current.objects[id];
@@ -1145,4 +1175,37 @@ export function resolveOptionalPaymentChoice(
   }
 
   return { nextState: current, events: emitted, errors: [] };
+}
+
+export function resolveChoosePermanentToBounce(
+  state: GameState,
+  action: Extract<Action, { type: ActionType.ChoosePermanentToBounce }>,
+): EngineResult {
+  const choice = state.pendingChoice;
+  if (!choice || choice.kind !== PendingChoiceKind.ChoosePermanentToBounce) {
+    return {
+      nextState: state,
+      events: [],
+      errors: [{ code: EngineErrorCode.NoPendingChoice, message: 'No bounce choice pending' }],
+    };
+  }
+  if (choice.playerId !== action.playerId) {
+    return {
+      nextState: state,
+      events: [],
+      errors: [{ code: EngineErrorCode.NotYourPriority, message: 'Not your bounce choice' }],
+    };
+  }
+  if (!choice.candidateObjectIds.includes(action.objectId) || !state.objects[action.objectId]) {
+    return {
+      nextState: state,
+      events: [],
+      errors: [{ code: EngineErrorCode.IllegalTarget, message: 'Chosen permanent is not a legal bounce candidate' }],
+    };
+  }
+
+  let current: GameState = { ...state, pendingChoice: null };
+  const moved = moveObjectToZone(current, action.objectId, Zone.Hand);
+  current = moved.nextState;
+  return { nextState: current, events: moved.events, errors: [] };
 }

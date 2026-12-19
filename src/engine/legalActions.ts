@@ -359,6 +359,24 @@ function enumeratePendingChoiceActions(
       }
       return actions;
     }
+
+    case PendingChoiceKind.ChoosePermanentToBounce: {
+      return choice.candidateObjectIds
+        .filter((id) => state.objects[id]?.zone === Zone.Battlefield)
+        .map((id) => {
+          const obj = state.objects[id]!;
+          const name = (obj.computed?.effective ?? obj.base).name;
+          return {
+            action: {
+              type: ActionType.ChoosePermanentToBounce,
+              playerId,
+              objectId: id,
+            },
+            label: `${choice.sourceName}: Return ${name}${obj.tapped ? ' (Tapped)' : ''} to hand`,
+            category: 'CHOICE' as const,
+          };
+        });
+    }
   }
 }
 

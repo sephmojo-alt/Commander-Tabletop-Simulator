@@ -303,7 +303,12 @@ export function moveObjectToZone(
     isToken: oldObj.isToken,
     isEmblem: oldObj.isEmblem,
     isCommander: oldObj.isCommander,
-    tapped: finalDestination === Zone.Battlefield ? (options?.tapped ?? false) : false,
+    tapped:
+      finalDestination === Zone.Battlefield
+        ? (options?.tapped ??
+          (/\benters\s+tapped\b/i.test(oldObj.base.oracleText) &&
+            !/\bunless\b/i.test(oldObj.base.oracleText)))
+        : false,
     flipped: false,
     faceDown: options?.faceDown ?? false,
     phasedOut: false,

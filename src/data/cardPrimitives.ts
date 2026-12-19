@@ -10,12 +10,14 @@ import {
   AbilityKind,
   CardType,
   Color,
+  CostComponentKind,
   CounterType,
   EffectDuration,
   EffectPrimitiveKind,
   EventType,
   Keyword,
   Layer,
+  ManaType,
   ReplacementActionKind,
   ReplacementKind,
   Supertype,
@@ -455,6 +457,62 @@ export function createGalvanicDischarge(): CardCharacteristics {
             ],
           },
         ],
+      },
+    ],
+    keywords: [],
+    power: null,
+    toughness: null,
+    loyalty: null,
+    defense: null,
+  };
+}
+
+/**
+ * Simic Growth Chamber (Land — Ravnica):
+ * This land enters tapped.
+ * When this land enters, return a land you control to its owner's hand.
+ * {T}: Add {G}{U}.
+ */
+export function createSimicGrowthChamber(): CardCharacteristics {
+  return {
+    name: 'Simic Growth Chamber',
+    manaCost: null,
+    manaValue: 0,
+    colors: [],
+    colorIdentity: [Color.Green, Color.Blue],
+    supertypes: [],
+    cardTypes: [CardType.Land],
+    subtypes: [],
+    oracleText:
+      "This land enters tapped.\nWhen this land enters, return a land you control to its owner's hand.\n{T}: Add {G}{U}.",
+    abilities: [
+      {
+        id: 'sgc_etb_bounce',
+        kind: AbilityKind.Triggered,
+        text: "When this land enters, return a land you control to its owner's hand.",
+        condition: {
+          eventType: EventType.EntersBattlefield,
+          triggerOnSelfOnly: true,
+        },
+        targetSpecs: [],
+        effects: [
+          {
+            kind: EffectPrimitiveKind.ChooseAndReturnToHand,
+            sourceName: 'Simic Growth Chamber',
+            filter: {
+              zones: [Zone.Battlefield],
+              cardTypes: [CardType.Land],
+              controllerRelation: 'SELF',
+            },
+          },
+        ],
+      },
+      {
+        id: 'sgc_mana',
+        kind: AbilityKind.Mana,
+        text: '{T}: Add {G}{U}.',
+        costs: [{ kind: CostComponentKind.TapSource }],
+        produces: { [ManaType.Green]: 1, [ManaType.Blue]: 1 },
       },
     ],
     keywords: [],
