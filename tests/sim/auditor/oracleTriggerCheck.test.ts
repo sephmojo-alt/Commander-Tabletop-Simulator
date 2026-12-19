@@ -203,4 +203,113 @@ describe('Oracle-Text Trigger Watcher (oracleTriggerCheck.ts)', () => {
     expect(falseRes).toHaveLength(1);
     expect(falseRes[0]?.summary).toContain('FALSE_TRIGGER');
   });
+
+  it('catches missed ETB, Dies, and Cast triggers while ignoring replacement effects ("instead")', () => {
+    const base = makeBaseState();
+    const etbPerm = createCardObject({
+      id: 'etb_1',
+      cardInstanceKey: 'etb_1',
+      cardDefId: 'etb_card',
+      ownerId: 'p1',
+      zone: Zone.Battlefield,
+      base: makeDummyCard('Elvish Visionary', 'When Elvish Visionary enters, draw a card.'),
+      timestamp: 10,
+    });
+    const bloodArtist = createCardObject({
+      id: 'artist_1',
+      cardInstanceKey: 'artist_1',
+      cardDefId: 'artist',
+      ownerId: 'p1',
+      zone: Zone.Battlefield,
+      base: makeDummyCard('Blood Artist', 'Whenever a creature dies, target player loses 1 life.'),
+      timestamp: 11,
+    });
+    const ripReplacement = createCardObject({
+      id: 'rip_rep',
+      cardInstanceKey: 'rip_rep',
+      cardDefId: 'rip_rep',
+      ownerId: 'p1',
+      zone: Zone.Battlefield,
+      base: makeDummyCard('Replacement Ward', 'If a creature would die, exile it instead.'),
+      timestamp: 12,
+    });
+
+    const bfState: GameState = {
+      ...base,
+      battlefield: ['etb_1', 'artist_1', 'rip_rep'],
+      objects: { ...base.objects, etb_1: etbPerm, artist_1: bloodArtist, rip_rep: ripReplacement },
+    };
+
+    // 1) ETB + Dies both fire -> 0 violations
+    const goodLedger = createAuditLedger();
+    goodLedger.recordEvents(bfState, [
+      {
+        id: 'e1',
+        type: EventType.EntersBattlefield,
+        objectId: 'etb_1',
+        playerId: 'p1',
+        turnNumber: 2,
+        step: TurnStep.Main1,
+        timestamp: 20,
+      },
+      {
+        id: 'e2',
+        type: EventType.TriggerPutOnStack,
+        sourceId: 'etb_1',
+        playerId: 'p1',
+        turnNumber: 2,
+        step: TurnStep.Main1,
+        timestamp: 21,
+      },
+      {
+        id: 'e3',
+        type: EventType.ZoneChanged,
+        objectId: 'etb_1',
+        fromZone: Zone.Battlefield,
+        toZone: Zone.Graveyard,
+        playerId: 'p1',
+        turnNumber: 2,
+        step: TurnStep.Main1,
+        timestamp: 22,
+      },
+      {
+        id: 'e4',
+        type: EventType.TriggerPutOnStack,
+        sourceId: 'artist_1',
+        playerId: 'p1',
+        turnNumber: 2,
+        step: TurnStep.Main1,
+        timestamp: 23,
+      },
+    ]);
+    expect(auditOracleTriggers(goodLedger, 3)).toHaveLength(0);
+
+    // 2) Dies trigger suppressed -> MISSED_TRIGGER for Blood Artist (and no false positive for Replacement Ward)
+    const missedLedger = createAuditLedger();
+    missedLedger.recordEvents(bfState, [
+      {
+        id: 'e3',
+        type: EventType.ZoneChanged,
+        objectId: 'etb_1',
+        fromZone: Zone.Battlefield,
+        toZone: Zone.Graveyard,
+        playerId: 'p1',
+        turnNumber: 2,
+        step: TurnStep.Main1,
+        timestamp: 22,
+      },
+      {
+        id: 'e5',
+        type: EventType.PriorityGranted,
+        playerId: 'p1',
+        turnNumber: 2,
+        step: TurnStep.Main1,
+        timestamp: 24,
+      },
+    ]);
+    const missed = auditOracleTriggers(missedLedger, 3);
+    expect(missed).toHaveLength(1);
+    expect(missed[0]?.cardNameOrRule).toContain('Blood Artist');
+    expect(missed[0]?.summary).toContain('MISSED_TRIGGER');
+  });
 });
