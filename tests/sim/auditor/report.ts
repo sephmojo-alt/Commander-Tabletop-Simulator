@@ -105,7 +105,9 @@ function compactValue(val: unknown): string {
 
 export function formatPhoneReadableReport(summary: AuditBatchSummary): string {
   const lines: string[] = [];
-  lines.push(`=== RULES AUDITOR REPORT (${summary.format} | check=${summary.check}) ===`);
+  lines.push(
+    `=== RULES AUDITOR REPORT (${summary.format} | check=${Array.isArray(summary.check) ? summary.check.join(',') : summary.check}) ===`,
+  );
   lines.push(
     `Games: ${summary.gamesRun} | Clean: ${summary.cleanGames} | Flagged: ${summary.gamesWithViolations} | Unique Bugs: ${summary.grouped.length} (${summary.totalViolations} total)`,
   );

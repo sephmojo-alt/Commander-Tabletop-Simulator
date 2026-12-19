@@ -1,0 +1,585 @@
+/**
+ * Commander Tabletop Simulator — Event-Sourced Audit -> Autofix -> Verify Loop
+ *
+ * Wraps the standalone Event-Sourced Rules Auditor (`cli.ts`) and local Ollama
+ * self-healing loop (`autofix.ts` patch sanitizer + escalation logger) into one
+ * automated command:
+ *
+ *   npm run audit:auto -- --format=commander --games=25 --check=all --push
+ */
+
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  DEFAULT_OLLAMA_MODEL,
+  HARD_MAX_RETRIES,
+  formatEscalationRow,
+  parseOllamaPatches,
+  type EscalationEntry,
+} from '../autofix';
+import type { SimBotMode } from '../runner';
+import { loadCardContracts, type CardContractsCache } from './cardContracts';
+import {
+  formatAuditCheckSelection,
+  parseAuditCheckSelection,
+  type AuditCheckName,
+  type AuditCheckSelection,
+  type AuditFormatMode,
+} from './checks';
+import {
+  runAuditedGame,
+  runAuditorBatch,
+  type AuditedGameResult,
+  type ParsedAuditorCliArgs,
+} from './cli';
+import type { AuditBatchSummary, GroupedAuditViolation } from './report';
+
+export const DEFAULT_GENERATE_OLLAMA_URL = 'http://127.0.0.1:11434/api/generate';
+
+export interface ParsedAutoLoopArgs {
+  readonly format: AuditFormatMode;
+  readonly games: number;
+  readonly maxTurns: number;
+  readonly check: AuditCheckSelection;
+  readonly push: boolean;
+  readonly bot: SimBotMode;
+  readonly seed?: number;
+  readonly failureOutputDir: string;
+  readonly regressionsDir: string;
+  readonly escalationsFile: string;
+}
+
+export interface AutoLoopDeps {
+  readonly execGit: (args: readonly string[]) => {
+    readonly ok: boolean;
+    readonly stdout: string;
+    readonly stderr: string;
+  };
+  readonly callOllamaGenerate: (
+    prompt: string,
+    model: string,
+    ollamaUrl: string,
+  ) => Promise<string>;
+  readonly runBatch: (args: ParsedAuditorCliArgs) => AuditBatchSummary;
+  readonly runSingleAudit: (params: {
+    readonly format: AuditFormatMode;
+    readonly seed: number;
+    readonly maxTurns: number;
+    readonly check: AuditCheckSelection;
+    readonly bot: SimBotMode;
+    readonly contracts: CardContractsCache;
+    readonly reportOnly: boolean;
+    readonly failureOutputDir: string;
+  }) => AuditedGameResult;
+  readonly runVitest: () => { readonly ok: boolean; readonly output: string };
+  readonly readFile: (filePath: string) => string;
+  readonly writeFile: (filePath: string, content: string) => void;
+  readonly fileExists: (filePath: string) => boolean;
+  readonly moveFile: (fromPath: string, toPath: string) => void;
+  readonly appendEscalation: (entry: EscalationEntry) => void;
+  readonly log: (line: string) => void;
+}
+
+export interface UniqueBugFixOutcome {
+  readonly signature: string;
+  readonly slug: string;
+  readonly branchName: string;
+  readonly sampleSeed: number;
+  readonly duplicateCount: number;
+  readonly fixed: boolean;
+  readonly attempts: number;
+  readonly committedHash?: string;
+  readonly movedToRegressionPath?: string;
+  readonly escalated: boolean;
+  readonly error?: string;
+}
+
+export interface AutoLoopSummary {
+  readonly format: AuditFormatMode;
+  readonly check: AuditCheckSelection;
+  readonly gamesRun: number;
+  readonly cleanGames: number;
+  readonly uniqueBugsFound: number;
+  readonly totalViolations: number;
+  readonly autoFixed: number;
+  readonly escalated: number;
+  readonly outcomes: readonly UniqueBugFixOutcome[];
+}
+
+export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArgs {
+  let format: AuditFormatMode = 'commander';
+  let games = 25;
+  let maxTurns = 120;
+  let check: AuditCheckSelection = 'all';
+  let push = false;
+  let bot: SimBotMode = 'heuristic';
+  let seed: number | undefined;
+  let failureOutputDir = path.join('tests', 'sim', 'failures');
+  let regressionsDir = path.join('tests', 'sim', 'regressions');
+  let escalationsFile = 'ESCALATIONS.md';
+
+  for (const arg of argv) {
+    if (arg === '--push') {
+      push = true;
+    } else if (arg.startsWith('--format=')) {
+      const val = arg.slice('--format='.length);
+      if (val === 'commander' || val === '60card') format = val;
+    } else if (arg.startsWith('--games=')) {
+      const n = Number.parseInt(arg.slice('--games='.length), 10);
+      if (Number.isInteger(n) && n > 0) games = n;
+    } else if (arg.startsWith('--max-turns=')) {
+      const n = Number.parseInt(arg.slice('--max-turns='.length), 10);
+      if (Number.isInteger(n) && n > 0) maxTurns = n;
+    } else if (arg.startsWith('--seed=')) {
+      const n = Number.parseInt(arg.slice('--seed='.length), 10);
+      if (Number.isInteger(n)) seed = n;
+    } else if (arg.startsWith('--check=')) {
+      check = parseAuditCheckSelection(arg.slice('--check='.length));
+    } else if (arg.startsWith('--bot=')) {
+      const val = arg.slice('--bot='.length);
+      if (val === 'heuristic' || val === 'fuzz' || val === 'mixed') bot = val;
+    } else if (arg.startsWith('--failures-dir=')) {
+      failureOutputDir = arg.slice('--failures-dir='.length);
+    } else if (arg.startsWith('--regressions-dir=')) {
+      regressionsDir = arg.slice('--regressions-dir='.length);
+    } else if (arg.startsWith('--escalations-file=')) {
+      escalationsFile = arg.slice('--escalations-file='.length);
+    }
+  }
+
+  return {
+    format,
+    games,
+    maxTurns,
+    check,
+    push,
+    bot,
+    ...(seed !== undefined ? { seed } : {}),
+    failureOutputDir,
+    regressionsDir,
+    escalationsFile,
+  };
+}
+
+/**
+ * Deterministic short git-safe branch slug for a unique audit signature.
+ */
+export function slugifyAuditSignature(signature: string): string {
+  // Simple FNV-1a 32-bit hash for collision resistance
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < signature.length; i += 1) {
+    hash ^= signature.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  const shortHash = hash.toString(16).padStart(8, '0').slice(0, 6);
+
+  const prefix = signature
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 28)
+    .replace(/-+$/, '');
+
+  return `${prefix || 'bug'}-${shortHash}`;
+}
+
+function getRelevantEngineFilesForCheck(checkName: AuditCheckName): readonly string[] {
+  switch (checkName) {
+    case 'triggers':
+      return ['src/engine/triggers.ts', 'src/engine/priority.ts'];
+    case 'targets':
+      return ['src/engine/targeting.ts', 'src/engine/legalActions.ts'];
+    case 'apnap':
+      return ['src/engine/triggers.ts', 'src/engine/state.ts'];
+    case 'sba':
+      return ['src/engine/priority.ts', 'src/engine/turn.ts'];
+    case 'layers':
+      return ['src/engine/priority.ts', 'src/engine/stack.ts'];
+    case 'format':
+      return ['src/engine/state.ts', 'src/engine/sideboard.ts'];
+  }
+}
+
+function defaultExecGit(args: readonly string[]) {
+  const res = spawnSync('git', [...args], { encoding: 'utf8' });
+  return {
+    ok: res.status === 0,
+    stdout: (res.stdout ?? '').trim(),
+    stderr: (res.stderr ?? '').trim(),
+  };
+}
+
+async function defaultCallOllamaGenerate(
+  prompt: string,
+  model: string,
+  ollamaUrl: string,
+): Promise<string> {
+  const response = await fetch(ollamaUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model,
+      stream: false,
+      format: 'json',
+      options: { temperature: 0 },
+      system:
+        'You are a strict TypeScript MTG rules engine debugger. Respond ONLY with valid JSON: {"patches":[{"filePath":"src/engine/<file>.ts","content":"<full updated file>"}]}. Never modify files outside src/engine/.',
+      prompt,
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`Ollama HTTP ${response.status}: ${await response.text()}`);
+  }
+  const json = (await response.json()) as { readonly response?: string };
+  return json.response ?? '';
+}
+
+function defaultRunVitest() {
+  const cmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+  const res = spawnSync(cmd, ['vitest', 'run'], { encoding: 'utf8' });
+  return {
+    ok: res.status === 0,
+    output: `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim(),
+  };
+}
+
+function createDefaultDeps(escalationsFile: string): AutoLoopDeps {
+  return {
+    execGit: defaultExecGit,
+    callOllamaGenerate: defaultCallOllamaGenerate,
+    runBatch: runAuditorBatch,
+    runSingleAudit: runAuditedGame,
+    runVitest: defaultRunVitest,
+    readFile: (p) => fs.readFileSync(p, 'utf8'),
+    writeFile: (p, content) => {
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, content, 'utf8');
+    },
+    fileExists: (p) => fs.existsSync(p),
+    moveFile: (fromPath, toPath) => {
+      fs.mkdirSync(path.dirname(toPath), { recursive: true });
+      fs.renameSync(fromPath, toPath);
+    },
+    appendEscalation: (entry) => {
+      const row = formatEscalationRow(entry);
+      const current = fs.existsSync(escalationsFile)
+        ? fs.readFileSync(escalationsFile, 'utf8')
+        : '# Commander Tabletop Simulator — Escalations Queue\n\n| Date (UTC) | ID / Seed | Branch | Category | Failure Summary | Artifact / Failure Dump | Status |\n| :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n';
+      const cleaned = current.replace(
+        /\|\s*—\s*\|\s*—\s*\|\s*—\s*\|\s*—\s*\|\s*\*\(Queue empty[^)]*\)\*\s*\|\s*—\s*\|\s*—\s*\|\r?\n?/g,
+        '',
+      );
+      fs.writeFileSync(escalationsFile, `${cleaned.trimEnd()}\n${row}\n`, 'utf8');
+    },
+    log: (line) => console.log(line),
+  };
+}
+
+function buildAuditFixPrompt(
+  bug: GroupedAuditViolation,
+  attempt: number,
+  previousFeedback: string,
+  sourceContext: string,
+): string {
+  return [
+    `Event-Sourced Rules Auditor Autofix Attempt ${attempt}/${HARD_MAX_RETRIES}`,
+    `Signature: ${bug.signature}`,
+    `Sample Seed: ${bug.sampleSeed} | Ledger seq=${bug.sampleSeq} | Turn ${bug.sampleTurn} / ${bug.sampleStep}`,
+    `Expected contract value: ${JSON.stringify(bug.expected)}`,
+    `Actual engine value: ${JSON.stringify(bug.actual)}`,
+    previousFeedback ? `Previous attempt feedback:\n${previousFeedback}` : '',
+    `Relevant src/engine files:\n${sourceContext}`,
+    `Return ONLY valid JSON: {"patches":[{"filePath":"src/engine/<file>.ts","content":"<full updated content>"}]}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+export function formatAutoLoopSummaryTable(summary: AutoLoopSummary): string {
+  const lines: string[] = [];
+  lines.push(
+    `=== AUDIT AUTO-LOOP SUMMARY (${summary.format} | check=${formatAuditCheckSelection(summary.check)}) ===`,
+  );
+  lines.push('Metric            | Value');
+  lines.push('------------------|------');
+  lines.push(`Games Run         | ${summary.gamesRun}`);
+  lines.push(`Clean Games       | ${summary.cleanGames}`);
+  lines.push(`Unique Bugs Found | ${summary.uniqueBugsFound} (${summary.totalViolations} total)`);
+  lines.push(`Auto-Fixed        | ${summary.autoFixed}`);
+  lines.push(`Escalated         | ${summary.escalated}`);
+
+  if (summary.outcomes.length > 0) {
+    lines.push('------------------------------------------------------------');
+    for (const o of summary.outcomes) {
+      const status = o.fixed ? 'FIXED' : 'ESCALATED';
+      lines.push(
+        `[${status}] seed=${o.sampleSeed} (${o.duplicateCount}x) tries=${o.attempts} branch=${o.branchName} :: ${o.signature}`,
+      );
+    }
+  }
+  return lines.join('\n');
+}
+
+export async function runAuditAutoLoop(
+  args: ParsedAutoLoopArgs,
+  options?: {
+    readonly model?: string;
+    readonly maxRetries?: number;
+    readonly ollamaUrl?: string;
+  },
+  depOverrides?: Partial<AutoLoopDeps>,
+): Promise<AutoLoopSummary> {
+  const deps: AutoLoopDeps = {
+    ...createDefaultDeps(args.escalationsFile),
+    ...depOverrides,
+  };
+  const model = options?.model ?? DEFAULT_OLLAMA_MODEL;
+  const ollamaUrl =
+    options?.ollamaUrl ?? process.env.OLLAMA_GENERATE_URL ?? DEFAULT_GENERATE_OLLAMA_URL;
+  const maxRetries = Math.max(
+    1,
+    Math.min(options?.maxRetries ?? HARD_MAX_RETRIES, HARD_MAX_RETRIES),
+  );
+
+  deps.log(
+    `[AUDIT:AUTO] Running ${args.seed !== undefined ? `seed=${args.seed}` : `${args.games} game(s)`} (format=${args.format}, check=${formatAuditCheckSelection(args.check)}, maxTurns=${args.maxTurns}, push=${args.push})`,
+  );
+
+  const batch = deps.runBatch({
+    format: args.format,
+    games: args.games,
+    maxTurns: args.maxTurns,
+    ...(args.seed !== undefined ? { seed: args.seed } : {}),
+    check: args.check,
+    reportOnly: false,
+    bot: args.bot,
+    failureOutputDir: args.failureOutputDir,
+  });
+
+  if (batch.grouped.length === 0) {
+    const cleanSummary: AutoLoopSummary = {
+      format: args.format,
+      check: args.check,
+      gamesRun: batch.gamesRun,
+      cleanGames: batch.cleanGames,
+      uniqueBugsFound: 0,
+      totalViolations: 0,
+      autoFixed: 0,
+      escalated: 0,
+      outcomes: [],
+    };
+    deps.log(formatAutoLoopSummaryTable(cleanSummary));
+    return cleanSummary;
+  }
+
+  deps.log(
+    `[AUDIT:AUTO] Deduplicated ${batch.totalViolations} violation(s) into ${batch.grouped.length} unique bug signature(s).`,
+  );
+
+  const contracts = loadCardContracts();
+  const baseBranchRes = deps.execGit(['rev-parse', '--abbrev-ref', 'HEAD']);
+  const baseBranch = baseBranchRes.ok && baseBranchRes.stdout ? baseBranchRes.stdout : 'main';
+
+  const outcomes: UniqueBugFixOutcome[] = [];
+  let autoFixed = 0;
+  let escalated = 0;
+
+  for (const bug of batch.grouped) {
+    const slug = slugifyAuditSignature(bug.signature);
+    const branchName = `autofix/audit-${slug}`;
+    const dumpFilePath = path.join(args.failureOutputDir, `audit-${bug.sampleSeed}.json`);
+
+    deps.log(
+      `[AUDIT:AUTO] Fixing unique bug (${bug.count}x, sample seed=${bug.sampleSeed}, seq=${bug.sampleSeq}, T${bug.sampleTurn}/${bug.sampleStep}) on branch ${branchName}`,
+    );
+
+    const checkoutRes = deps.execGit(['checkout', '-B', branchName]);
+    if (!checkoutRes.ok) {
+      escalated += 1;
+      outcomes.push({
+        signature: bug.signature,
+        slug,
+        branchName,
+        sampleSeed: bug.sampleSeed,
+        duplicateCount: bug.count,
+        fixed: false,
+        attempts: 0,
+        escalated: true,
+        error: `Failed to checkout ${branchName}: ${checkoutRes.stderr}`,
+      });
+      continue;
+    }
+
+    const candidateFiles = getRelevantEngineFilesForCheck(bug.checkName);
+    const sourceContext = candidateFiles
+      .filter((f) => deps.fileExists(f))
+      .map((f) => `--- ${f} ---\n${deps.readFile(f).slice(0, 5000)}`)
+      .join('\n\n');
+
+    let attempts = 0;
+    let fixed = false;
+    let committedHash: string | undefined;
+    let movedToRegressionPath: string | undefined;
+    let lastFeedback = '';
+
+    while (attempts < maxRetries) {
+      attempts += 1;
+      const prompt = buildAuditFixPrompt(bug, attempts, lastFeedback, sourceContext);
+
+      try {
+        const raw = await deps.callOllamaGenerate(prompt, model, ollamaUrl);
+        const patches = parseOllamaPatches(raw);
+        if (patches.length === 0) {
+          lastFeedback = 'Ollama returned 0 patches.';
+          continue;
+        }
+
+        for (const patch of patches) {
+          deps.writeFile(patch.filePath, patch.content);
+        }
+
+        // Verify 1: full Vitest suite
+        const vitestRes = deps.runVitest();
+        if (!vitestRes.ok) {
+          lastFeedback = `npx vitest run failed:\n${vitestRes.output.slice(-1500)}`;
+          deps.execGit(['checkout', '--', '.']);
+          continue;
+        }
+
+        // Verify 2: re-run the failing seed through the auditor
+        const reAudit = deps.runSingleAudit({
+          format: args.format,
+          seed: bug.sampleSeed,
+          maxTurns: args.maxTurns,
+          check: args.check,
+          bot: args.bot,
+          contracts,
+          reportOnly: true,
+          failureOutputDir: args.failureOutputDir,
+        });
+
+        const stillFails = reAudit.violations.some(
+          (v) => `${v.checkName} :: ${v.cardNameOrRule} :: ${v.summary}` === bug.signature,
+        );
+        if (stillFails || reAudit.violations.length > 0) {
+          lastFeedback = `Re-audit of seed ${bug.sampleSeed} still reported ${reAudit.violations.length} violation(s): ${JSON.stringify(reAudit.violations[0] ?? {})}`;
+          deps.execGit(['checkout', '--', '.']);
+          continue;
+        }
+
+        // Both Vitest AND re-audit passed!
+        const regressionPath = path.join(args.regressionsDir, path.basename(dumpFilePath));
+        if (deps.fileExists(dumpFilePath)) {
+          deps.moveFile(dumpFilePath, regressionPath);
+          movedToRegressionPath = regressionPath;
+        }
+
+        deps.execGit(['add', 'src/engine', args.regressionsDir]);
+        const commitRes = deps.execGit([
+          'commit',
+          '-m',
+          `fix(audit): resolve ${slug} (seed-${bug.sampleSeed})`,
+        ]);
+        if (!commitRes.ok) {
+          lastFeedback = `Git commit failed: ${commitRes.stderr}`;
+          deps.execGit(['checkout', '--', '.']);
+          continue;
+        }
+
+        if (args.push) {
+          deps.execGit(['push', '-u', 'origin', branchName]);
+        }
+
+        const hashRes = deps.execGit(['rev-parse', '--short', 'HEAD']);
+        committedHash = hashRes.stdout || 'unknown';
+        fixed = true;
+        autoFixed += 1;
+        break;
+      } catch (err) {
+        lastFeedback = err instanceof Error ? err.message : String(err);
+        deps.execGit(['checkout', '--', '.']);
+      }
+    }
+
+    if (fixed) {
+      // Return to baseBranch cleanly before moving to the next unique bug
+      deps.execGit(['checkout', baseBranch]);
+      outcomes.push({
+        signature: bug.signature,
+        slug,
+        branchName,
+        sampleSeed: bug.sampleSeed,
+        duplicateCount: bug.count,
+        fixed: true,
+        attempts,
+        ...(committedHash !== undefined ? { committedHash } : {}),
+        ...(movedToRegressionPath !== undefined ? { movedToRegressionPath } : {}),
+        escalated: false,
+      });
+    } else {
+      // All 3 retries failed -> revert, return to baseBranch, log to ESCALATIONS.md, continue
+      deps.execGit(['checkout', '--', '.']);
+      deps.execGit(['reset', '--hard', 'HEAD']);
+      deps.execGit(['checkout', baseBranch]);
+
+      const diffSummary = `seq=${bug.sampleSeq} T${bug.sampleTurn}/${bug.sampleStep} exp=${JSON.stringify(bug.expected)} act=${JSON.stringify(bug.actual)} | ${bug.signature}`;
+      deps.appendEscalation({
+        dateUtc: new Date().toISOString(),
+        seedOrTicket: `audit-seed-${bug.sampleSeed}`,
+        branch: branchName,
+        category: bug.checkName.toUpperCase(),
+        summary: `${diffSummary} | err=${lastFeedback}`.slice(0, 240),
+        dumpPath: dumpFilePath,
+      });
+
+      if (args.push) {
+        deps.execGit(['add', args.escalationsFile]);
+        deps.execGit(['commit', '-m', `chore: log audit escalation ${slug}`]);
+        deps.execGit(['push', 'origin', baseBranch]);
+      }
+
+      escalated += 1;
+      outcomes.push({
+        signature: bug.signature,
+        slug,
+        branchName,
+        sampleSeed: bug.sampleSeed,
+        duplicateCount: bug.count,
+        fixed: false,
+        attempts,
+        escalated: true,
+        error: lastFeedback,
+      });
+    }
+  }
+
+  const finalSummary: AutoLoopSummary = {
+    format: args.format,
+    check: args.check,
+    gamesRun: batch.gamesRun,
+    cleanGames: batch.cleanGames,
+    uniqueBugsFound: batch.grouped.length,
+    totalViolations: batch.totalViolations,
+    autoFixed,
+    escalated,
+    outcomes,
+  };
+  deps.log(formatAutoLoopSummaryTable(finalSummary));
+  return finalSummary;
+}
+
+async function runCli(): Promise<void> {
+  const args = parseAutoLoopCliArgs(process.argv.slice(2));
+  const summary = await runAuditAutoLoop(args);
+  process.exitCode = summary.escalated > 0 ? 1 : 0;
+}
+
+const isDirectEntry =
+  process.argv[1] !== undefined &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isDirectEntry) {
+  void runCli();
+}

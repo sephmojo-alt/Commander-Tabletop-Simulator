@@ -1,0 +1,168 @@
+import { describe, expect, it } from 'vitest';
+import { TurnStep } from '../../../src/engine/types';
+import type { EscalationEntry } from '../autofix';
+import {
+  DEFAULT_GENERATE_OLLAMA_URL,
+  parseAutoLoopCliArgs,
+  runAuditAutoLoop,
+  slugifyAuditSignature,
+  type AutoLoopDeps,
+} from './autoLoop';
+import type { AuditViolation } from './checks';
+import { groupViolations } from './report';
+
+function makeViolation(
+  seed: number,
+  checkName: AuditViolation['checkName'],
+  cardNameOrRule: string,
+  summary: string,
+  seq: number,
+): AuditViolation {
+  return {
+    checkName,
+    cardNameOrRule,
+    summary,
+    seed,
+    seq,
+    turn: 5,
+    step: TurnStep.DeclareAttackers,
+    expected: 1,
+    actual: 2,
+  };
+}
+
+describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
+  it('parses defaults and comma-separated --check=triggers,targets flags', () => {
+    const defaults = parseAutoLoopCliArgs([]);
+    expect(defaults).toMatchObject({
+      format: 'commander',
+      games: 25,
+      maxTurns: 120,
+      check: 'all',
+      push: false,
+    });
+
+    const custom = parseAutoLoopCliArgs([
+      '--format=60card',
+      '--games=5',
+      '--max-turns=60',
+      '--check=triggers,targets',
+      '--push',
+    ]);
+    expect(custom).toMatchObject({
+      format: '60card',
+      games: 5,
+      maxTurns: 60,
+      check: ['triggers', 'targets'],
+      push: true,
+    });
+
+    const slug = slugifyAuditSignature('triggers :: Guide of Souls :: Double trigger');
+    expect(slug).toMatch(/^[a-z0-9-]+-[a-f0-9]{6}$/);
+  });
+
+  it('deduplicates failures by unique signature, auto-fixes one bug, escalates another after 3 tries, and pushes cleanly', async () => {
+    const bug1Dupes = [
+      makeViolation(1, 'triggers', 'Guide of Souls', 'Double attack trigger', 42),
+      makeViolation(2, 'triggers', 'Guide of Souls', 'Double attack trigger', 55),
+      makeViolation(3, 'triggers', 'Guide of Souls', 'Double attack trigger', 61),
+    ];
+    const bug2 = makeViolation(4, 'layers', 'Rule 613 Layers', 'P/T mismatch', 99);
+    const allViolations = [...bug1Dupes, bug2];
+    const grouped = groupViolations(allViolations);
+
+    const gitCalls: string[][] = [];
+    const movedFiles: Array<[string, string]> = [];
+    const escalations: EscalationEntry[] = [];
+    const logs: string[] = [];
+    const ollamaUrlsSeen: string[] = [];
+    let bug1Calls = 0;
+    let bug2Calls = 0;
+
+    const deps: AutoLoopDeps = {
+      execGit: (args) => {
+        gitCalls.push([...args]);
+        if (args[0] === 'rev-parse' && args[1] === '--abbrev-ref') {
+          return { ok: true, stdout: 'main', stderr: '' };
+        }
+        if (args[0] === 'rev-parse' && args[1] === '--short') {
+          return { ok: true, stdout: 'feed123', stderr: '' };
+        }
+        return { ok: true, stdout: '', stderr: '' };
+      },
+      callOllamaGenerate: async (prompt, model, url) => {
+        expect(model).toBe('qwen2.5-coder:7b');
+        ollamaUrlsSeen.push(url);
+        if (prompt.includes('Guide of Souls')) {
+          bug1Calls += 1;
+          return JSON.stringify({
+            patches: [{ filePath: 'src/engine/triggers.ts', content: `// fix ${bug1Calls}\n` }],
+          });
+        }
+        bug2Calls += 1;
+        return JSON.stringify({
+          patches: [{ filePath: 'src/engine/priority.ts', content: `// bad ${bug2Calls}\n` }],
+        });
+      },
+      runBatch: () => ({
+        format: 'commander',
+        check: 'all',
+        gamesRun: 5,
+        cleanGames: 1,
+        gamesWithViolations: 4,
+        totalViolations: allViolations.length,
+        grouped,
+        dumpPaths: ['tests/sim/failures/audit-1.json', 'tests/sim/failures/audit-4.json'],
+      }),
+      runSingleAudit: ({ seed }) => ({
+        seed,
+        turnsPlayed: 10,
+        actionsExecuted: 50,
+        winnerId: null,
+        // Bug 1 (seed 1) passes on attempt 2; Bug 2 (seed 4) always fails
+        violations: seed === 1 && bug1Calls >= 2 ? [] : [bug2],
+      }),
+      runVitest: () => ({ ok: true, output: 'PASS' }),
+      readFile: () => '// engine source',
+      writeFile: () => {},
+      fileExists: () => true,
+      moveFile: (from, to) => {
+        movedFiles.push([from, to]);
+      },
+      appendEscalation: (entry) => {
+        escalations.push(entry);
+      },
+      log: (line) => {
+        logs.push(line);
+      },
+    };
+
+    const args = parseAutoLoopCliArgs(['--format=commander', '--games=5', '--check=all', '--push']);
+    const summary = await runAuditAutoLoop(args, {}, deps);
+
+    expect(summary.gamesRun).toBe(5);
+    expect(summary.uniqueBugsFound).toBe(2);
+    expect(summary.totalViolations).toBe(4);
+    expect(summary.autoFixed).toBe(1);
+    expect(summary.escalated).toBe(1);
+
+    // Deduplication: 3 duplicate seeds of bug 1 only triggered ONE fix loop (2 retries), NOT 3 separate loops
+    expect(bug1Calls).toBe(2);
+    // Bug 2 capped strictly at 3 retries
+    expect(bug2Calls).toBe(3);
+    expect(ollamaUrlsSeen.every((u) => u === DEFAULT_GENERATE_OLLAMA_URL)).toBe(true);
+
+    // Bug 1 moved to regressions & pushed to autofix/audit-<slug>
+    expect(movedFiles).toHaveLength(1);
+    expect(movedFiles[0]?.[1]).toContain('regressions');
+    expect(gitCalls.some((c) => c[0] === 'checkout' && c[2]?.startsWith('autofix/audit-'))).toBe(true);
+    expect(gitCalls.some((c) => c[0] === 'push' && c[3]?.startsWith('autofix/audit-'))).toBe(true);
+
+    // Bug 2 reverted, logged with seq/turn/step diff to ESCALATIONS.md, and pushed
+    expect(escalations).toHaveLength(1);
+    expect(escalations[0]?.summary).toContain('seq=99');
+    expect(escalations[0]?.summary).toContain('T5/DECLARE_ATTACKERS');
+    expect(gitCalls.some((c) => c[0] === 'add' && c[1] === 'ESCALATIONS.md')).toBe(true);
+    expect(logs.some((l) => l.includes('AUDIT AUTO-LOOP SUMMARY'))).toBe(true);
+  });
+});

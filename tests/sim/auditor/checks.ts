@@ -41,8 +41,37 @@ import {
 import type { LedgerEntry, RulesAuditLedger } from './ledger';
 
 export type AuditCheckName = 'triggers' | 'targets' | 'apnap' | 'sba' | 'layers' | 'format';
-export type AuditCheckSelection = 'all' | AuditCheckName;
+export type AuditCheckSelection = 'all' | AuditCheckName | readonly AuditCheckName[];
 export type AuditFormatMode = 'commander' | '60card';
+
+const ALL_AUDIT_CHECKS: readonly AuditCheckName[] = [
+  'triggers',
+  'targets',
+  'apnap',
+  'sba',
+  'layers',
+  'format',
+];
+
+export function parseAuditCheckSelection(raw: string): AuditCheckSelection {
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === 'all' || trimmed === '') {
+    return 'all';
+  }
+  const parts = trimmed
+    .split(',')
+    .map((p) => p.trim())
+    .filter((p): p is AuditCheckName =>
+      (ALL_AUDIT_CHECKS as readonly string[]).includes(p),
+    );
+  if (parts.length === 0) return 'all';
+  if (parts.length === 1) return parts[0]!;
+  return [...new Set(parts)];
+}
+
+export function formatAuditCheckSelection(selection: AuditCheckSelection): string {
+  return Array.isArray(selection) ? selection.join(',') : String(selection);
+}
 
 export interface AuditViolation {
   readonly checkName: AuditCheckName;
@@ -928,7 +957,10 @@ export function runAuditChecks(
   context: AuditContext,
   selected: AuditCheckSelection,
 ): readonly AuditViolation[] {
-  const shouldRun = (name: AuditCheckName) => selected === 'all' || selected === name;
+  const shouldRun = (name: AuditCheckName) =>
+    selected === 'all' ||
+    selected === name ||
+    (Array.isArray(selected) && selected.includes(name));
   const all: AuditViolation[] = [];
 
   if (shouldRun('triggers')) {

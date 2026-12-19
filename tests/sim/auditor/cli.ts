@@ -44,8 +44,8 @@ import { assertSbaQuiescence } from '../invariants';
 import type { SimBotMode } from '../runner';
 import { loadCardContracts, type CardContractsCache } from './cardContracts';
 import {
+  parseAuditCheckSelection,
   runAuditChecks,
-  type AuditCheckName,
   type AuditCheckSelection,
   type AuditFormatMode,
   type AuditViolation,
@@ -78,16 +78,6 @@ export interface AuditedGameResult {
   readonly dumpPath?: string;
 }
 
-const VALID_CHECKS: readonly AuditCheckSelection[] = [
-  'all',
-  'triggers',
-  'targets',
-  'apnap',
-  'sba',
-  'layers',
-  'format',
-];
-
 export function parseAuditorCliArgs(argv: readonly string[]): ParsedAuditorCliArgs {
   let format: AuditFormatMode = 'commander';
   let games = 10;
@@ -114,8 +104,7 @@ export function parseAuditorCliArgs(argv: readonly string[]): ParsedAuditorCliAr
       const n = Number.parseInt(arg.slice('--seed='.length), 10);
       if (Number.isInteger(n)) seed = n;
     } else if (arg.startsWith('--check=')) {
-      const val = arg.slice('--check='.length) as AuditCheckSelection;
-      if (VALID_CHECKS.includes(val)) check = val;
+      check = parseAuditCheckSelection(arg.slice('--check='.length));
     } else if (arg.startsWith('--bot=')) {
       const val = arg.slice('--bot='.length);
       if (val === 'heuristic' || val === 'fuzz' || val === 'mixed') bot = val;
