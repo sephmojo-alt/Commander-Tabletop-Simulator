@@ -245,10 +245,11 @@ export function performTurnBasedActions(state: GameState): {
 
     case TurnStep.DeclareAttackers: {
       if (current.combat === null) {
+        const activeLost = current.players[activePlayerId]?.hasLost === true;
         current = {
           ...current,
           combat: {
-            attackersDeclared: false,
+            attackersDeclared: activeLost,
             blockersDeclaredBy: [],
             defendersPendingBlockDeclaration: [],
             attackers: [],
