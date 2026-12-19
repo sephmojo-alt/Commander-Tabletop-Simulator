@@ -11,7 +11,8 @@
     "audit:sweep": "node scripts/run-local-sweep.mjs",
     "sync:mtg-data": "tsx scripts/sync-mtg-data.ts",
     "sync:mtg-db": "tsx scripts/sync-mtg-db.ts",
-    "gen:chaos-decks": "tsx scripts/generate-chaos-decks.ts"
+    "gen:chaos-decks": "tsx scripts/generate-chaos-decks.ts",
+    "gen:chaos-batch": "tsx tests/sim/auditor/gen-chaos-decks.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

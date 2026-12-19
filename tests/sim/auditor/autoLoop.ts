@@ -777,13 +777,51 @@ function mapAuditFormatToConfiguredFormat(format: AuditFormatMode): ConfiguredFo
   }
 }
 
+function resolveDeckFilePaths(deckSpec: string, format: AuditFormatMode): readonly string[] {
+  // Support comma-separated list of explicit deck paths
+  if (deckSpec.includes(',')) {
+    const parts = deckSpec
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    if (parts.length > 0) return parts;
+  }
+
+  // Support pointing --deck= at a directory of generated chaos decks (e.g. tests/sim/.cache/chaos-decks)
+  try {
+    if (fs.existsSync(deckSpec) && fs.statSync(deckSpec).isDirectory()) {
+      const allTxt = fs
+        .readdirSync(deckSpec)
+        .filter((name) => name.toLowerCase().endsWith('.txt'))
+        .sort();
+      const genPrefix = format === 'commander' ? 'gen-chaos-100-' : 'gen-chaos-60-';
+      const sizeSuffix = format === 'commander' ? '-100' : '-60';
+      const preferred = allTxt.filter((n) => n.toLowerCase().startsWith(genPrefix));
+      const matched =
+        preferred.length > 0
+          ? preferred
+          : allTxt.filter((n) => n.toLowerCase().includes(sizeSuffix));
+      if (matched.length > 0) {
+        return matched.map((n) => path.join(deckSpec, n));
+      }
+      if (allTxt.length > 0) {
+        return allTxt.map((n) => path.join(deckSpec, n));
+      }
+    }
+  } catch {
+    // Fall through to single-file path (important for mocked readFileFn in unit tests)
+  }
+
+  return [deckSpec];
+}
+
 export function loadDecksFromFile(
   deckFile: string,
   format: AuditFormatMode,
   readFileFn: (filePath: string) => string = (p) => fs.readFileSync(p, 'utf8'),
 ): readonly PlayerDeckInput[] {
-  const raw = readFileFn(deckFile);
-  const parsed = parseDecklistText(raw, mapAuditFormatToConfiguredFormat(format));
+  const filePaths = resolveDeckFilePaths(deckFile, format);
+  const configuredFormat = mapAuditFormatToConfiguredFormat(format);
   const knownCards: readonly CardCharacteristics[] = [
     createGuideOfSouls(),
     createPheliaExuberantShepherd(),
@@ -800,34 +838,49 @@ export function loadDecksFromFile(
     catalog[card.name.toLowerCase()] = card;
   }
 
-  // Hydrate all remaining decklist cards from the local Scryfall oracle-cards cache
-  // so custom/chaos decks carry real mana costs, types, stats, DFC faces, and full oracleText.
-  const allLines = [...parsed.commanders, ...parsed.mainboard, ...parsed.sideboard];
-  for (const line of allLines) {
-    const key = line.name.toLowerCase();
-    if (catalog[line.name] || catalog[key]) continue;
-    const scryfallCard = getOracleCard(line.name);
-    if (scryfallCard) {
-      const mapped = mapScryfallCardToDeckEntry(scryfallCard);
-      catalog[line.name] = mapped;
-      catalog[key] = mapped;
+  const parsedDecks = filePaths.map((fp) => {
+    const raw = readFileFn(fp);
+    const parsed = parseDecklistText(raw, configuredFormat);
+    const allLines = [...parsed.commanders, ...parsed.mainboard, ...parsed.sideboard];
+    for (const line of allLines) {
+      const key = line.name.toLowerCase();
+      if (catalog[line.name] || catalog[key]) continue;
+      const scryfallCard = getOracleCard(line.name);
+      if (scryfallCard) {
+        const mapped = mapScryfallCardToDeckEntry(scryfallCard);
+        catalog[line.name] = mapped;
+        catalog[key] = mapped;
+      }
     }
-  }
+    const baseName = parsed.deckName ?? path.basename(fp, path.extname(fp));
+    return { parsed, baseName };
+  });
 
-  const baseName = parsed.deckName ?? path.basename(deckFile, path.extname(deckFile));
-  const primary = buildPlayerDeckInput(parsed, 'p1', baseName, catalog);
-  const defaults = buildAuditorDecks(format);
+  const builtDecks = parsedDecks.map((item, idx) =>
+    buildPlayerDeckInput(item.parsed, `p${idx + 1}`, item.baseName, catalog),
+  );
+
+  // When loading a directory / multi-deck pool (2+ for 60-card, 4+ for Commander), use ALL loaded decks directly
+  // so buildRoundRobinMatchupSchedule pairs every unique chaos deck against every other!
   const targetCount = format === 'commander' ? 4 : 2;
-  const opponents = defaults
-    .slice(1, targetCount)
-    .map((deck, idx) => ({ ...deck, playerId: `p${idx + 2}` }));
-
-  if (opponents.length + 1 >= targetCount) {
-    return [primary, ...opponents];
+  if (builtDecks.length >= targetCount) {
+    return builtDecks;
   }
 
-  const padded: PlayerDeckInput[] = [primary];
-  for (let i = 1; i < targetCount; i += 1) {
+  // Single-file (or undersized list): pad remaining seats with format defaults or clones
+  const primary = builtDecks[0]!;
+  const defaults = buildAuditorDecks(format);
+  const needed = targetCount - builtDecks.length;
+  const opponents = defaults
+    .slice(1, 1 + needed)
+    .map((deck, idx) => ({ ...deck, playerId: `p${builtDecks.length + idx + 1}` }));
+
+  if (builtDecks.length + opponents.length >= targetCount) {
+    return [...builtDecks, ...opponents];
+  }
+
+  const padded: PlayerDeckInput[] = [...builtDecks];
+  for (let i = builtDecks.length; i < targetCount; i += 1) {
     padded.push({ ...primary, playerId: `p${i + 1}`, name: `${primary.name} (P${i + 1})` });
   }
   return padded;
