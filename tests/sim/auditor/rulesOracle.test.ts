@@ -203,4 +203,78 @@ describe('Independent Board-State Rules Oracle (rulesOracle.ts)', () => {
     const res = auditWithRulesOracle(ledger, 4);
     expect(res.violations.some((v) => v.category === 'layers' && v.summary.includes('Sacred Foundry'))).toBe(true);
   });
+
+  it('catches any spell pushed without required target or resolving without expected draw/token effects', () => {
+    const base = makeBaseState();
+    const divination = createCardObject({
+      id: 'div_1',
+      cardInstanceKey: 'div_1',
+      cardDefId: 'div',
+      ownerId: 'p1',
+      zone: Zone.Stack,
+      base: makeCard('Divination', {
+        cardTypes: [CardType.Sorcery],
+        oracleText: 'Draw two cards.',
+        power: null,
+        toughness: null,
+      }),
+      timestamp: 10,
+    });
+    const bolt = createCardObject({
+      id: 'bolt_2',
+      cardInstanceKey: 'bolt_2',
+      cardDefId: 'bolt',
+      ownerId: 'p1',
+      zone: Zone.Stack,
+      base: makeCard('Lightning Bolt', {
+        cardTypes: [CardType.Instant],
+        oracleText: 'Lightning Bolt deals 3 damage to any target.',
+        power: null,
+        toughness: null,
+      }),
+      timestamp: 11,
+    });
+    const state: GameState = {
+      ...base,
+      objects: { ...base.objects, div_1: divination, bolt_2: bolt },
+    };
+
+    const ledger = createAuditLedger();
+    ledger.recordEvents(state, [
+      {
+        id: 'e1',
+        type: EventType.StackItemPushed,
+        playerId: 'p1',
+        sourceId: 'bolt_2',
+        stackItemId: 'stk_1',
+        turnNumber: 1,
+        step: TurnStep.Main1,
+        timestamp: 12,
+        details: { targetIds: [], targetKinds: [] },
+      },
+      {
+        id: 'e2',
+        type: EventType.StackItemResolved,
+        playerId: 'p1',
+        sourceId: 'div_1',
+        stackItemId: 'stk_2',
+        turnNumber: 1,
+        step: TurnStep.Main1,
+        timestamp: 13,
+        details: { sourceName: 'Divination' },
+      },
+      {
+        id: 'e3',
+        type: EventType.PriorityGranted,
+        playerId: 'p1',
+        turnNumber: 1,
+        step: TurnStep.Main1,
+        timestamp: 14,
+      },
+    ]);
+
+    const res = auditWithRulesOracle(ledger, 5);
+    expect(res.violations.some((v) => v.cardNameOrRule.includes('Missing Cast Target'))).toBe(true);
+    expect(res.violations.some((v) => v.cardNameOrRule.includes('Missing Card Draw'))).toBe(true);
+  });
 });

@@ -33,6 +33,12 @@ export interface ParsedCardClauses {
   readonly bloodMoonNonbasicToMountain: boolean;
   readonly replaceDieWithExile: boolean;
   readonly triggers: readonly ParsedOracleTrigger[];
+  readonly requiresTarget: boolean;
+  readonly requiresOptionalOrPaymentPrompt: boolean;
+  readonly expectsEnergyGain: boolean;
+  readonly expectsTokenCreation: boolean;
+  readonly expectsDraw: boolean;
+  readonly expectsDamage: boolean;
   readonly requiresPayEnergyOnResolve: boolean;
   readonly dealsDamageOnResolve: boolean;
 }
@@ -58,11 +64,19 @@ export function parseCardClauses(cardDefId: string, oracleText: string): ParsedC
   if (cached) return cached;
 
   const lower = oracleText.toLowerCase();
+  const hasTarget = /\btarget\b/i.test(lower);
+  const hasUpToTarget = /\bup to\b[^.]*\btarget\b/i.test(lower);
   const parsed: ParsedCardClauses = {
     cantGainLife: /players can't gain life|opponents can't gain life/i.test(lower),
     bloodMoonNonbasicToMountain: /nonbasic lands are mountains/i.test(lower),
     replaceDieWithExile: /if a creature would die,\s*exile it instead/i.test(lower),
     triggers: parseOracleTriggerTemplates(cardDefId, oracleText),
+    requiresTarget: hasTarget && !hasUpToTarget,
+    requiresOptionalOrPaymentPrompt: /\byou may pay\b|\bpay any amount\b|\bchoose one\b/i.test(lower),
+    expectsEnergyGain: /\byou get\s+(?:\{e\})+/i.test(lower),
+    expectsTokenCreation: /\bcreate\s+(?:a|an|two|three|\d+)\b[^.]*\btoken/i.test(lower),
+    expectsDraw: /\bdraw\s+(?:a|two|three|\d+)\s+cards?\b/i.test(lower),
+    expectsDamage: /\bdeals?\s+(?:that much|\d+)\s+damage/i.test(lower),
     requiresPayEnergyOnResolve: /you may pay (?:any amount of )?\{e\}/i.test(lower),
     dealsDamageOnResolve: /deals (?:that much|\d+) damage/i.test(lower),
   };
@@ -233,37 +247,156 @@ export function evaluateStep(
     }
   }
 
-  // 5. Spell/Ability Resolution Contract Check (e.g. Galvanic Discharge pay-energy step)
-  if (entry.kind === 'STACK_RESOLVE') {
-    const oracleText = String(entry.payload.oracleText ?? '');
-    const sourceName = String(entry.payload.sourceName ?? entry.payload.name ?? 'Spell');
-    if (oracleText) {
+  // 5. Generalized Cast Target & Resolution Contract Check (ALL cards)
+  if (entry.kind === 'STACK_PUSH') {
+    const sel = entry.targetSelection;
+    const srcId = String(sel?.sourceId ?? entry.event?.sourceId ?? entry.payload.sourceId ?? '');
+    const srcObj = srcId ? state.objects[srcId] : undefined;
+    const eff = srcObj ? (srcObj.computed?.effective ?? srcObj.base) : undefined;
+    const targetIds =
+      sel?.targetIds ??
+      (Array.isArray(entry.event?.details?.targetIds)
+        ? (entry.event.details.targetIds as string[])
+        : Array.isArray(entry.payload.targetIds)
+          ? (entry.payload.targetIds as string[])
+          : undefined);
+    if (
+      targetIds !== undefined &&
+      eff &&
+      (eff.cardTypes.includes(CardType.Instant) || eff.cardTypes.includes(CardType.Sorcery))
+    ) {
+      const clauses = parseCardClauses(srcObj!.cardDefId, eff.oracleText);
+      if (clauses.requiresTarget && targetIds.length === 0) {
+        oracle.violations.push({
+          category: 'resolution',
+          checkName: 'targets',
+          cardNameOrRule: `${eff.name} (Missing Cast Target)`,
+          oracleClause: eff.oracleText.slice(0, 120),
+          summary: `${eff.name} was cast/pushed without any target despite requiring a target`,
+          seed,
+          seq: entry.seq,
+          turn: entry.turn,
+          step: entry.step,
+          expected: '>= 1 target',
+          actual: 0,
+        });
+      }
+    }
+  }
+
+  if (entry.kind === 'STACK_RESOLVE' && entry.event?.type !== EventType.StackItemFizzled) {
+    const srcId = String(entry.payload.sourceId ?? entry.event?.sourceId ?? '');
+    const srcObj = srcId ? state.objects[srcId] : undefined;
+    const eff = srcObj ? (srcObj.computed?.effective ?? srcObj.base) : undefined;
+    const isInstantOrSorcery = eff
+      ? eff.cardTypes.includes(CardType.Instant) || eff.cardTypes.includes(CardType.Sorcery)
+      : true;
+    const oracleText = String(entry.payload.oracleText ?? eff?.oracleText ?? '');
+    const sourceName = String(entry.payload.sourceName ?? entry.payload.name ?? eff?.name ?? 'Spell');
+    if (oracleText && isInstantOrSorcery) {
       const clauses = parseCardClauses(sourceName, oracleText);
-      if (clauses.requiresPayEnergyOnResolve && clauses.dealsDamageOnResolve) {
-        let sawEnergyOrDamage = false;
-        for (let j = entryIndex + 1; j < Math.min(entries.length, entryIndex + 8); j += 1) {
-          const next = entries[j]!;
-          if (next.kind === 'ACTION' || next.kind === 'STACK_RESOLVE') break;
-          if (
-            next.event?.type === EventType.DamageDealt ||
-            (next.event?.type === EventType.CounterRemoved && next.event.details?.counterType === 'ENERGY')
-          ) {
-            sawEnergyOrDamage = true;
-            break;
-          }
+      const isTrigger = String(entry.payload.kind ?? '').includes('TRIGGER');
+      let sawEnergyGain = false;
+      let sawEnergyPayOrChoice = state.pendingChoice !== null;
+      let sawDamage = false;
+      let sawToken = false;
+      let sawDraw = false;
+      let fizzled = false;
+
+      for (let j = entryIndex + 1; j < Math.min(entries.length, entryIndex + 12); j += 1) {
+        const next = entries[j]!;
+        if (next.kind === 'ACTION' || next.kind === 'STACK_RESOLVE') break;
+        if (next.event?.type === EventType.StackItemFizzled) {
+          fizzled = true;
+          break;
         }
-        if (!sawEnergyOrDamage && state.pendingChoice === null) {
+        if (next.event?.type === EventType.CounterAdded && next.event.details?.counterType === 'ENERGY') {
+          sawEnergyGain = true;
+        }
+        if (
+          next.event?.type === EventType.CounterRemoved &&
+          next.event.details?.counterType === 'ENERGY'
+        ) {
+          sawEnergyPayOrChoice = true;
+        }
+        if (next.event?.type === EventType.DamageDealt) sawDamage = true;
+        if (next.event?.type === EventType.TokenCreated) sawToken = true;
+        if (next.event?.type === EventType.CardDrawn) sawDraw = true;
+      }
+
+      if (!fizzled && !isTrigger) {
+        if (clauses.expectsEnergyGain && !sawEnergyGain) {
           oracle.violations.push({
             category: 'resolution',
             checkName: 'triggers',
-            cardNameOrRule: `${sourceName} (Resolution Contract)`,
-            oracleClause: 'you may pay any amount of {E}. deals that much damage',
-            summary: `${sourceName} resolved without energy payment, damage dealt, or pending choice`,
+            cardNameOrRule: `${sourceName} (Missing Energy Gain)`,
+            oracleClause: oracleText.slice(0, 120),
+            summary: `${sourceName} resolved without adding expected {E} counters`,
             seed,
             seq: entry.seq,
             turn: entry.turn,
             step: entry.step,
-            expected: 'CounterRemoved(ENERGY) or DamageDealt or pendingChoice',
+            expected: 'CounterAdded(ENERGY)',
+            actual: 'none',
+          });
+        }
+        if (clauses.requiresOptionalOrPaymentPrompt && !sawEnergyPayOrChoice && !sawDamage) {
+          oracle.violations.push({
+            category: 'resolution',
+            checkName: 'triggers',
+            cardNameOrRule: `${sourceName} (Resolution Contract)`,
+            oracleClause: oracleText.slice(0, 120),
+            summary: `${sourceName} resolved without energy/payment choice, damage dealt, or pending choice`,
+            seed,
+            seq: entry.seq,
+            turn: entry.turn,
+            step: entry.step,
+            expected: 'payment/choice prompt or effect',
+            actual: 'none',
+          });
+        }
+        if (clauses.expectsTokenCreation && !sawToken) {
+          oracle.violations.push({
+            category: 'resolution',
+            checkName: 'triggers',
+            cardNameOrRule: `${sourceName} (Missing Token Creation)`,
+            oracleClause: oracleText.slice(0, 120),
+            summary: `${sourceName} resolved without creating expected token`,
+            seed,
+            seq: entry.seq,
+            turn: entry.turn,
+            step: entry.step,
+            expected: 'TokenCreated',
+            actual: 'none',
+          });
+        }
+        if (clauses.expectsDraw && !sawDraw) {
+          oracle.violations.push({
+            category: 'resolution',
+            checkName: 'triggers',
+            cardNameOrRule: `${sourceName} (Missing Card Draw)`,
+            oracleClause: oracleText.slice(0, 120),
+            summary: `${sourceName} resolved without drawing expected card(s)`,
+            seed,
+            seq: entry.seq,
+            turn: entry.turn,
+            step: entry.step,
+            expected: 'CardDrawn',
+            actual: 'none',
+          });
+        }
+        if (clauses.expectsDamage && !clauses.requiresPayEnergyOnResolve && !sawDamage) {
+          oracle.violations.push({
+            category: 'resolution',
+            checkName: 'triggers',
+            cardNameOrRule: `${sourceName} (Missing Damage)`,
+            oracleClause: oracleText.slice(0, 120),
+            summary: `${sourceName} resolved without dealing expected damage`,
+            seed,
+            seq: entry.seq,
+            turn: entry.turn,
+            step: entry.step,
+            expected: 'DamageDealt',
             actual: 'none',
           });
         }
