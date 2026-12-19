@@ -37,6 +37,8 @@ import {
 import type { AuditBatchSummary, GroupedAuditViolation } from './report';
 
 export const DEFAULT_GENERATE_OLLAMA_URL = 'http://127.0.0.1:11434/api/generate';
+export const OLLAMA_TIMEOUT_MS = 90_000;
+export const SUBPROCESS_TIMEOUT_MS = 60_000;
 
 export interface ParsedAutoLoopArgs {
   readonly format: AuditFormatMode;
@@ -202,12 +204,30 @@ function getRelevantEngineFilesForCheck(checkName: AuditCheckName): readonly str
   }
 }
 
+function flushLog(line: string): void {
+  process.stdout.write(`${line}\n`);
+}
+
 function defaultExecGit(args: readonly string[]) {
-  const res = spawnSync('git', [...args], { encoding: 'utf8' });
+  const res = spawnSync('git', [...args], {
+    encoding: 'utf8',
+    timeout: SUBPROCESS_TIMEOUT_MS,
+    windowsHide: true,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+      GCM_INTERACTIVE: 'never',
+    },
+  });
+  const timedOut =
+    (res.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' ||
+    res.signal === 'SIGTERM';
   return {
-    ok: res.status === 0,
+    ok: !timedOut && res.status === 0,
     stdout: (res.stdout ?? '').trim(),
-    stderr: (res.stderr ?? '').trim(),
+    stderr: timedOut
+      ? `git ${args.join(' ')} timed out after ${SUBPROCESS_TIMEOUT_MS}ms`
+      : (res.stderr ?? '').trim(),
   };
 }
 
@@ -216,19 +236,30 @@ async function defaultCallOllamaGenerate(
   model: string,
   ollamaUrl: string,
 ): Promise<string> {
-  const response = await fetch(ollamaUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model,
-      stream: false,
-      format: 'json',
-      options: { temperature: 0 },
-      system:
-        'You are a strict TypeScript MTG rules engine debugger. Respond ONLY with valid JSON: {"patches":[{"filePath":"src/engine/<file>.ts","content":"<full updated file>"}]}. Never modify files outside src/engine/.',
-      prompt,
-    }),
-  });
+  let response: Response;
+  try {
+    response = await fetch(ollamaUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(OLLAMA_TIMEOUT_MS),
+      body: JSON.stringify({
+        model,
+        stream: false,
+        format: 'json',
+        options: { temperature: 0 },
+        system:
+          'You are a strict TypeScript MTG rules engine debugger. Respond ONLY with valid JSON: {"patches":[{"filePath":"src/engine/<file>.ts","content":"<full updated file>"}]}. Never modify files outside src/engine/.',
+        prompt,
+      }),
+    });
+  } catch (err) {
+    const isTimeout =
+      err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    if (isTimeout) {
+      throw new Error(`Ollama generate timed out after ${OLLAMA_TIMEOUT_MS}ms`);
+    }
+    throw err;
+  }
   if (!response.ok) {
     throw new Error(`Ollama HTTP ${response.status}: ${await response.text()}`);
   }
@@ -238,10 +269,23 @@ async function defaultCallOllamaGenerate(
 
 function defaultRunVitest() {
   const cmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-  const res = spawnSync(cmd, ['vitest', 'run'], { encoding: 'utf8' });
+  const res = spawnSync(cmd, ['vitest', 'run'], {
+    encoding: 'utf8',
+    timeout: SUBPROCESS_TIMEOUT_MS,
+    windowsHide: true,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+    },
+  });
+  const timedOut =
+    (res.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' ||
+    res.signal === 'SIGTERM';
   return {
-    ok: res.status === 0,
-    output: `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim(),
+    ok: !timedOut && res.status === 0,
+    output: timedOut
+      ? `npx vitest run timed out after ${SUBPROCESS_TIMEOUT_MS}ms`
+      : `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim(),
   };
 }
 
@@ -273,7 +317,7 @@ function createDefaultDeps(escalationsFile: string): AutoLoopDeps {
       );
       fs.writeFileSync(escalationsFile, `${cleaned.trimEnd()}\n${row}\n`, 'utf8');
     },
-    log: (line) => console.log(line),
+    log: flushLog,
   };
 }
 
@@ -386,17 +430,21 @@ export async function runAuditAutoLoop(
   let autoFixed = 0;
   let escalated = 0;
 
-  for (const bug of batch.grouped) {
+  const totalBugs = batch.grouped.length;
+  for (let bugIdx = 0; bugIdx < totalBugs; bugIdx += 1) {
+    const bug = batch.grouped[bugIdx]!;
+    const bugTag = `[${bugIdx + 1}/${totalBugs}]`;
     const slug = slugifyAuditSignature(bug.signature);
     const branchName = `autofix/audit-${slug}`;
     const dumpFilePath = path.join(args.failureOutputDir, `audit-${bug.sampleSeed}.json`);
 
     deps.log(
-      `[AUDIT:AUTO] Fixing unique bug (${bug.count}x, sample seed=${bug.sampleSeed}, seq=${bug.sampleSeq}, T${bug.sampleTurn}/${bug.sampleStep}) on branch ${branchName}`,
+      `[AUDIT:AUTO] ${bugTag} Fixing unique bug (${bug.count}x, sample seed=${bug.sampleSeed}, seq=${bug.sampleSeq}, T${bug.sampleTurn}/${bug.sampleStep}) on branch ${branchName}`,
     );
 
     const checkoutRes = deps.execGit(['checkout', '-B', branchName]);
     if (!checkoutRes.ok) {
+      deps.log(`[AUDIT:AUTO] ${bugTag} checkout failed: ${checkoutRes.stderr}`);
       escalated += 1;
       outcomes.push({
         signature: bug.signature,
@@ -429,10 +477,17 @@ export async function runAuditAutoLoop(
       const prompt = buildAuditFixPrompt(bug, attempts, lastFeedback, sourceContext);
 
       try {
+        deps.log(
+          `[AUDIT:AUTO] ${bugTag} attempt ${attempts}/${maxRetries} calling ollama (${model})...`,
+        );
         const raw = await deps.callOllamaGenerate(prompt, model, ollamaUrl);
         const patches = parseOllamaPatches(raw);
+        deps.log(
+          `[AUDIT:AUTO] ${bugTag} attempt ${attempts}/${maxRetries} ollama responded (${raw.length} chars, ${patches.length} patch(es))`,
+        );
         if (patches.length === 0) {
           lastFeedback = 'Ollama returned 0 patches.';
+          deps.log(`[AUDIT:AUTO] ${bugTag} attempt ${attempts}/${maxRetries} failed: ${lastFeedback}`);
           continue;
         }
 
@@ -441,14 +496,22 @@ export async function runAuditAutoLoop(
         }
 
         // Verify 1: full Vitest suite
+        deps.log(`[AUDIT:AUTO] ${bugTag} attempt ${attempts}/${maxRetries} running vitest...`);
         const vitestRes = deps.runVitest();
         if (!vitestRes.ok) {
           lastFeedback = `npx vitest run failed:\n${vitestRes.output.slice(-1500)}`;
+          deps.log(
+            `[AUDIT:AUTO] ${bugTag} attempt ${attempts}/${maxRetries} vitest failed; reverting patch`,
+          );
           deps.execGit(['checkout', '--', '.']);
           continue;
         }
+        deps.log(`[AUDIT:AUTO] ${bugTag} attempt ${attempts}/${maxRetries} vitest passed`);
 
         // Verify 2: re-run the failing seed through the auditor
+        deps.log(
+          `[AUDIT:AUTO] ${bugTag} attempt ${attempts}/${maxRetries} re-auditing seed=${bug.sampleSeed}...`,
+        );
         const reAudit = deps.runSingleAudit({
           format: args.format,
           seed: bug.sampleSeed,
@@ -465,6 +528,9 @@ export async function runAuditAutoLoop(
         );
         if (stillFails || reAudit.violations.length > 0) {
           lastFeedback = `Re-audit of seed ${bug.sampleSeed} still reported ${reAudit.violations.length} violation(s): ${JSON.stringify(reAudit.violations[0] ?? {})}`;
+          deps.log(
+            `[AUDIT:AUTO] ${bugTag} attempt ${attempts}/${maxRetries} re-audit failed (${reAudit.violations.length} violation(s)); reverting patch`,
+          );
           deps.execGit(['checkout', '--', '.']);
           continue;
         }
@@ -476,6 +542,7 @@ export async function runAuditAutoLoop(
           movedToRegressionPath = regressionPath;
         }
 
+        deps.log(`[AUDIT:AUTO] ${bugTag} committing fix on ${branchName}...`);
         deps.execGit(['add', 'src/engine', args.regressionsDir]);
         const commitRes = deps.execGit([
           'commit',
@@ -484,21 +551,32 @@ export async function runAuditAutoLoop(
         ]);
         if (!commitRes.ok) {
           lastFeedback = `Git commit failed: ${commitRes.stderr}`;
+          deps.log(`[AUDIT:AUTO] ${bugTag} commit failed: ${commitRes.stderr}`);
           deps.execGit(['checkout', '--', '.']);
           continue;
         }
 
         if (args.push) {
-          deps.execGit(['push', '-u', 'origin', branchName]);
+          deps.log(`[AUDIT:AUTO] ${bugTag} pushing branch ${branchName}...`);
+          const pushRes = deps.execGit(['push', '-u', 'origin', branchName]);
+          if (!pushRes.ok) {
+            deps.log(`[AUDIT:AUTO] ${bugTag} warning: git push failed: ${pushRes.stderr}`);
+          }
         }
 
         const hashRes = deps.execGit(['rev-parse', '--short', 'HEAD']);
         committedHash = hashRes.stdout || 'unknown';
         fixed = true;
         autoFixed += 1;
+        deps.log(
+          `[AUDIT:AUTO] ${bugTag} FIXED on ${branchName} (${committedHash}) in ${attempts} attempt(s)`,
+        );
         break;
       } catch (err) {
         lastFeedback = err instanceof Error ? err.message : String(err);
+        deps.log(
+          `[AUDIT:AUTO] ${bugTag} attempt ${attempts}/${maxRetries} error: ${lastFeedback}; reverting`,
+        );
         deps.execGit(['checkout', '--', '.']);
       }
     }
@@ -520,6 +598,7 @@ export async function runAuditAutoLoop(
       });
     } else {
       // All 3 retries failed -> revert, return to baseBranch, log to ESCALATIONS.md, continue
+      deps.log(`[AUDIT:AUTO] ${bugTag} exhausting retries; reverting and logging to ESCALATIONS.md...`);
       deps.execGit(['checkout', '--', '.']);
       deps.execGit(['reset', '--hard', 'HEAD']);
       deps.execGit(['checkout', baseBranch]);
@@ -535,9 +614,13 @@ export async function runAuditAutoLoop(
       });
 
       if (args.push) {
+        deps.log(`[AUDIT:AUTO] ${bugTag} pushing ESCALATIONS.md to ${baseBranch}...`);
         deps.execGit(['add', args.escalationsFile]);
         deps.execGit(['commit', '-m', `chore: log audit escalation ${slug}`]);
-        deps.execGit(['push', 'origin', baseBranch]);
+        const pushRes = deps.execGit(['push', 'origin', baseBranch]);
+        if (!pushRes.ok) {
+          deps.log(`[AUDIT:AUTO] ${bugTag} warning: git push ESCALATIONS.md failed: ${pushRes.stderr}`);
+        }
       }
 
       escalated += 1;

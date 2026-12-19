@@ -163,6 +163,66 @@ describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
     expect(escalations[0]?.summary).toContain('seq=99');
     expect(escalations[0]?.summary).toContain('T5/DECLARE_ATTACKERS');
     expect(gitCalls.some((c) => c[0] === 'add' && c[1] === 'ESCALATIONS.md')).toBe(true);
+    expect(logs.some((l) => l.includes('calling ollama'))).toBe(true);
+    expect(logs.some((l) => l.includes('ollama responded'))).toBe(true);
+    expect(logs.some((l) => l.includes('running vitest'))).toBe(true);
+    expect(logs.some((l) => l.includes('pushing branch'))).toBe(true);
     expect(logs.some((l) => l.includes('AUDIT AUTO-LOOP SUMMARY'))).toBe(true);
+  });
+
+  it('treats an Ollama timeout error as a failed attempt rather than hanging', async () => {
+    const bug = makeViolation(9, 'layers', 'Rule 613 Layers', 'Timeout test', 12);
+    const escalations: EscalationEntry[] = [];
+    const logs: string[] = [];
+    let calls = 0;
+
+    const deps: AutoLoopDeps = {
+      execGit: (args) =>
+        args[0] === 'rev-parse'
+          ? { ok: true, stdout: 'main', stderr: '' }
+          : { ok: true, stdout: '', stderr: '' },
+      callOllamaGenerate: async () => {
+        calls += 1;
+        throw new Error('Ollama generate timed out after 90000ms');
+      },
+      runBatch: () => ({
+        format: 'commander',
+        check: 'layers',
+        gamesRun: 1,
+        cleanGames: 0,
+        gamesWithViolations: 1,
+        totalViolations: 1,
+        grouped: groupViolations([bug]),
+        dumpPaths: ['tests/sim/failures/audit-9.json'],
+      }),
+      runSingleAudit: () => ({
+        seed: 9,
+        turnsPlayed: 5,
+        actionsExecuted: 10,
+        winnerId: null,
+        violations: [bug],
+      }),
+      runVitest: () => ({ ok: true, output: 'PASS' }),
+      readFile: () => '// src',
+      writeFile: () => {},
+      fileExists: () => true,
+      moveFile: () => {},
+      appendEscalation: (e) => {
+        escalations.push(e);
+      },
+      log: (l) => {
+        logs.push(l);
+      },
+    };
+
+    const res = await runAuditAutoLoop(
+      parseAutoLoopCliArgs(['--format=commander', '--games=1', '--check=layers']),
+      {},
+      deps,
+    );
+    expect(calls).toBe(3);
+    expect(res.escalated).toBe(1);
+    expect(escalations[0]?.summary).toContain('timed out after 90000ms');
+    expect(logs.some((l) => l.includes('timed out after 90000ms'))).toBe(true);
   });
 });

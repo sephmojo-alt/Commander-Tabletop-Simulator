@@ -26,6 +26,8 @@ import {
 export const HARD_MAX_RETRIES = 3;
 export const DEFAULT_OLLAMA_MODEL = 'qwen2.5-coder:7b';
 export const DEFAULT_OLLAMA_URL = 'http://localhost:11434/api/chat';
+export const AUTOFIX_OLLAMA_TIMEOUT_MS = 90_000;
+export const AUTOFIX_SUBPROCESS_TIMEOUT_MS = 60_000;
 
 const ALLOWED_ENGINE_PATH_RE = /^src\/engine\/[A-Za-z0-9_/-]+\.ts$/;
 
@@ -171,11 +173,25 @@ export function formatEscalationRow(entry: EscalationEntry): string {
 }
 
 function defaultExecGit(args: readonly string[]) {
-  const res = spawnSync('git', [...args], { encoding: 'utf8' });
+  const res = spawnSync('git', [...args], {
+    encoding: 'utf8',
+    timeout: AUTOFIX_SUBPROCESS_TIMEOUT_MS,
+    windowsHide: true,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+      GCM_INTERACTIVE: 'never',
+    },
+  });
+  const timedOut =
+    (res.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' ||
+    res.signal === 'SIGTERM';
   return {
-    ok: res.status === 0,
+    ok: !timedOut && res.status === 0,
     stdout: (res.stdout ?? '').trim(),
-    stderr: (res.stderr ?? '').trim(),
+    stderr: timedOut
+      ? `git ${args.join(' ')} timed out after ${AUTOFIX_SUBPROCESS_TIMEOUT_MS}ms`
+      : (res.stderr ?? '').trim(),
   };
 }
 
@@ -184,24 +200,35 @@ async function defaultCallOllama(
   model: string,
   ollamaUrl: string,
 ): Promise<string> {
-  const response = await fetch(ollamaUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model,
-      stream: false,
-      format: 'json',
-      options: { temperature: 0 },
-      messages: [
-        {
-          role: 'system',
-          content:
-            'You are a strict TypeScript MTG rules engine debugger. Respond ONLY with JSON: {"patches":[{"filePath":"src/engine/<file>.ts","content":"<full updated file>"}]}. Never modify files outside src/engine/.',
-        },
-        { role: 'user', content: prompt },
-      ],
-    }),
-  });
+  let response: Response;
+  try {
+    response = await fetch(ollamaUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(AUTOFIX_OLLAMA_TIMEOUT_MS),
+      body: JSON.stringify({
+        model,
+        stream: false,
+        format: 'json',
+        options: { temperature: 0 },
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You are a strict TypeScript MTG rules engine debugger. Respond ONLY with JSON: {"patches":[{"filePath":"src/engine/<file>.ts","content":"<full updated file>"}]}. Never modify files outside src/engine/.',
+          },
+          { role: 'user', content: prompt },
+        ],
+      }),
+    });
+  } catch (err) {
+    const isTimeout =
+      err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    if (isTimeout) {
+      throw new Error(`Ollama chat timed out after ${AUTOFIX_OLLAMA_TIMEOUT_MS}ms`);
+    }
+    throw err;
+  }
   if (!response.ok) {
     throw new Error(`Ollama HTTP ${response.status}: ${await response.text()}`);
   }
@@ -211,10 +238,23 @@ async function defaultCallOllama(
 
 function defaultRunVitest() {
   const cmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-  const res = spawnSync(cmd, ['vitest', 'run'], { encoding: 'utf8' });
+  const res = spawnSync(cmd, ['vitest', 'run'], {
+    encoding: 'utf8',
+    timeout: AUTOFIX_SUBPROCESS_TIMEOUT_MS,
+    windowsHide: true,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+    },
+  });
+  const timedOut =
+    (res.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' ||
+    res.signal === 'SIGTERM';
   return {
-    ok: res.status === 0,
-    output: `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim(),
+    ok: !timedOut && res.status === 0,
+    output: timedOut
+      ? `npx vitest run timed out after ${AUTOFIX_SUBPROCESS_TIMEOUT_MS}ms`
+      : `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim(),
   };
 }
 
@@ -471,7 +511,7 @@ export async function runAutofixLoop(
   const bot: SimBotMode = options.bot ?? 'fuzz';
   const maxTurns = options.maxTurns ?? 120;
   const failureOutputDir = options.failureOutputDir ?? path.join('tests', 'sim', 'failures');
-  const log = options.log ?? ((line: string) => console.log(line));
+  const log = options.log ?? ((line: string) => process.stdout.write(`${line}\n`));
   const runGame =
     options.runGame ??
     ((opts) =>
