@@ -40,11 +40,11 @@
     "layers :: Rule 613 Layers (Guide of Souls) :: Layer 1-7 characteristic drift: P/T 1/2 != 3/4; subtypes [Cleric,Human] != [Angel,Cleric,Human]; keywords [] != [FLYING]": {
       "signature": "layers :: Rule 613 Layers (Guide of Souls) :: Layer 1-7 characteristic drift: P/T 1/2 != 3/4; subtypes [Cleric,Human] != [Angel,Cleric,Human]; keywords [] != [FLYING]",
       "status": "escalated",
-      "count": 54,
+      "count": 55,
       "firstSeen": "2026-12-19T02:16:18.561Z",
-      "lastSeen": "2026-12-19T04:04:44.428Z",
-      "commitSha": "91731f0",
-      "sampleSeed": 41
+      "lastSeen": "2026-12-19T04:05:42.951Z",
+      "commitSha": "f2dedab",
+      "sampleSeed": 19
     },
     "layers :: Rule 613 Layers (Stalwart Bear) :: Layer 1-7 characteristic drift: P/T 2/2 != 6/6; subtypes [Soldier] != [Angel,Soldier]; keywords [] != [FLYING]": {
       "signature": "layers :: Rule 613 Layers (Stalwart Bear) :: Layer 1-7 characteristic drift: P/T 2/2 != 6/6; subtypes [Soldier] != [Angel,Soldier]; keywords [] != [FLYING]",
@@ -153,6 +153,24 @@
       "lastSeen": "2026-12-19T04:04:44.439Z",
       "commitSha": "91731f0",
       "sampleSeed": 541
+    },
+    "layers :: Rule 613 Layers (Winota, Joiner of Forces Recruit #11) :: Layer 1-7 characteristic drift: P/T 2/2 != 4/4; subtypes [Human,Warrior] != [Angel,Human,Warrior]; keywords [] != [FLYING]": {
+      "signature": "layers :: Rule 613 Layers (Winota, Joiner of Forces Recruit #11) :: Layer 1-7 characteristic drift: P/T 2/2 != 4/4; subtypes [Human,Warrior] != [Angel,Human,Warrior]; keywords [] != [FLYING]",
+      "status": "escalated",
+      "count": 1,
+      "firstSeen": "2026-12-19T04:05:42.952Z",
+      "lastSeen": "2026-12-19T04:05:42.952Z",
+      "commitSha": "f2dedab",
+      "sampleSeed": 27
+    },
+    "layers :: Rule 613 Layers (Winota, Joiner of Forces Recruit #45) :: Layer 1-7 characteristic drift: P/T 1/1 != 3/3; subtypes [Human,Warrior] != [Angel,Human,Warrior]; keywords [HASTE] != [FLYING,HASTE]": {
+      "signature": "layers :: Rule 613 Layers (Winota, Joiner of Forces Recruit #45) :: Layer 1-7 characteristic drift: P/T 1/1 != 3/3; subtypes [Human,Warrior] != [Angel,Human,Warrior]; keywords [HASTE] != [FLYING,HASTE]",
+      "status": "escalated",
+      "count": 1,
+      "firstSeen": "2026-12-19T04:05:42.954Z",
+      "lastSeen": "2026-12-19T04:05:42.954Z",
+      "commitSha": "f2dedab",
+      "sampleSeed": 9
     }
   }
 }
