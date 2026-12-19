@@ -210,7 +210,7 @@ async function defaultCallOllama(
         model,
         stream: false,
         format: 'json',
-        options: { temperature: 0 },
+        options: { num_predict: 1024, num_ctx: 8192, temperature: 0.1 },
         messages: [
           {
             role: 'system',
@@ -364,7 +364,7 @@ export async function runAutofix(
   let lastFeedback = '';
 
   const priorityFileContext = deps.fileExists('src/engine/priority.ts')
-    ? `--- src/engine/priority.ts ---\n${deps.readFile('src/engine/priority.ts').slice(0, 6000)}`
+    ? `--- src/engine/priority.ts ---\n${deps.readFile('src/engine/priority.ts').split(/\r?\n/).slice(0, 40).join('\n')}`
     : '';
 
   while (attempts < maxRetries) {

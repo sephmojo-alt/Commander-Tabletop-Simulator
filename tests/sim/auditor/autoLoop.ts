@@ -246,7 +246,7 @@ async function defaultCallOllamaGenerate(
         model,
         stream: false,
         format: 'json',
-        options: { temperature: 0 },
+        options: { num_predict: 1024, num_ctx: 8192, temperature: 0.1 },
         system:
           'You are a strict TypeScript MTG rules engine debugger. Respond ONLY with valid JSON: {"patches":[{"filePath":"src/engine/<file>.ts","content":"<full updated file>"}]}. Never modify files outside src/engine/.',
         prompt,
@@ -321,20 +321,81 @@ function createDefaultDeps(escalationsFile: string): AutoLoopDeps {
   };
 }
 
+function extractRelevantCodeWindow(
+  content: string,
+  checkName: AuditCheckName,
+  windowLines = 40,
+): string {
+  const lines = content.split(/\r?\n/);
+  if (lines.length <= windowLines) {
+    return content;
+  }
+
+  const anchorPattern: Record<AuditCheckName, RegExp> = {
+    triggers: /collectTriggersForEvents|flushTriggersToStack|AttackersDeclared/,
+    targets: /validateTargetSelection|getLegalTargets|buildTargetSelections/,
+    apnap: /getAPNAPOrder|flushTriggersToStack/,
+    sba: /runBaselineSbaLoop|runPriorityLoop/,
+    layers: /evaluateLayers|ApplyContinuousEffect|ContinuousEffect/,
+    format: /createInitialGameState|validateSideboardSession/,
+  };
+
+  const re = anchorPattern[checkName];
+  const hitIdx = lines.findIndex((l) => re.test(l));
+  const center = hitIdx === -1 ? 0 : hitIdx;
+  const start = Math.max(0, center - 10);
+  const end = Math.min(lines.length, start + windowLines);
+  return lines
+    .slice(start, end)
+    .map((l, idx) => `${start + idx + 1}: ${l}`)
+    .join('\n');
+}
+
+function readCompactLedgerTail(
+  deps: AutoLoopDeps,
+  dumpFilePath: string,
+  maxEntries = 15,
+): string {
+  if (!deps.fileExists(dumpFilePath)) {
+    return '';
+  }
+  try {
+    const raw = deps.readFile(dumpFilePath);
+    const parsed = JSON.parse(raw) as {
+      readonly ledgerTail?: readonly {
+        readonly seq: number;
+        readonly turn: number;
+        readonly step: string;
+        readonly kind: string;
+        readonly summary: string;
+      }[];
+    };
+    const tail = (parsed.ledgerTail ?? []).slice(-maxEntries);
+    if (tail.length === 0) return '';
+    return tail
+      .map((e) => `#${e.seq} T${e.turn}/${e.step} [${e.kind}] ${e.summary}`)
+      .join('\n');
+  } catch {
+    return '';
+  }
+}
+
 function buildAuditFixPrompt(
   bug: GroupedAuditViolation,
   attempt: number,
   previousFeedback: string,
   sourceContext: string,
+  ledgerTailText: string,
 ): string {
   return [
     `Event-Sourced Rules Auditor Autofix Attempt ${attempt}/${HARD_MAX_RETRIES}`,
     `Signature: ${bug.signature}`,
     `Sample Seed: ${bug.sampleSeed} | Ledger seq=${bug.sampleSeq} | Turn ${bug.sampleTurn} / ${bug.sampleStep}`,
-    `Expected contract value: ${JSON.stringify(bug.expected)}`,
-    `Actual engine value: ${JSON.stringify(bug.actual)}`,
+    `Expected: ${JSON.stringify(bug.expected)}`,
+    `Actual: ${JSON.stringify(bug.actual)}`,
+    ledgerTailText ? `Last ~15 ledger entries:\n${ledgerTailText}` : '',
     previousFeedback ? `Previous attempt feedback:\n${previousFeedback}` : '',
-    `Relevant src/engine files:\n${sourceContext}`,
+    `Relevant ~40-line code window:\n${sourceContext}`,
     `Return ONLY valid JSON: {"patches":[{"filePath":"src/engine/<file>.ts","content":"<full updated content>"}]}`,
   ]
     .filter(Boolean)
@@ -463,8 +524,9 @@ export async function runAuditAutoLoop(
     const candidateFiles = getRelevantEngineFilesForCheck(bug.checkName);
     const sourceContext = candidateFiles
       .filter((f) => deps.fileExists(f))
-      .map((f) => `--- ${f} ---\n${deps.readFile(f).slice(0, 5000)}`)
+      .map((f) => `--- ${f} ---\n${extractRelevantCodeWindow(deps.readFile(f), bug.checkName, 40)}`)
       .join('\n\n');
+    const ledgerTailText = readCompactLedgerTail(deps, dumpFilePath, 15);
 
     let attempts = 0;
     let fixed = false;
@@ -474,11 +536,17 @@ export async function runAuditAutoLoop(
 
     while (attempts < maxRetries) {
       attempts += 1;
-      const prompt = buildAuditFixPrompt(bug, attempts, lastFeedback, sourceContext);
+      const prompt = buildAuditFixPrompt(
+        bug,
+        attempts,
+        lastFeedback,
+        sourceContext,
+        ledgerTailText,
+      );
 
       try {
         deps.log(
-          `[AUDIT:AUTO] ${bugTag} attempt ${attempts}/${maxRetries} calling ollama (${model})...`,
+          `[AUDIT:AUTO] ${bugTag} attempt ${attempts}/${maxRetries} calling ollama (${model}, ${prompt.length} chars)...`,
         );
         const raw = await deps.callOllamaGenerate(prompt, model, ollamaUrl);
         const patches = parseOllamaPatches(raw);
