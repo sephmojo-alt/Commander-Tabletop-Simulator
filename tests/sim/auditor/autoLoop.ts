@@ -81,6 +81,7 @@ export interface ParsedAutoLoopArgs {
   readonly skipLocalComplex: boolean;
   readonly bot: SimBotMode;
   readonly seed?: number;
+  readonly bo3: boolean;
   readonly failureOutputDir: string;
   readonly regressionsDir: string;
   readonly escalationsFile: string;
@@ -175,6 +176,7 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
   let skipLocalComplex = true;
   let bot: SimBotMode = 'heuristic';
   let seed: number | undefined;
+  let bo3 = false;
   let failureOutputDir = path.join('tests', 'sim', 'failures');
   let regressionsDir = path.join('tests', 'sim', 'regressions');
   let escalationsFile = 'ESCALATIONS.md';
@@ -183,6 +185,8 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
   for (const arg of argv) {
     if (arg === '--push') {
       push = true;
+    } else if (arg === '--bo3') {
+      bo3 = true;
     } else if (arg === '--escalate-to-agy') {
       escalateToAgy = true;
     } else if (arg === '--skip-local-complex') {
@@ -239,6 +243,7 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
     skipLocalComplex,
     bot,
     ...(seed !== undefined ? { seed } : {}),
+    bo3,
     failureOutputDir,
     regressionsDir,
     escalationsFile,
@@ -688,6 +693,7 @@ export async function runAuditAutoLoop(
     reportOnly: false,
     bot: args.bot,
     failureOutputDir: args.failureOutputDir,
+    bo3: args.bo3,
   });
 
   if (batch.coverageWarning) {

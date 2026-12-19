@@ -15,10 +15,12 @@ import {
   createGuideOfSouls,
   createPheliaExuberantShepherd,
 } from '../../../src/data/cardPrimitives';
+import { applyAiSideboardToSession } from '../../../src/engine/ai/sideboard';
 import { getEngineConfigOverridesForFormat } from '../../../src/data/formats';
 import { parseManaCost } from '../../../src/engine/mana';
 import { dispatchAction } from '../../../src/engine/priority';
 import { createRngState } from '../../../src/engine/rng';
+import { createSideboardSession, validateSideboardSession } from '../../../src/engine/sideboard';
 import { createInitialGameState } from '../../../src/engine/state';
 import { advanceStep } from '../../../src/engine/turn';
 import {
@@ -93,6 +95,7 @@ export interface ParsedAuditorCliArgs {
   readonly reportOnly: boolean;
   readonly bot: SimBotMode;
   readonly failureOutputDir: string;
+  readonly bo3?: boolean;
 }
 
 export interface AuditedGameResult {
@@ -102,6 +105,7 @@ export interface AuditedGameResult {
   readonly winnerId: PlayerId | null;
   readonly violations: readonly AuditViolation[];
   readonly dumpPath?: string;
+  readonly finalState?: GameState;
 }
 
 export function parseAuditorCliArgs(argv: readonly string[]): ParsedAuditorCliArgs {
@@ -113,10 +117,13 @@ export function parseAuditorCliArgs(argv: readonly string[]): ParsedAuditorCliAr
   let reportOnly = false;
   let bot: SimBotMode = 'heuristic';
   let failureOutputDir = path.join('tests', 'sim', 'failures');
+  let bo3 = false;
 
   for (const arg of argv) {
     if (arg === '--report') {
       reportOnly = true;
+    } else if (arg === '--bo3') {
+      bo3 = true;
     } else if (arg.startsWith('--format=')) {
       const normalized = normalizeAuditFormat(arg.slice('--format='.length));
       if (normalized !== null) format = normalized;
@@ -148,6 +155,7 @@ export function parseAuditorCliArgs(argv: readonly string[]): ParsedAuditorCliAr
     reportOnly,
     bot,
     failureOutputDir,
+    bo3,
   };
 }
 
@@ -527,6 +535,117 @@ export function runAuditedGame(params: {
     winnerId: state.winnerId,
     violations,
     ...(dumpPath !== undefined ? { dumpPath } : {}),
+    finalState: state,
+  };
+}
+
+function collectObservedOpponentCards(
+  state: GameState | undefined,
+  opponentId: PlayerId,
+): readonly CardCharacteristics[] {
+  if (!state) return [];
+  const observed: CardCharacteristics[] = [];
+  const publicZones = new Set([Zone.Battlefield, Zone.Graveyard, Zone.Exile, Zone.Stack]);
+  for (const obj of Object.values(state.objects)) {
+    if (obj.ownerId === opponentId && publicZones.has(obj.zone)) {
+      observed.push(obj.base);
+    }
+  }
+  return observed;
+}
+
+export function runBo3AuditedMatch(params: {
+  readonly seed: number;
+  readonly maxTurns: number;
+  readonly check: AuditCheckSelection;
+  readonly bot: SimBotMode;
+  readonly contracts: CardContractsCache;
+  readonly reportOnly: boolean;
+  readonly failureOutputDir: string;
+  readonly decks: readonly PlayerDeckInput[];
+}): AuditedGameResult {
+  let currentDecks = params.decks;
+  const wins: Record<string, number> = { p1: 0, p2: 0 };
+  const allViolations: AuditViolation[] = [];
+  let totalTurns = 0;
+  let totalActions = 0;
+  let lastWinner: PlayerId | null = null;
+  let lastDumpPath: string | undefined;
+
+  for (let gameIdx = 0; gameIdx < 3; gameIdx += 1) {
+    const gameSeed = params.seed * 10 + gameIdx;
+    const res = runAuditedGame({
+      format: '60card',
+      seed: gameSeed,
+      maxTurns: params.maxTurns,
+      check: params.check,
+      bot: params.bot,
+      contracts: params.contracts,
+      reportOnly: params.reportOnly,
+      failureOutputDir: params.failureOutputDir,
+      decks: currentDecks,
+    });
+
+    totalTurns += res.turnsPlayed;
+    totalActions += res.actionsExecuted;
+    allViolations.push(...res.violations);
+    if (res.dumpPath) lastDumpPath = res.dumpPath;
+    if (res.winnerId === 'p1' || res.winnerId === 'p2') {
+      wins[res.winnerId] = (wins[res.winnerId] ?? 0) + 1;
+      lastWinner = res.winnerId;
+    }
+
+    if ((wins.p1 ?? 0) >= 2 || (wins.p2 ?? 0) >= 2 || gameIdx === 2) {
+      break;
+    }
+
+    // Between-game AI sideboarding + legality & zero-leakage checks
+    const p1Deck = currentDecks[0]!;
+    const p2Deck = currentDecks[1]!;
+    const p1Session = createSideboardSession(p1Deck, { format: 'STANDARD_2P' });
+    const p2Session = createSideboardSession(p2Deck, { format: 'STANDARD_2P' });
+
+    const p1Observed = collectObservedOpponentCards(res.finalState, 'p2');
+    const p2Observed = collectObservedOpponentCards(res.finalState, 'p1');
+    const p1OnPlay = res.winnerId === 'p2';
+    const p2OnPlay = res.winnerId === 'p1';
+
+    const p1Boarded = applyAiSideboardToSession(p1Session, p1Observed, p1OnPlay);
+    const p2Boarded = applyAiSideboardToSession(p2Session, p2Observed, p2OnPlay);
+
+    for (const [label, session] of [
+      ['p1', p1Boarded.session],
+      ['p2', p2Boarded.session],
+    ] as const) {
+      const validation = validateSideboardSession(session);
+      if (!validation.valid) {
+        allViolations.push({
+          checkName: 'format',
+          cardNameOrRule: `Bo3 Sideboard Legality (${label})`,
+          summary: validation.errors.join('; '),
+          seed: gameSeed,
+          seq: 0,
+          turn: 1,
+          step: TurnStep.Untap,
+          expected: 'valid >=60 maindeck & <=15 sideboard',
+          actual: validation,
+        });
+      }
+    }
+
+    currentDecks = [
+      { ...p1Deck, library: p1Boarded.session.maindeck, sideboard: p1Boarded.session.sideboard },
+      { ...p2Deck, library: p2Boarded.session.maindeck, sideboard: p2Boarded.session.sideboard },
+    ];
+  }
+
+  return {
+    seed: params.seed,
+    turnsPlayed: totalTurns,
+    actionsExecuted: totalActions,
+    winnerId: (wins.p1 ?? 0) >= 2 ? 'p1' : (wins.p2 ?? 0) >= 2 ? 'p2' : lastWinner,
+    violations: allViolations,
+    ...(lastDumpPath !== undefined ? { dumpPath: lastDumpPath } : {}),
   };
 }
 
@@ -558,17 +677,29 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
   for (let i = 0; i < seeds.length; i += 1) {
     const seed = seeds[i]!;
     const matchupDecks = schedule.length > 0 ? schedule[i % schedule.length] : undefined;
-    const res = runAuditedGame({
-      format: args.format,
-      seed,
-      maxTurns: args.maxTurns,
-      check: args.check,
-      bot: args.bot,
-      contracts,
-      reportOnly: args.reportOnly,
-      failureOutputDir: args.failureOutputDir,
-      ...(matchupDecks !== undefined ? { decks: matchupDecks } : {}),
-    });
+    const res =
+      args.bo3 && args.format === '60card' && matchupDecks && matchupDecks.length === 2
+        ? runBo3AuditedMatch({
+            seed,
+            maxTurns: args.maxTurns,
+            check: args.check,
+            bot: args.bot,
+            contracts,
+            reportOnly: args.reportOnly,
+            failureOutputDir: args.failureOutputDir,
+            decks: matchupDecks,
+          })
+        : runAuditedGame({
+            format: args.format,
+            seed,
+            maxTurns: args.maxTurns,
+            check: args.check,
+            bot: args.bot,
+            contracts,
+            reportOnly: args.reportOnly,
+            failureOutputDir: args.failureOutputDir,
+            ...(matchupDecks !== undefined ? { decks: matchupDecks } : {}),
+          });
 
     if (matchupDecks) {
       for (const deck of matchupDecks) {
