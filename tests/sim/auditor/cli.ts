@@ -781,9 +781,14 @@ export function runAuditedGame(params: {
     if (!obj || obj.isToken) return;
     const text = obj.base.oracleText?.trim();
     if (!text || isKeywordOnlyOracleText(text)) return;
-    if (obj.base.abilities.length === 0) {
+    const hasUnparsed =
+      obj.base.compileCoverage === 'PARTIAL' ||
+      (obj.base.unparsedClauses?.length ?? 0) > 0 ||
+      (obj.base.compileCoverage === undefined && obj.base.abilities.length === 0);
+    if (hasUnparsed) {
       bumpCard(obj.base.name, 'unhandledClause');
-      unhandledClausesSet.add(`${obj.base.name}: ${text.slice(0, 80)}`);
+      const snippet = obj.base.unparsedClauses?.[0] ?? text;
+      unhandledClausesSet.add(`${obj.base.name}: ${snippet.slice(0, 80)}`);
     }
   };
   for (const entry of ledger.getEntries()) {

@@ -114,6 +114,27 @@ function matchesTriggerEvent(
     return false;
   }
 
+  // CR 714.2b: CounterAdded filtering (counter type + Saga chapter threshold crossing)
+  if (event.type === EventType.CounterAdded) {
+    if (cond.counterType !== undefined && event.details?.counterType !== cond.counterType) {
+      return false;
+    }
+    if (cond.sagaChapter !== undefined) {
+      const targetObj = event.objectId ? state.objects[event.objectId] : undefined;
+      const newCount =
+        typeof event.details?.newCount === 'number'
+          ? event.details.newCount
+          : (targetObj?.counters['LORE'] ?? 0);
+      const prevCount =
+        typeof event.details?.previousCount === 'number'
+          ? event.details.previousCount
+          : Math.max(0, newCount - (event.amount ?? 1));
+      if (!(prevCount < cond.sagaChapter && newCount >= cond.sagaChapter)) {
+        return false;
+      }
+    }
+  }
+
   // Rule 508.3d: "Whenever you attack" fires ONLY when at least one creature is declared attacking
   if (event.type === EventType.AttackersDeclared) {
     const count = typeof event.details?.count === 'number' ? event.details.count : 0;

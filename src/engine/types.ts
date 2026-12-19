@@ -266,6 +266,8 @@ export interface CardCharacteristics {
   readonly loyalty: number | null;
   readonly defense: number | null;
   readonly sagaFinalChapter?: number;
+  readonly compileCoverage?: 'FULL' | 'PARTIAL';
+  readonly unparsedClauses?: readonly string[];
 }
 
 export interface LayerApplicationRecord {
@@ -625,6 +627,8 @@ export interface TriggerEventCondition {
   readonly attackerFilter?: ObjectFilter;
   readonly triggerOnSelfOnly?: boolean;
   readonly controllerRelation?: ControllerRelation;
+  readonly counterType?: CounterKey;
+  readonly sagaChapter?: number;
   /** Optional Rule 603.4 intervening-if predicate evaluated at trigger & resolution. */
   readonly interveningIf?: InterveningIfCondition;
 }
@@ -756,6 +760,9 @@ export enum ReplacementActionKind {
   EnterTapped = 'ENTER_TAPPED',
   EnterWithCounters = 'ENTER_WITH_COUNTERS',
   MultiplyCounters = 'MULTIPLY_COUNTERS',
+  MultiplyTokens = 'MULTIPLY_TOKENS',
+  ModifyDamage = 'MODIFY_DAMAGE',
+  DamageAsMinusCounters = 'DAMAGE_AS_MINUS_COUNTERS',
   PreventDamage = 'PREVENT_DAMAGE',
   SkipEvent = 'SKIP_EVENT',
 }
@@ -773,7 +780,9 @@ export interface ReplacementEffect {
   readonly destinationZone?: Zone;
   readonly counterType?: CounterKey;
   readonly amount?: number;
+  readonly additiveDelta?: number;
   readonly multiplier?: number;
+  readonly noncombatOnly?: boolean;
   readonly optional: boolean;
   readonly duration: EffectDuration;
   readonly timestamp: Timestamp;

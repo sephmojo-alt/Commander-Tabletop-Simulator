@@ -5,7 +5,10 @@
  * Never mutates input GameState or nested arrays/records.
  */
 
-import { resolveZoneChangeReplacement } from './replacements';
+import {
+  resolveEnteringBattlefieldReplacement,
+  resolveZoneChangeReplacement,
+} from './replacements';
 import {
   allocateEffectId,
   allocateEventId,
@@ -290,7 +293,7 @@ export function moveObjectToZone(
   current = tsAlloc.nextState;
   const newObjectId = objAlloc.id;
 
-  const newObj: CardObject = {
+  const baseEnteringObj: CardObject = {
     id: newObjectId,
     cardInstanceKey: oldObj.cardInstanceKey,
     cardDefId: oldObj.cardDefId,
@@ -303,12 +306,7 @@ export function moveObjectToZone(
     isToken: oldObj.isToken,
     isEmblem: oldObj.isEmblem,
     isCommander: oldObj.isCommander,
-    tapped:
-      finalDestination === Zone.Battlefield
-        ? (options?.tapped ??
-          (/\benters\s+tapped\b/i.test(oldObj.base.oracleText) &&
-            !/\bunless\b/i.test(oldObj.base.oracleText)))
-        : false,
+    tapped: false,
     flipped: false,
     faceDown: options?.faceDown ?? false,
     phasedOut: false,
@@ -324,6 +322,23 @@ export function moveObjectToZone(
     enteredBattlefieldTurn: finalDestination === Zone.Battlefield ? current.turnNumber : null,
   };
 
+  const etbRepl =
+    finalDestination === Zone.Battlefield
+      ? resolveEnteringBattlefieldReplacement(current, baseEnteringObj)
+      : undefined;
+
+  const newObj: CardObject = {
+    ...baseEnteringObj,
+    tapped:
+      finalDestination === Zone.Battlefield
+        ? (options?.tapped ??
+          (Boolean(etbRepl?.entersTapped) ||
+            (/\benters\s+tapped\b/i.test(oldObj.base.oracleText) &&
+              !/\bunless\b/i.test(oldObj.base.oracleText))))
+        : false,
+    counters: etbRepl ? etbRepl.initialCounters : {},
+  };
+
   remainingObjects[newObjectId] = newObj;
   current = {
     ...current,
@@ -334,7 +349,7 @@ export function moveObjectToZone(
 
   const emitted: GameEvent[] = [];
 
-  for (const effectId of repl.appliedEffectIds) {
+  for (const effectId of [...repl.appliedEffectIds, ...(etbRepl?.appliedEffectIds ?? [])]) {
     const replEvt = appendEvent(current, {
       type: EventType.ReplacementApplied,
       playerId: newObj.ownerId,
@@ -432,6 +447,21 @@ export function moveObjectToZone(
     });
     current = etb.nextState;
     emitted.push(etb.event);
+
+    if (etbRepl) {
+      for (const [counterType, amt] of Object.entries(etbRepl.initialCounters)) {
+        if (amt <= 0) continue;
+        const ctrEvt = appendEvent(current, {
+          type: EventType.CounterAdded,
+          playerId: newObj.controllerId,
+          objectId: newObjectId,
+          amount: amt,
+          details: { counterType, previousCount: 0, newCount: amt },
+        });
+        current = ctrEvt.nextState;
+        emitted.push(ctrEvt.event);
+      }
+    }
   }
 
   return {

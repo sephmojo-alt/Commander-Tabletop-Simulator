@@ -19,6 +19,7 @@ import {
   type CardCharacteristics,
   type ManaAbility,
 } from '../engine/types';
+import { compileOracleText } from './oracleCompiler';
 
 export interface ScryfallFaceInput {
   readonly name?: string;
@@ -285,8 +286,17 @@ function mapFace(
   const colors = parseColors(face.colors);
   const keywords = parseKeywords(keywordsRaw, oracleText);
 
-  const abilities: Ability[] = [];
-  if (cardTypes.includes(CardType.Land)) {
+  const compiled = compileOracleText({
+    name,
+    oracleText,
+    cardTypes,
+    subtypes,
+    keywords,
+  });
+
+  const abilities: Ability[] = [...compiled.abilities];
+  const hasCompiledMana = abilities.some((a) => a.kind === AbilityKind.Mana);
+  if (cardTypes.includes(CardType.Land) && !hasCompiledMana) {
     abilities.push(...buildLandManaAbilities(name, subtypes, oracleText));
   }
 
@@ -306,6 +316,13 @@ function mapFace(
     toughness: cardTypes.includes(CardType.Creature) ? (parseStat(face.toughness) ?? 0) : null,
     loyalty: cardTypes.includes(CardType.Planeswalker) ? parseStat(face.loyalty) : null,
     defense: cardTypes.includes(CardType.Battle) ? parseStat(face.defense) : null,
+    ...(compiled.sagaFinalChapter !== undefined
+      ? { sagaFinalChapter: compiled.sagaFinalChapter }
+      : {}),
+    compileCoverage: compiled.compileCoverage,
+    ...(compiled.unparsedClauses.length > 0
+      ? { unparsedClauses: compiled.unparsedClauses }
+      : {}),
   };
 }
 

@@ -1,0 +1,421 @@
+import { describe, expect, it } from 'vitest';
+import { mapScryfallCardToDeckEntry } from '../../src/data/scryfallMapper';
+import { evaluateAllCharacteristics } from '../../src/engine/layers';
+import { addManaToPool, parseManaCost } from '../../src/engine/mana';
+import { dispatchAction } from '../../src/engine/priority';
+import { createInitialGameState } from '../../src/engine/state';
+import {
+  ActionType,
+  CardType,
+  Color,
+  CounterType,
+  EventType,
+  Keyword,
+  ManaType,
+  TurnStep,
+  Zone,
+  type CardCharacteristics,
+  type DeckCardEntry,
+  type GameState,
+  type PlayerDeckInput,
+} from '../../src/engine/types';
+import { moveObjectToZone } from '../../src/engine/zones';
+
+function makeVanilla(name: string, power = 4, toughness = 4): CardCharacteristics {
+  return {
+    name,
+    manaCost: parseManaCost('{2}'),
+    manaValue: 2,
+    colors: [],
+    colorIdentity: [],
+    supertypes: [],
+    cardTypes: [CardType.Creature],
+    subtypes: ['Beast'],
+    oracleText: '',
+    abilities: [],
+    keywords: [],
+    power,
+    toughness,
+    loyalty: null,
+    defense: null,
+  };
+}
+
+function makeDecks(p1Cards: readonly DeckCardEntry[], p2Cards: readonly DeckCardEntry[]): PlayerDeckInput[] {
+  const pad = (prefix: string, n: number): DeckCardEntry[] =>
+    Array.from({ length: n }, (_, i) => ({
+      cardDefId: `${prefix}_pad_${i}`,
+      base: makeVanilla(`${prefix} Filler ${i}`, 2, 2),
+    }));
+  return [
+    {
+      playerId: 'p1',
+      name: 'P1',
+      commanders: [],
+      library: [...p1Cards, ...pad('p1', Math.max(0, 10 - p1Cards.length))],
+    },
+    {
+      playerId: 'p2',
+      name: 'P2',
+      commanders: [],
+      library: [...p2Cards, ...pad('p2', Math.max(0, 10 - p2Cards.length))],
+    },
+  ];
+}
+
+function findCard(state: GameState, playerId: string, name: string): string {
+  const p = state.players[playerId]!;
+  return [...p.hand, ...p.library].find((id) => state.objects[id]?.base.name === name)!;
+}
+
+function putInHandWithMana(
+  state: GameState,
+  playerId: string,
+  name: string,
+  mana: Partial<Record<ManaType, number>>,
+): { readonly state: GameState; readonly objectId: string } {
+  const id = findCard(state, playerId, name);
+  const moved =
+    state.objects[id]?.zone === Zone.Hand
+      ? { nextState: state, newObjectId: id }
+      : moveObjectToZone(state, id, Zone.Hand);
+  return {
+    objectId: moved.newObjectId,
+    state: {
+      ...moved.nextState,
+      step: TurnStep.Main1,
+      activePlayerId: playerId,
+      priorityPlayerId: playerId,
+      players: {
+        ...moved.nextState.players,
+        [playerId]: {
+          ...moved.nextState.players[playerId]!,
+          manaPool: addManaToPool(moved.nextState.players[playerId]!.manaPool, mana),
+        },
+      },
+    },
+  };
+}
+
+function resolveStack(state: GameState): { readonly state: GameState; readonly events: readonly import('../../src/engine/types').GameEvent[] } {
+  let cur = state;
+  const allEvents = [];
+  for (let i = 0; i < 10 && cur.stack.length > 0; i += 1) {
+    const prio = cur.priorityPlayerId ?? cur.activePlayerId;
+    const res = dispatchAction(cur, { type: ActionType.PassPriority, playerId: prio });
+    expect(res.errors).toEqual([]);
+    cur = res.nextState;
+    allEvents.push(...res.events);
+  }
+  return { state: cur, events: allEvents };
+}
+
+describe('General Compositional Oracle-Text Compiler (Zero Hand-Coded Cards)', () => {
+  it('compiles Doubling Season + Raise the Alarm + Hardened counters purely from Scryfall text and doubles tokens & counters via CR 614', () => {
+    const doubling = mapScryfallCardToDeckEntry({
+      name: 'Doubling Season',
+      mana_cost: '{4}{G}',
+      cmc: 5,
+      type_line: 'Enchantment',
+      oracle_text:
+        'If an effect would create one or more tokens under your control, it creates twice that many of those tokens instead.\nIf an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead.',
+      colors: ['G'],
+      color_identity: ['G'],
+    });
+    expect(doubling.base.compileCoverage).toBe('FULL');
+
+    const raiseAlarm = mapScryfallCardToDeckEntry({
+      name: 'Raise the Alarm',
+      mana_cost: '{1}{W}',
+      cmc: 2,
+      type_line: 'Instant',
+      oracle_text: 'Create two 1/1 white Soldier creature tokens.',
+      colors: ['W'],
+      color_identity: ['W'],
+    });
+    expect(raiseAlarm.base.compileCoverage).toBe('FULL');
+
+    const pumpCounter = mapScryfallCardToDeckEntry({
+      name: 'Travel Preparations',
+      mana_cost: '{1}{G}',
+      cmc: 2,
+      type_line: 'Sorcery',
+      oracle_text: 'Put a +1/+1 counter on target creature.',
+      colors: ['G'],
+      color_identity: ['G'],
+    });
+    expect(pumpCounter.base.compileCoverage).toBe('FULL');
+
+    let state = createInitialGameState(
+      makeDecks(
+        [
+          { cardDefId: 'ds', ...doubling },
+          { cardDefId: 'rta', ...raiseAlarm },
+          { cardDefId: 'tp', ...pumpCounter },
+        ],
+        [],
+      ),
+      10,
+    ).state;
+
+    // Put Doubling Season on battlefield under p1
+    state = moveObjectToZone(state, findCard(state, 'p1', 'Doubling Season'), Zone.Battlefield, {
+      controllerId: 'p1',
+    }).nextState;
+
+    // Cast Raise the Alarm -> should create 4 Soldier tokens (2 * 2) and emit ReplacementApplied!
+    const castSetup = putInHandWithMana(state, 'p1', 'Raise the Alarm', {
+      [ManaType.White]: 1,
+      [ManaType.Colorless]: 1,
+    });
+    const castRes = dispatchAction(castSetup.state, {
+      type: ActionType.CastSpell,
+      playerId: 'p1',
+      objectId: castSetup.objectId,
+      fromZone: Zone.Hand,
+    });
+    expect(castRes.errors).toEqual([]);
+    const resolved = resolveStack(castRes.nextState);
+    state = resolved.state;
+
+    const soldiers = state.battlefield.filter((id) => state.objects[id]?.base.name === 'Soldier');
+    expect(soldiers).toHaveLength(4);
+    expect(resolved.events.some((e) => e.type === EventType.ReplacementApplied)).toBe(true);
+
+    // Put 1 +1/+1 counter on a Soldier -> Doubling Season doubles it to 2!
+    const ctrSetup = putInHandWithMana(state, 'p1', 'Travel Preparations', {
+      [ManaType.Green]: 1,
+      [ManaType.Colorless]: 1,
+    });
+    const castCtr = dispatchAction(ctrSetup.state, {
+      type: ActionType.CastSpell,
+      playerId: 'p1',
+      objectId: ctrSetup.objectId,
+      fromZone: Zone.Hand,
+      targets: [{ kind: 'OBJECT', id: soldiers[0]! }],
+    });
+    expect(castCtr.errors).toEqual([]);
+    const ctrResolved = resolveStack(castCtr.nextState);
+    expect(ctrResolved.state.objects[soldiers[0]!]?.counters[CounterType.PlusOnePlusOne]).toBe(2);
+  });
+
+  it('compiles Soul-Scar Mage, Embermaw Hellion, and Lightning Bolt purely from Scryfall text and chains CR 614 damage replacements', () => {
+    const soulScar = mapScryfallCardToDeckEntry({
+      name: 'Soul-Scar Mage',
+      mana_cost: '{R}',
+      cmc: 1,
+      type_line: 'Creature — Human Wizard',
+      oracle_text:
+        'Prowess\nIf a source you control would deal noncombat damage to a creature an opponent controls, put that many -1/-1 counters on that creature instead.',
+      colors: ['R'],
+      color_identity: ['R'],
+      power: '1',
+      toughness: '2',
+      keywords: ['Prowess'],
+    });
+    expect(soulScar.base.compileCoverage).toBe('FULL');
+
+    const hellion = mapScryfallCardToDeckEntry({
+      name: 'Embermaw Hellion',
+      mana_cost: '{3}{R}{R}',
+      cmc: 5,
+      type_line: 'Creature — Hellion',
+      oracle_text:
+        'Trample\nIf another red source you control would deal damage to a permanent or player, it deals that much damage plus 1 instead.',
+      colors: ['R'],
+      color_identity: ['R'],
+      power: '4',
+      toughness: '5',
+      keywords: ['Trample'],
+    });
+    expect(hellion.base.compileCoverage).toBe('FULL');
+
+    const bolt = mapScryfallCardToDeckEntry({
+      name: 'Lightning Bolt',
+      mana_cost: '{R}',
+      cmc: 1,
+      type_line: 'Instant',
+      oracle_text: 'Lightning Bolt deals 3 damage to any target.',
+      colors: ['R'],
+      color_identity: ['R'],
+    });
+    expect(bolt.base.compileCoverage).toBe('FULL');
+
+    let state = createInitialGameState(
+      makeDecks(
+        [
+          { cardDefId: 'ssm', ...soulScar },
+          { cardDefId: 'eh', ...hellion },
+          { cardDefId: 'bolt', ...bolt },
+        ],
+        [{ cardDefId: 'opp_beast', base: makeVanilla('Target Beast', 5, 5) }],
+      ),
+      11,
+    ).state;
+
+    state = moveObjectToZone(state, findCard(state, 'p1', 'Soul-Scar Mage'), Zone.Battlefield, {
+      controllerId: 'p1',
+    }).nextState;
+    state = moveObjectToZone(state, findCard(state, 'p1', 'Embermaw Hellion'), Zone.Battlefield, {
+      controllerId: 'p1',
+    }).nextState;
+    const oppBeastMoved = moveObjectToZone(
+      state,
+      findCard(state, 'p2', 'Target Beast'),
+      Zone.Battlefield,
+      { controllerId: 'p2' },
+    );
+    state = oppBeastMoved.nextState;
+
+    // Cast Lightning Bolt at opponent's 5/5 Beast:
+    // Embermaw Hellion boosts 3 -> 4 damage, then Soul-Scar Mage converts 4 noncombat damage -> four -1/-1 counters!
+    const boltSetup = putInHandWithMana(state, 'p1', 'Lightning Bolt', { [ManaType.Red]: 1 });
+    const castBolt = dispatchAction(boltSetup.state, {
+      type: ActionType.CastSpell,
+      playerId: 'p1',
+      objectId: boltSetup.objectId,
+      fromZone: Zone.Hand,
+      targets: [{ kind: 'OBJECT', id: oppBeastMoved.newObjectId }],
+    });
+    expect(castBolt.errors).toEqual([]);
+    const res = resolveStack(castBolt.nextState);
+    const evalState = evaluateAllCharacteristics(res.state);
+    const beast = evalState.objects[oppBeastMoved.newObjectId]!;
+    expect(beast.damageMarked).toBe(0);
+    expect(beast.counters[CounterType.MinusOneMinusOne]).toBe(4);
+    expect(beast.computed?.effective.power).toBe(1);
+    expect(beast.computed?.effective.toughness).toBe(1);
+  });
+
+  it('compiles Colossal Growth (Layer 7c + Layer 6 EOT), Glorious Anthem (Layer 7c), and Topography Tracker (ETB Map token) purely from Scryfall text', () => {
+    const colossal = mapScryfallCardToDeckEntry({
+      name: 'Colossal Growth',
+      mana_cost: '{1}{G}',
+      cmc: 2,
+      type_line: 'Instant',
+      oracle_text: 'Target creature gets +4/+4 and gains trample and haste until end of turn.',
+      colors: ['G'],
+      color_identity: ['G'],
+    });
+    expect(colossal.base.compileCoverage).toBe('FULL');
+
+    const anthem = mapScryfallCardToDeckEntry({
+      name: 'Glorious Anthem',
+      mana_cost: '{1}{W}{W}',
+      cmc: 3,
+      type_line: 'Enchantment',
+      oracle_text: 'Creatures you control get +1/+1.',
+      colors: ['W'],
+      color_identity: ['W'],
+    });
+    expect(anthem.base.compileCoverage).toBe('FULL');
+
+    const tracker = mapScryfallCardToDeckEntry({
+      name: 'Topography Tracker',
+      mana_cost: '{2}{G}',
+      cmc: 3,
+      type_line: 'Creature — Merfolk Scout',
+      oracle_text: 'When this creature enters, create a Map token.',
+      colors: ['G'],
+      color_identity: ['G'],
+      power: '2',
+      toughness: '2',
+    });
+    expect(tracker.base.compileCoverage).toBe('FULL');
+
+    let state = createInitialGameState(
+      makeDecks(
+        [
+          { cardDefId: 'cg', ...colossal },
+          { cardDefId: 'ga', ...anthem },
+          { cardDefId: 'tt', ...tracker },
+        ],
+        [],
+      ),
+      12,
+    ).state;
+
+    state = moveObjectToZone(state, findCard(state, 'p1', 'Glorious Anthem'), Zone.Battlefield, {
+      controllerId: 'p1',
+    }).nextState;
+
+    // Cast Topography Tracker -> resolves, enters as 3/3 (Glorious Anthem), ETB triggers and creates a Map artifact token
+    const ttSetup = putInHandWithMana(state, 'p1', 'Topography Tracker', {
+      [ManaType.Green]: 1,
+      [ManaType.Colorless]: 2,
+    });
+    const castTt = dispatchAction(ttSetup.state, {
+      type: ActionType.CastSpell,
+      playerId: 'p1',
+      objectId: ttSetup.objectId,
+      fromZone: Zone.Hand,
+    });
+    expect(castTt.errors).toEqual([]);
+    state = resolveStack(castTt.nextState).state;
+
+    const trackerBfId = state.battlefield.find(
+      (id) => state.objects[id]?.base.name === 'Topography Tracker',
+    )!;
+    expect(trackerBfId).toBeDefined();
+    expect(state.battlefield.some((id) => state.objects[id]?.base.name === 'Map')).toBe(true);
+
+    // Cast Colossal Growth targeting Topography Tracker -> 2+1+4 = 7/7 with Trample & Haste
+    const cgSetup = putInHandWithMana(state, 'p1', 'Colossal Growth', {
+      [ManaType.Green]: 1,
+      [ManaType.Colorless]: 1,
+    });
+    const castCg = dispatchAction(cgSetup.state, {
+      type: ActionType.CastSpell,
+      playerId: 'p1',
+      objectId: cgSetup.objectId,
+      fromZone: Zone.Hand,
+      targets: [{ kind: 'OBJECT', id: trackerBfId }],
+    });
+    expect(castCg.errors).toEqual([]);
+    const evalAfter = evaluateAllCharacteristics(resolveStack(castCg.nextState).state);
+    const effTracker = evalAfter.objects[trackerBfId]!.computed!.effective;
+    expect(effTracker.power).toBe(7);
+    expect(effTracker.toughness).toBe(7);
+    expect(effTracker.keywords).toContain(Keyword.Trample);
+    expect(effTracker.keywords).toContain(Keyword.Haste);
+  });
+
+  it('compiles Saga chapters (CR 714) purely from text, enters with 1 lore counter, triggers Chapter I, and honestly marks uncompiled clauses PARTIAL', () => {
+    const saga = mapScryfallCardToDeckEntry({
+      name: 'Fable of the Mirror-Breaker',
+      mana_cost: '{2}{R}',
+      cmc: 3,
+      type_line: 'Enchantment — Saga',
+      oracle_text:
+        '(As this Saga enters and after your draw step, add a lore counter.)\nI — Create a 2/2 red Goblin Shaman creature token.\nII — You may discard up to two cards. If you do, draw that many cards.\nIII — Exile this Saga, then return it to the battlefield transformed under your control.',
+      colors: ['R'],
+      color_identity: ['R'],
+    });
+    expect(saga.base.sagaFinalChapter).toBe(3);
+    // Chapter I compiled cleanly, exotic Chapters II/III honestly flagged in unparsedClauses!
+    expect(saga.base.compileCoverage).toBe('PARTIAL');
+    expect(saga.base.unparsedClauses?.length).toBeGreaterThanOrEqual(1);
+
+    const sagaSetup = putInHandWithMana(
+      createInitialGameState(makeDecks([{ cardDefId: 'fable', ...saga }], []), 13).state,
+      'p1',
+      'Fable of the Mirror-Breaker',
+      { [ManaType.Red]: 1, [ManaType.Colorless]: 2 },
+    );
+    const castSaga = dispatchAction(sagaSetup.state, {
+      type: ActionType.CastSpell,
+      playerId: 'p1',
+      objectId: sagaSetup.objectId,
+      fromZone: Zone.Hand,
+    });
+    expect(castSaga.errors).toEqual([]);
+    const resolved = resolveStack(castSaga.nextState);
+    const sagaBfId = resolved.state.battlefield.find(
+      (id) => resolved.state.objects[id]?.base.name === 'Fable of the Mirror-Breaker',
+    )!;
+    expect(resolved.state.objects[sagaBfId]?.counters[CounterType.Lore]).toBe(1);
+    expect(
+      resolved.state.battlefield.some((id) => resolved.state.objects[id]?.base.name === 'Goblin Shaman'),
+    ).toBe(true);
+  });
+});

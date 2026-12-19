@@ -15,6 +15,11 @@ import {
   allocateTriggerId,
   shuffleArray,
 } from './rng';
+import {
+  resolveCounterPlacementReplacement,
+  resolveDamageReplacement,
+  resolveTokenCreationReplacement,
+} from './replacements';
 import { matchesObjectFilter } from './search';
 import { buildStackItemDetails, createCardObject } from './state';
 export { buildStackItemDetails } from './state';
@@ -352,42 +357,120 @@ export function executeEffectPrimitive(
         if (t.kind === 'PLAYER') {
           const p = current.players[t.id];
           if (!p) continue;
+          const dmgRepl = resolveDamageReplacement(
+            current,
+            sourceObj,
+            context.controllerId,
+            undefined,
+            amt,
+            Boolean(effect.isCombatDamage),
+          );
+          for (const effectId of dmgRepl.appliedEffectIds) {
+            const replEvt = appendEvent(current, {
+              type: EventType.ReplacementApplied,
+              playerId: t.id,
+              sourceId: context.sourceId,
+              details: { effectId, originalAmount: amt, replacedAmount: dmgRepl.amount },
+            });
+            current = replEvt.nextState;
+            emitted.push(replEvt.event);
+          }
+          const finalAmt = dmgRepl.amount;
+          if (finalAmt <= 0) continue;
           current = {
             ...current,
             players: {
               ...current.players,
-              [t.id]: { ...p, life: p.life - amt },
+              [t.id]: { ...p, life: p.life - finalAmt },
             },
           };
-          totalDealt += amt;
+          totalDealt += finalAmt;
           const dmgEvt = appendEvent(current, {
             type: EventType.DamageDealt,
             playerId: t.id,
             sourceId: context.sourceId,
-            amount: amt,
+            amount: finalAmt,
           });
           current = dmgEvt.nextState;
           emitted.push(dmgEvt.event);
         } else if (t.kind === 'OBJECT') {
           const obj = current.objects[t.id];
           if (!obj || obj.zone !== Zone.Battlefield) continue;
+          const dmgRepl = resolveDamageReplacement(
+            current,
+            sourceObj,
+            context.controllerId,
+            obj,
+            amt,
+            Boolean(effect.isCombatDamage),
+          );
+          for (const effectId of dmgRepl.appliedEffectIds) {
+            const replEvt = appendEvent(current, {
+              type: EventType.ReplacementApplied,
+              objectId: t.id,
+              sourceId: context.sourceId,
+              details: {
+                effectId,
+                originalAmount: amt,
+                replacedAmount: dmgRepl.amount,
+                asMinusOneCounters: dmgRepl.asMinusOneCounters,
+              },
+            });
+            current = replEvt.nextState;
+            emitted.push(replEvt.event);
+          }
+          const finalAmt = dmgRepl.amount;
+          if (finalAmt <= 0) continue;
+          if (dmgRepl.asMinusOneCounters) {
+            const ctrRepl = resolveCounterPlacementReplacement(
+              current,
+              obj,
+              CounterType.MinusOneMinusOne,
+              finalAmt,
+            );
+            const ctrAmt = ctrRepl.amount;
+            const prevCtr = obj.counters[CounterType.MinusOneMinusOne] ?? 0;
+            current = {
+              ...current,
+              objects: {
+                ...current.objects,
+                [t.id]: {
+                  ...obj,
+                  counters: {
+                    ...obj.counters,
+                    [CounterType.MinusOneMinusOne]: prevCtr + ctrAmt,
+                  },
+                },
+              },
+            };
+            const ctrEvt = appendEvent(current, {
+              type: EventType.CounterAdded,
+              objectId: t.id,
+              sourceId: context.sourceId,
+              amount: ctrAmt,
+              details: { counterType: CounterType.MinusOneMinusOne },
+            });
+            current = ctrEvt.nextState;
+            emitted.push(ctrEvt.event);
+            continue;
+          }
           current = {
             ...current,
             objects: {
               ...current.objects,
               [t.id]: {
                 ...obj,
-                damageMarked: obj.damageMarked + amt,
+                damageMarked: obj.damageMarked + finalAmt,
                 deathtouchDamageMarked: obj.deathtouchDamageMarked || hasDeathtouch,
               },
             },
           };
-          totalDealt += amt;
+          totalDealt += finalAmt;
           const dmgEvt = appendEvent(current, {
             type: EventType.DamageDealt,
             objectId: t.id,
             sourceId: context.sourceId,
-            amount: amt,
+            amount: finalAmt,
           });
           current = dmgEvt.nextState;
           emitted.push(dmgEvt.event);
@@ -787,8 +870,29 @@ export function executeEffectPrimitive(
       for (const id of resolveObjectRecipients(current, effect.recipient, context)) {
         const obj = current.objects[id];
         if (!obj) continue;
+        let finalAmount = effect.amount;
+        if (isAdd) {
+          const ctrRepl = resolveCounterPlacementReplacement(current, obj, effect.counterType, effect.amount);
+          finalAmount = ctrRepl.amount;
+          for (const effectId of ctrRepl.appliedEffectIds) {
+            const replEvt = appendEvent(current, {
+              type: EventType.ReplacementApplied,
+              objectId: id,
+              sourceId: context.sourceId,
+              details: {
+                effectId,
+                counterType: effect.counterType,
+                originalAmount: effect.amount,
+                replacedAmount: finalAmount,
+              },
+            });
+            current = replEvt.nextState;
+            emitted.push(replEvt.event);
+          }
+        }
+        if (finalAmount <= 0) continue;
         const prev = obj.counters[effect.counterType] ?? 0;
-        const next = isAdd ? prev + effect.amount : Math.max(0, prev - effect.amount);
+        const next = isAdd ? prev + finalAmount : Math.max(0, prev - finalAmount);
         current = {
           ...current,
           objects: {
@@ -805,8 +909,8 @@ export function executeEffectPrimitive(
         const evt = appendEvent(current, {
           type: isAdd ? EventType.CounterAdded : EventType.CounterRemoved,
           objectId: id,
-          amount: effect.amount,
-          details: { counterType: effect.counterType },
+          amount: finalAmount,
+          details: { counterType: effect.counterType, previousCount: prev, newCount: next },
         });
         current = evt.nextState;
         emitted.push(evt.event);
@@ -818,7 +922,22 @@ export function executeEffectPrimitive(
       const recipients = resolvePlayerRecipients(current, effect.recipient, context);
       const targetPlayers = recipients.length > 0 ? recipients : [context.controllerId];
       for (const pid of targetPlayers) {
-        for (let i = 0; i < effect.token.count; i += 1) {
+        const tokRepl = resolveTokenCreationReplacement(current, pid, effect.token.count);
+        for (const effectId of tokRepl.appliedEffectIds) {
+          const replEvt = appendEvent(current, {
+            type: EventType.ReplacementApplied,
+            playerId: pid,
+            sourceId: context.sourceId,
+            details: {
+              effectId,
+              originalCount: effect.token.count,
+              replacedCount: tokRepl.count,
+            },
+          });
+          current = replEvt.nextState;
+          emitted.push(replEvt.event);
+        }
+        for (let i = 0; i < tokRepl.count; i += 1) {
           const objAlloc = allocateObjectId(current);
           current = objAlloc.nextState;
           const tsAlloc = allocateTimestamp(current);
