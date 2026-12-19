@@ -8,6 +8,7 @@
     "sim": "tsx tests/sim/runner.ts",
     "autofix": "tsx tests/sim/autofix.ts",
     "audit:auto": "tsx tests/sim/auditor/autoLoop.ts",
+    "audit:sweep": "node scripts/run-local-sweep.mjs",
     "sync:mtg-data": "tsx scripts/sync-mtg-data.ts"
   },
   "devDependencies": {
