@@ -10,6 +10,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Action, GameState, TurnStep } from '../../../src/engine/types';
 import type { AuditCheckName, AuditCheckSelection, AuditFormatMode, AuditViolation } from './checks';
+import { canonicalizeViolationSignature } from './bugHistory';
 import type { SerializableLedgerEntry } from './ledger';
 
 export interface GroupedAuditViolation {
@@ -60,7 +61,7 @@ export interface AuditBatchSummary {
 }
 
 export function violationSignature(v: AuditViolation): string {
-  return `${v.checkName} :: ${v.cardNameOrRule} :: ${v.summary}`;
+  return canonicalizeViolationSignature(v);
 }
 
 export function groupViolations(

@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { TurnStep } from '../../../src/engine/types';
 import type { EscalationEntry } from '../autofix';
 import {
+  canonicalizeViolationSignature,
+  createEmptyBugHistory,
+  type BugHistoryFile,
+} from './bugHistory';
+import {
   DEFAULT_AGY_COMPLEX_MODEL,
   DEFAULT_AGY_SIMPLE_MODEL,
   DEFAULT_GENERATE_OLLAMA_URL,
@@ -137,6 +142,8 @@ describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
         escalations.push(entry);
       },
       removeEscalation: () => {},
+      loadHistory: () => createEmptyBugHistory(),
+      saveHistory: () => {},
       callAgy: () => ({ ok: false, stdout: '', stderr: 'not used' }),
       log: (line) => {
         logs.push(line);
@@ -168,6 +175,7 @@ describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
     expect(movedFiles).toHaveLength(1);
     expect(movedFiles[0]?.[1]).toContain('regressions');
     expect(gitCalls.some((c) => c[0] === 'checkout' && c[2]?.startsWith('autofix/audit-'))).toBe(true);
+    expect(gitCalls.some((c) => c[0] === 'merge' && c[1] === '--no-ff')).toBe(true);
     expect(gitCalls.some((c) => c[0] === 'push' && c[3]?.startsWith('autofix/audit-'))).toBe(true);
 
     // Bug 2 reverted, logged with seq/turn/step diff to ESCALATIONS.md, and pushed
@@ -223,6 +231,8 @@ describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
         escalations.push(e);
       },
       removeEscalation: () => {},
+      loadHistory: () => createEmptyBugHistory(),
+      saveHistory: () => {},
       callAgy: () => ({ ok: false, stdout: '', stderr: 'not used' }),
       log: (l) => {
         logs.push(l);
@@ -317,6 +327,8 @@ describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
       removeEscalation: (id) => {
         removedEscalations.push(id);
       },
+      loadHistory: () => createEmptyBugHistory(),
+      saveHistory: () => {},
       callAgy: (prompt, model) => {
         agyCallCount += 1;
         expect(model).toBe(DEFAULT_AGY_COMPLEX_MODEL);
@@ -341,5 +353,111 @@ describe('Event-Sourced Audit Auto-Loop (autoLoop.ts)', () => {
     expect(movedFiles).toHaveLength(1);
     expect(logs.some((l) => l.includes(`Escalating 2 bug(s) via ${DEFAULT_AGY_COMPLEX_MODEL}`))).toBe(true);
     expect(logs.some((l) => l.includes('agy resolved audit-seed-11'))).toBe(true);
+  });
+
+  it('canonicalizes signatures across seeds/obj/seq/turn, skips already-escalated at same HEAD, and flags REGRESSION for fixed bugs', async () => {
+    const vA = makeViolation(3, 'targets', 'Phelia (obj_12)', 'Target obj_12 at seed-3 seq=44 T12/MAIN_1', 44);
+    const vB = makeViolation(19, 'targets', 'Phelia (obj_99)', 'Target obj_99 at seed-19 seq=102 T27/MAIN_1', 102);
+    expect(canonicalizeViolationSignature(vA)).toBe(canonicalizeViolationSignature(vB));
+
+    const fixedBug = makeViolation(5, 'triggers', 'Guide of Souls', 'Double trigger', 10);
+    const escalatedBug = makeViolation(6, 'layers', 'Rule 613', 'P/T drift', 20);
+    const fixedSig = canonicalizeViolationSignature(fixedBug);
+    const escSig = canonicalizeViolationSignature(escalatedBug);
+
+    let savedHistory: BugHistoryFile = createEmptyBugHistory();
+    const initialHistory: BugHistoryFile = {
+      schemaVersion: 1,
+      entries: {
+        [fixedSig]: {
+          signature: fixedSig,
+          status: 'fixed',
+          count: 1,
+          firstSeen: '2026-12-18T00:00:00Z',
+          lastSeen: '2026-12-18T00:00:00Z',
+          commitSha: 'old111',
+          sampleSeed: 5,
+        },
+        [escSig]: {
+          signature: escSig,
+          status: 'escalated',
+          count: 2,
+          firstSeen: '2026-12-18T00:00:00Z',
+          lastSeen: '2026-12-18T00:00:00Z',
+          commitSha: 'head999',
+          sampleSeed: 6,
+        },
+      },
+    };
+
+    const escalations: EscalationEntry[] = [];
+    const logs: string[] = [];
+    let agyCalls = 0;
+
+    const deps: AutoLoopDeps = {
+      execGit: (args) => {
+        if (args[0] === 'rev-parse' && args[1] === '--abbrev-ref') {
+          return { ok: true, stdout: 'main', stderr: '' };
+        }
+        if (args[0] === 'rev-parse' && args[1] === '--short') {
+          return { ok: true, stdout: 'head999', stderr: '' };
+        }
+        return { ok: true, stdout: '', stderr: '' };
+      },
+      callOllamaGenerate: async () => JSON.stringify({ patches: [] }),
+      runBatch: () => ({
+        format: 'commander',
+        check: 'all',
+        gamesRun: 2,
+        cleanGames: 0,
+        gamesWithViolations: 2,
+        totalViolations: 2,
+        grouped: groupViolations([fixedBug, escalatedBug]),
+        dumpPaths: [],
+      }),
+      runSingleAudit: () => ({
+        seed: 5,
+        turnsPlayed: 5,
+        actionsExecuted: 10,
+        winnerId: null,
+        violations: [fixedBug],
+      }),
+      runVitest: () => ({ ok: true, output: 'PASS' }),
+      readFile: () => '// src',
+      writeFile: () => {},
+      fileExists: () => true,
+      moveFile: () => {},
+      appendEscalation: (e) => {
+        escalations.push(e);
+      },
+      removeEscalation: () => {},
+      loadHistory: () => initialHistory,
+      saveHistory: (h) => {
+        savedHistory = h;
+      },
+      callAgy: () => {
+        agyCalls += 1;
+        return { ok: false, stdout: '', stderr: 'not fixed' };
+      },
+      log: (l) => {
+        logs.push(l);
+      },
+    };
+
+    const summary = await runAuditAutoLoop(
+      parseAutoLoopCliArgs(['--format=commander', '--games=2', '--escalate-to-agy']),
+      {},
+      deps,
+    );
+
+    // escalatedBug at HEAD head999 is skipped; fixedBug is flagged as REGRESSION and escalated once
+    expect(summary.skippedAlreadyEscalated).toBe(1);
+    expect(summary.regressionsDetected).toBe(1);
+    expect(agyCalls).toBe(1);
+    expect(escalations).toHaveLength(1);
+    expect(escalations[0]?.category).toBe('REGRESSION:TRIGGERS');
+    expect(savedHistory.entries[fixedSig]?.regression).toBe(true);
+    expect(logs.some((l) => l.includes('Skipping already-escalated bug at HEAD (head999)'))).toBe(true);
+    expect(logs.some((l) => l.includes('REGRESSION detected'))).toBe(true);
   });
 });

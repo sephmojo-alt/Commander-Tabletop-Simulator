@@ -20,6 +20,15 @@ import {
   type EscalationEntry,
 } from '../autofix';
 import type { SimBotMode } from '../runner';
+import {
+  DEFAULT_BUG_HISTORY_PATH,
+  isFixedBugRegressed,
+  loadBugHistory,
+  saveBugHistory,
+  shouldSkipEscalatedBug,
+  upsertBugHistoryEntry,
+  type BugHistoryFile,
+} from './bugHistory';
 import { loadCardContracts, type CardContractsCache } from './cardContracts';
 import {
   formatAuditCheckSelection,
@@ -70,6 +79,7 @@ export interface ParsedAutoLoopArgs {
   readonly failureOutputDir: string;
   readonly regressionsDir: string;
   readonly escalationsFile: string;
+  readonly bugHistoryFile: string;
 }
 
 export interface AutoLoopDeps {
@@ -101,6 +111,8 @@ export interface AutoLoopDeps {
   readonly moveFile: (fromPath: string, toPath: string) => void;
   readonly appendEscalation: (entry: EscalationEntry) => void;
   readonly removeEscalation: (seedOrTicket: string) => void;
+  readonly loadHistory: (filePath: string) => BugHistoryFile;
+  readonly saveHistory: (history: BugHistoryFile, filePath: string) => void;
   readonly callAgy: (
     prompt: string,
     agyModel: string,
@@ -119,6 +131,8 @@ export interface UniqueBugFixOutcome {
   readonly committedHash?: string;
   readonly movedToRegressionPath?: string;
   readonly escalated: boolean;
+  readonly skipped?: boolean;
+  readonly regression?: boolean;
   readonly error?: string;
 }
 
@@ -131,6 +145,8 @@ export interface AutoLoopSummary {
   readonly totalViolations: number;
   readonly autoFixed: number;
   readonly escalated: number;
+  readonly skippedAlreadyEscalated: number;
+  readonly regressionsDetected: number;
   readonly outcomes: readonly UniqueBugFixOutcome[];
 }
 
@@ -150,6 +166,7 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
   let failureOutputDir = path.join('tests', 'sim', 'failures');
   let regressionsDir = path.join('tests', 'sim', 'regressions');
   let escalationsFile = 'ESCALATIONS.md';
+  let bugHistoryFile = DEFAULT_BUG_HISTORY_PATH;
 
   for (const arg of argv) {
     if (arg === '--push') {
@@ -192,6 +209,8 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
       regressionsDir = arg.slice('--regressions-dir='.length);
     } else if (arg.startsWith('--escalations-file=')) {
       escalationsFile = arg.slice('--escalations-file='.length);
+    } else if (arg.startsWith('--bug-history=')) {
+      bugHistoryFile = arg.slice('--bug-history='.length);
     }
   }
 
@@ -211,6 +230,7 @@ export function parseAutoLoopCliArgs(argv: readonly string[]): ParsedAutoLoopArg
     failureOutputDir,
     regressionsDir,
     escalationsFile,
+    bugHistoryFile,
   };
 }
 
@@ -413,6 +433,8 @@ function createDefaultDeps(escalationsFile: string): AutoLoopDeps {
       const filtered = lines.filter((l) => !l.includes(`| ${seedOrTicket} |`));
       fs.writeFileSync(escalationsFile, `${filtered.join('\n').trimEnd()}\n`, 'utf8');
     },
+    loadHistory: loadBugHistory,
+    saveHistory: saveBugHistory,
     callAgy: defaultCallAgy,
     log: flushLog,
   };
@@ -511,11 +533,23 @@ export function formatAutoLoopSummaryTable(summary: AutoLoopSummary): string {
   lines.push(`Unique Bugs Found | ${summary.uniqueBugsFound} (${summary.totalViolations} total)`);
   lines.push(`Auto-Fixed        | ${summary.autoFixed}`);
   lines.push(`Escalated         | ${summary.escalated}`);
+  if (summary.skippedAlreadyEscalated > 0) {
+    lines.push(`Skipped (Cached)  | ${summary.skippedAlreadyEscalated}`);
+  }
+  if (summary.regressionsDetected > 0) {
+    lines.push(`Regressions       | ${summary.regressionsDetected}`);
+  }
 
   if (summary.outcomes.length > 0) {
     lines.push('------------------------------------------------------------');
     for (const o of summary.outcomes) {
-      const status = o.fixed ? 'FIXED' : 'ESCALATED';
+      const status = o.skipped
+        ? 'SKIPPED'
+        : o.fixed
+          ? 'FIXED'
+          : o.regression
+            ? 'REGRESSION-ESCALATED'
+            : 'ESCALATED';
       lines.push(
         `[${status}] seed=${o.sampleSeed} (${o.duplicateCount}x) tries=${o.attempts} branch=${o.branchName} :: ${o.signature}`,
       );
@@ -601,6 +635,8 @@ export async function runAuditAutoLoop(
       totalViolations: 0,
       autoFixed: 0,
       escalated: 0,
+      skippedAlreadyEscalated: 0,
+      regressionsDetected: 0,
       outcomes: [],
     };
     deps.log(formatAutoLoopSummaryTable(cleanSummary));
@@ -614,6 +650,11 @@ export async function runAuditAutoLoop(
   const contracts = loadCardContracts();
   const baseBranchRes = deps.execGit(['rev-parse', '--abbrev-ref', 'HEAD']);
   const baseBranch = baseBranchRes.ok && baseBranchRes.stdout ? baseBranchRes.stdout : 'main';
+  const headShaRes = deps.execGit(['rev-parse', '--short', 'HEAD']);
+  const headSha = headShaRes.ok && headShaRes.stdout ? headShaRes.stdout : 'unknown';
+
+  let history = deps.loadHistory(args.bugHistoryFile);
+  let historyDirty = false;
 
   const sortedBugs = sortEscalationBugs(batch.grouped);
   const outcomes: UniqueBugFixOutcome[] = [];
@@ -624,9 +665,12 @@ export async function runAuditAutoLoop(
     readonly dumpFilePath: string;
     readonly seedOrTicket: string;
     readonly attempts: number;
+    readonly regression: boolean;
   }> = [];
   let autoFixed = 0;
   let escalated = 0;
+  let skippedAlreadyEscalated = 0;
+  let regressionsDetected = 0;
 
   const totalBugs = sortedBugs.length;
   for (let bugIdx = 0; bugIdx < totalBugs; bugIdx += 1) {
@@ -635,6 +679,34 @@ export async function runAuditAutoLoop(
     const slug = slugifyAuditSignature(bug.signature);
     const branchName = `autofix/audit-${slug}`;
     const dumpFilePath = path.join(args.failureOutputDir, `audit-${bug.sampleSeed}.json`);
+
+    const existingEntry = history.entries[bug.signature];
+    if (shouldSkipEscalatedBug(existingEntry, headSha)) {
+      skippedAlreadyEscalated += 1;
+      deps.log(
+        `[AUDIT:AUTO] ${bugTag} Skipping already-escalated bug at HEAD (${headSha}): ${bug.signature}`,
+      );
+      outcomes.push({
+        signature: bug.signature,
+        slug,
+        branchName,
+        sampleSeed: bug.sampleSeed,
+        duplicateCount: bug.count,
+        fixed: false,
+        attempts: 0,
+        escalated: false,
+        skipped: true,
+      });
+      continue;
+    }
+
+    const isRegression = isFixedBugRegressed(existingEntry);
+    if (isRegression) {
+      regressionsDetected += 1;
+      deps.log(
+        `[AUDIT:AUTO] ${bugTag} REGRESSION detected for previously fixed bug (fixedAt=${existingEntry?.commitSha ?? 'unknown'}): ${bug.signature}`,
+      );
+    }
 
     const skipLocal = args.skipLocalComplex && COMPLEX_CHECK_CATEGORIES.has(bug.checkName);
     if (skipLocal) {
@@ -647,12 +719,29 @@ export async function runAuditAutoLoop(
         dateUtc: new Date().toISOString(),
         seedOrTicket,
         branch: branchName,
-        category: bug.checkName.toUpperCase(),
+        category: isRegression ? `REGRESSION:${bug.checkName.toUpperCase()}` : bug.checkName.toUpperCase(),
         summary: `${diffSummary} | skipped local (complex)`.slice(0, 240),
         dumpPath: dumpFilePath,
       });
+      history = upsertBugHistoryEntry(history, {
+        signature: bug.signature,
+        status: 'escalated',
+        occurrences: bug.count,
+        commitSha: headSha,
+        sampleSeed: bug.sampleSeed,
+        ...(isRegression ? { regression: true } : {}),
+      });
+      historyDirty = true;
       escalated += 1;
-      pendingEscalations.push({ bug, slug, branchName, dumpFilePath, seedOrTicket, attempts: 0 });
+      pendingEscalations.push({
+        bug,
+        slug,
+        branchName,
+        dumpFilePath,
+        seedOrTicket,
+        attempts: 0,
+        regression: isRegression,
+      });
       outcomes.push({
         signature: bug.signature,
         slug,
@@ -662,6 +751,7 @@ export async function runAuditAutoLoop(
         fixed: false,
         attempts: 0,
         escalated: true,
+        ...(isRegression ? { regression: true } : {}),
         error: 'Skipped local Ollama for complex category',
       });
       continue;
@@ -818,8 +908,27 @@ export async function runAuditAutoLoop(
     }
 
     if (fixed) {
-      // Return to baseBranch cleanly before moving to the next unique bug
+      // Merge verified fix into baseBranch so the fix sticks on main/audited branch
       deps.execGit(['checkout', baseBranch]);
+      const mergeRes = deps.execGit(['merge', '--no-ff', branchName, '-m', `merge: ${branchName}`]);
+      if (!mergeRes.ok) {
+        deps.log(`[AUDIT:AUTO] ${bugTag} warning: merge into ${baseBranch} failed: ${mergeRes.stderr}`);
+      } else if (args.push) {
+        deps.execGit(['push', 'origin', baseBranch]);
+      }
+
+      const postFixShaRes = deps.execGit(['rev-parse', '--short', 'HEAD']);
+      const fixSha = postFixShaRes.ok && postFixShaRes.stdout ? postFixShaRes.stdout : (committedHash ?? headSha);
+      history = upsertBugHistoryEntry(history, {
+        signature: bug.signature,
+        status: 'fixed',
+        occurrences: bug.count,
+        commitSha: fixSha,
+        sampleSeed: bug.sampleSeed,
+        regression: false,
+      });
+      historyDirty = true;
+
       outcomes.push({
         signature: bug.signature,
         slug,
@@ -845,13 +954,31 @@ export async function runAuditAutoLoop(
         dateUtc: new Date().toISOString(),
         seedOrTicket,
         branch: branchName,
-        category: bug.checkName.toUpperCase(),
+        category: isRegression ? `REGRESSION:${bug.checkName.toUpperCase()}` : bug.checkName.toUpperCase(),
         summary: `${diffSummary} | err=${lastFeedback}`.slice(0, 240),
         dumpPath: dumpFilePath,
       });
 
+      history = upsertBugHistoryEntry(history, {
+        signature: bug.signature,
+        status: 'escalated',
+        occurrences: bug.count,
+        commitSha: headSha,
+        sampleSeed: bug.sampleSeed,
+        ...(isRegression ? { regression: true } : {}),
+      });
+      historyDirty = true;
+
       escalated += 1;
-      pendingEscalations.push({ bug, slug, branchName, dumpFilePath, seedOrTicket, attempts });
+      pendingEscalations.push({
+        bug,
+        slug,
+        branchName,
+        dumpFilePath,
+        seedOrTicket,
+        attempts,
+        regression: isRegression,
+      });
       outcomes.push({
         signature: bug.signature,
         slug,
@@ -861,6 +988,7 @@ export async function runAuditAutoLoop(
         fixed: false,
         attempts,
         escalated: true,
+        ...(isRegression ? { regression: true } : {}),
         error: lastFeedback,
       });
     }
@@ -882,7 +1010,7 @@ export async function runAuditAutoLoop(
       `Fix the top ${topEscalations.length} escalated MTG rules bug(s) in src/engine/ logged in ${args.escalationsFile}:`,
       ...topEscalations.map(
         (item, idx) =>
-          `${idx + 1}. [${item.seedOrTicket}] (${item.bug.count}x) ${item.bug.signature}\n   Ledger diff: seq=${item.bug.sampleSeq} T${item.bug.sampleTurn}/${item.bug.sampleStep} expected=${JSON.stringify(item.bug.expected)} actual=${JSON.stringify(item.bug.actual)}\n   Dump: ${item.dumpFilePath}`,
+          `${idx + 1}. [${item.seedOrTicket}] (${item.bug.count}x${item.regression ? ', REGRESSION' : ''}) ${item.bug.signature}\n   Ledger diff: seq=${item.bug.sampleSeq} T${item.bug.sampleTurn}/${item.bug.sampleStep} expected=${JSON.stringify(item.bug.expected)} actual=${JSON.stringify(item.bug.actual)}\n   Dump: ${item.dumpFilePath}`,
       ),
       `After fixing in src/engine/, verify with \`npx vitest run\` and \`npx tsx tests/sim/auditor/cli.ts\`. Do NOT weaken tests/sim/invariants.ts or tests/sim/auditor/.`,
     ].join('\n\n');
@@ -895,6 +1023,9 @@ export async function runAuditAutoLoop(
       const vitestAfterAgy = deps.runVitest();
       if (vitestAfterAgy.ok) {
         let resolvedAny = false;
+        const postAgyShaRes = deps.execGit(['rev-parse', '--short', 'HEAD']);
+        const postAgySha = postAgyShaRes.ok && postAgyShaRes.stdout ? postAgyShaRes.stdout : headSha;
+
         for (const item of topEscalations) {
           const reAudit = deps.runSingleAudit({
             format: args.format,
@@ -916,6 +1047,15 @@ export async function runAuditAutoLoop(
               deps.moveFile(item.dumpFilePath, regressionPath);
             }
             deps.removeEscalation(item.seedOrTicket);
+            history = upsertBugHistoryEntry(history, {
+              signature: item.bug.signature,
+              status: 'fixed',
+              occurrences: 0,
+              commitSha: postAgySha,
+              sampleSeed: item.bug.sampleSeed,
+              regression: false,
+            });
+            historyDirty = true;
             const idx = outcomes.findIndex((o) => o.signature === item.bug.signature);
             if (idx !== -1) {
               outcomes[idx] = {
@@ -930,10 +1070,20 @@ export async function runAuditAutoLoop(
             deps.log(`[AUDIT:AUTO] agy left open (${item.seedOrTicket}: ${reAudit.violations.length} violation(s) remain)`);
           }
         }
-        if (resolvedAny && args.push) {
-          deps.execGit(['add', 'src/engine', args.regressionsDir, args.escalationsFile]);
-          deps.execGit(['commit', '-m', `fix(audit): resolve ${autoFixed} escalated bug(s) via agy`]);
-          deps.execGit(['push', 'origin', baseBranch]);
+        if (resolvedAny) {
+          deps.saveHistory(history, args.bugHistoryFile);
+          historyDirty = false;
+          if (args.push) {
+            deps.execGit([
+              'add',
+              'src/engine',
+              args.regressionsDir,
+              args.escalationsFile,
+              args.bugHistoryFile,
+            ]);
+            deps.execGit(['commit', '-m', `fix(audit): resolve ${autoFixed} escalated bug(s) via agy`]);
+            deps.execGit(['push', 'origin', baseBranch]);
+          }
         }
       } else {
         deps.log('[AUDIT:AUTO] agy left open (npx vitest run failed after agy)');
@@ -943,10 +1093,14 @@ export async function runAuditAutoLoop(
     }
   }
 
-  if (args.push && escalated > 0) {
-    deps.log(`[AUDIT:AUTO] pushing ESCALATIONS.md to ${baseBranch}...`);
-    deps.execGit(['add', args.escalationsFile]);
-    deps.execGit(['commit', '-m', 'chore: update audit ESCALATIONS.md']);
+  if (historyDirty) {
+    deps.saveHistory(history, args.bugHistoryFile);
+  }
+
+  if (args.push && (escalated > 0 || historyDirty)) {
+    deps.log(`[AUDIT:AUTO] pushing ESCALATIONS.md and bug-history.json to ${baseBranch}...`);
+    deps.execGit(['add', args.escalationsFile, args.bugHistoryFile]);
+    deps.execGit(['commit', '-m', 'chore: update audit ESCALATIONS.md and bug-history.json']);
     const pushRes = deps.execGit(['push', 'origin', baseBranch]);
     if (!pushRes.ok) {
       deps.log(`[AUDIT:AUTO] warning: git push ESCALATIONS.md failed: ${pushRes.stderr}`);
@@ -962,6 +1116,8 @@ export async function runAuditAutoLoop(
     totalViolations: batch.totalViolations,
     autoFixed,
     escalated,
+    skippedAlreadyEscalated,
+    regressionsDetected,
     outcomes,
   };
   deps.log(formatAutoLoopSummaryTable(finalSummary));
