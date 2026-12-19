@@ -642,6 +642,11 @@ export function formatAutoLoopSummaryTable(summary: AutoLoopSummary): string {
           : '';
       lines.push(`Unexercised Cards | ${preview}${extra}`);
     }
+    if (cc.unhandledClauses && cc.unhandledClauses.length > 0) {
+      lines.push(`Unhandled Clauses | ${cc.unhandledClauses.slice(0, 10).join(', ')}`);
+    } else {
+      lines.push('Unhandled Clauses | none');
+    }
   }
   return lines.join('\n');
 }
@@ -656,6 +661,31 @@ export function sortEscalationBugs(
     if (pa !== pb) return pa - pb;
     return a.signature.localeCompare(b.signature);
   });
+}
+
+export function classifyEscalationTier(
+  bug: GroupedAuditViolation,
+  complexModel = DEFAULT_AGY_COMPLEX_MODEL,
+  simpleModel = DEFAULT_AGY_SIMPLE_MODEL,
+): { readonly tier: 1 | 2; readonly model: string; readonly reason: string } {
+  const sig = `${bug.cardNameOrRule} ${bug.summary}`.toLowerCase();
+  const isTier2 =
+    COMPLEX_CHECK_CATEGORIES.has(bug.checkName) ||
+    /cr\s*(500\.2|117\.3|603\.4|613|614|704)|false_trigger|replacement|pay-energy|pendingchoice|priority/.test(
+      sig,
+    );
+  if (isTier2) {
+    return {
+      tier: 2,
+      model: complexModel,
+      reason: `Tier 2 (${bug.checkName} / complex rules)`,
+    };
+  }
+  return {
+    tier: 1,
+    model: simpleModel,
+    reason: `Tier 1 (${bug.checkName} / card hookup)`,
+  };
 }
 
 export function selectAgyModelTier(
@@ -809,8 +839,9 @@ export async function runAuditAutoLoop(
 
     const skipLocal = args.skipLocalComplex && COMPLEX_CHECK_CATEGORIES.has(bug.checkName);
     if (skipLocal) {
+      const tierInfo = classifyEscalationTier(bug, args.agyComplexModel, args.agySimpleModel);
       deps.log(
-        `[AUDIT:AUTO] ${bugTag} Skipping local Ollama for complex category "${bug.checkName}" (${bug.count}x, sample seed=${bug.sampleSeed}, seq=${bug.sampleSeq}, T${bug.sampleTurn}/${bug.sampleStep})`,
+        `[AUDIT:AUTO] ${bugTag} Skipping local Ollama for complex category "${bug.checkName}" -> ${tierInfo.reason} [${tierInfo.model}] (${bug.count}x, sample seed=${bug.sampleSeed}, seq=${bug.sampleSeq}, T${bug.sampleTurn}/${bug.sampleStep})`,
       );
       const seedOrTicket = `audit-seed-${bug.sampleSeed}`;
       const diffSummary = `seq=${bug.sampleSeq} T${bug.sampleTurn}/${bug.sampleStep} exp=${JSON.stringify(bug.expected)} act=${JSON.stringify(bug.actual)} | ${bug.signature}`;
@@ -1213,7 +1244,7 @@ export async function runAuditAutoLoop(
   if (args.push && (escalated > 0 || historyDirty)) {
     deps.log(`[AUDIT:AUTO] pushing ESCALATIONS.md and bug-history.json to ${baseBranch}...`);
     deps.execGit(['add', args.escalationsFile, args.bugHistoryFile]);
-    deps.execGit(['commit', '-m', 'chore: update audit ESCALATIONS.md and bug-history.json']);
+    deps.execGit(['commit', '-m', '[CF-Pages-Skip] chore: update audit ESCALATIONS.md and bug-history.json']);
     const pushRes = deps.execGit(['push', 'origin', baseBranch]);
     if (!pushRes.ok) {
       deps.log(`[AUDIT:AUTO] warning: git push ESCALATIONS.md failed: ${pushRes.stderr}`);

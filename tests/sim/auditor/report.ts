@@ -59,6 +59,7 @@ export interface CardCoverageSummary {
   readonly totalUniqueCards: number;
   readonly exercisedCards: number;
   readonly unexercisedCards: readonly string[];
+  readonly unhandledClauses?: readonly string[];
 }
 
 export interface AuditBatchSummary {

@@ -98,6 +98,7 @@ export interface CardActivityCounts {
   cast: number;
   triggered: number;
   resolved: number;
+  unhandledClause: number;
 }
 
 export interface AuditedGameResult {
@@ -713,9 +714,16 @@ export function runAuditedGame(params: {
   }
 
   const cardActivity: Record<string, CardActivityCounts> = {};
+  const unhandledClausesSet = new Set<string>();
   const bumpCard = (name: string | undefined, field: keyof CardActivityCounts): void => {
     if (!name) return;
-    const cur = cardActivity[name] ?? { drawn: 0, cast: 0, triggered: 0, resolved: 0 };
+    const cur = cardActivity[name] ?? {
+      drawn: 0,
+      cast: 0,
+      triggered: 0,
+      resolved: 0,
+      unhandledClause: 0,
+    };
     cur[field] += 1;
     cardActivity[name] = cur;
   };
@@ -737,6 +745,13 @@ export function runAuditedGame(params: {
             ? snap.objects[ev.sourceId]?.base.name
             : undefined;
       bumpCard(name, 'resolved');
+    } else if (ev.type === EventType.TriggerQueued && ev.sourceId) {
+      const obj = snap.objects[ev.sourceId];
+      const text = obj?.base.oracleText?.trim();
+      if (obj && text && obj.base.abilities.length === 0) {
+        bumpCard(obj.base.name, 'unhandledClause');
+        unhandledClausesSet.add(`${obj.base.name}: ${text.slice(0, 80)}`);
+      }
     }
   }
 
@@ -805,11 +820,18 @@ export function runBo3AuditedMatch(params: {
     allViolations.push(...res.violations);
     if (res.cardActivity) {
       for (const [name, counts] of Object.entries(res.cardActivity)) {
-        const cur = matchCardActivity[name] ?? { drawn: 0, cast: 0, triggered: 0, resolved: 0 };
+        const cur = matchCardActivity[name] ?? {
+          drawn: 0,
+          cast: 0,
+          triggered: 0,
+          resolved: 0,
+          unhandledClause: 0,
+        };
         cur.drawn += counts.drawn;
         cur.cast += counts.cast;
         cur.triggered += counts.triggered;
         cur.resolved += counts.resolved;
+        cur.unhandledClause += counts.unhandledClause;
         matchCardActivity[name] = cur;
       }
     }
@@ -942,11 +964,18 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
 
     if (res.cardActivity) {
       for (const [name, counts] of Object.entries(res.cardActivity)) {
-        const cur = aggCardActivity[name] ?? { drawn: 0, cast: 0, triggered: 0, resolved: 0 };
+        const cur = aggCardActivity[name] ?? {
+          drawn: 0,
+          cast: 0,
+          triggered: 0,
+          resolved: 0,
+          unhandledClause: 0,
+        };
         cur.drawn += counts.drawn;
         cur.cast += counts.cast;
         cur.triggered += counts.triggered;
         cur.resolved += counts.resolved;
+        cur.unhandledClause += counts.unhandledClause;
         aggCardActivity[name] = cur;
       }
     }
@@ -972,6 +1001,10 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
     })
     .sort((a, b) => a.localeCompare(b));
 
+  const unhandledClauses = [...allUniqueCardNames]
+    .filter((name) => (aggCardActivity[name]?.unhandledClause ?? 0) > 0)
+    .sort((a, b) => a.localeCompare(b));
+
   return {
     format: args.format,
     check: args.check,
@@ -986,6 +1019,7 @@ export function runAuditorBatch(args: ParsedAuditorCliArgs): AuditBatchSummary {
       totalUniqueCards: allUniqueCardNames.size,
       exercisedCards: allUniqueCardNames.size - unexercisedCards.length,
       unexercisedCards,
+      unhandledClauses,
     },
     ...(coverageWarning !== undefined ? { coverageWarning } : {}),
   };
