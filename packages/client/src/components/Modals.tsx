@@ -589,10 +589,21 @@ export const BugReporterModal: React.FC<{
   onClose: () => void;
 }> = ({ state, flaggedCard, replayBundle, onToast, onClose }) => {
   const [notes, setNotes] = useState('');
+  const activeFlaggedFace = flaggedCard?.faces?.[flaggedCard.activeFaceIndex || 0];
   const bundle = {
+    engineVersion: 'v2.7',
     reportedAt: new Date().toISOString(),
     notes,
-    flaggedCard: flaggedCard ? { name: flaggedCard.name, oracleText: flaggedCard.oracleText, compiledDSL: compileCardDSL(flaggedCard) } : null,
+    flaggedCard: flaggedCard
+      ? {
+          name: flaggedCard.name,
+          activeFaceIndex: flaggedCard.activeFaceIndex || 0,
+          activeFaceName: activeFlaggedFace?.name || flaggedCard.name,
+          activeFaceTypeLine: activeFlaggedFace?.typeLine || flaggedCard.typeLine,
+          oracleText: flaggedCard.oracleText,
+          compiledDSL: compileCardDSL(flaggedCard)
+        }
+      : null,
     seq: state.seq,
     step: state.step,
     activeEffects: state.derived.activeEffects,

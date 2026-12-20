@@ -63,7 +63,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
             </p>
           </div>
           <div className="lobby-row">
-            <span className="badge live">Engine v2.6</span>
+            <span className="badge live">Engine v2.7</span>
             <span className="badge accent">{wsConnected ? 'Server Online' : 'Offline Ready'}</span>
             {onToggleFullscreen && (
               <button type="button" onClick={onToggleFullscreen} title="Toggle Fullscreen (F)">

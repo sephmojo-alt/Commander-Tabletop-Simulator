@@ -4,6 +4,7 @@
 
 import { compileCardDSL } from '../dsl/compiler.js';
 import { evaluateInterveningIf } from '../rules/nuances.js';
+import { getActiveFaceOracleText, getActiveFaceTypeLine } from '../state.js';
 import type {
   CardObject,
   GameState,
@@ -297,7 +298,7 @@ export function shouldAutoPassPriority(state: GameState, seatIdx: number): boole
     const hasInstantSpeedInHand = player.zones.hand.some(cid => {
       const c = state.cards[cid];
       if (!c) return false;
-      return /\binstant\b/i.test(c.typeLine) || c.keywords.includes('Flash') || /\bflash\b/i.test(c.oracleText || '');
+      return /\binstant\b/i.test(getActiveFaceTypeLine(c)) || c.keywords.includes('Flash') || /\bflash\b/i.test(getActiveFaceOracleText(c));
     });
     if (hasInstantSpeedInHand) {
       return false;

@@ -1657,7 +1657,8 @@ export const App: React.FC = () => {
                 ctrl.dispatch({ type: 'STACK_TRIGGER', seatIdx: tr.controllerSeat, triggerId: tr.id });
                 return;
               }
-              const targets = getLegalTargetsForRequirement(state, tr.controllerSeat, tr.targetRequirement);
+              const srcCard = tr.sourceCardId ? state.cards[tr.sourceCardId] : undefined;
+              const targets = getLegalTargetsForRequirement(state, tr.controllerSeat, tr.targetRequirement, srcCard);
               if (targets.length === 0) {
                 ctrl.dispatch({ type: 'STACK_TRIGGER', seatIdx: tr.controllerSeat, triggerId: tr.id });
                 return;

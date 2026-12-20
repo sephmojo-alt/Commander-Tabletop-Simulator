@@ -1583,6 +1583,62 @@ function parseClauseSpellEffects(clause: string): {
     return { spellEffects: effects, targetRequirement, unparsedClauses };
   }
 
+  // Generic Token Copy (CR 707.2 — Reflection of Kiki-Jiki, Kiki-Jiki, Twinflame, Heat Shimmer, Cackling Counterpart, Quasiduplicate, etc.)
+  const copyTokenMatch = raw.match(
+    /\bcreate\s+(a|an|one|two|three|four|five|\d+)\s+(?:(tapped(?:\s+and\s+attacking)?)\s+)?tokens?\s+that(?:'s|\s+is|\s+are)\s+(?:a\s+)?cop(?:y|ies)\s+of\s+(another\s+|other\s+)?target\s+(nonlegendary\s+)?(creature|artifact|permanent)(\s+you\s+control)?\b/i
+  );
+  if (copyTokenMatch) {
+    const qty = parseWordOrInt(copyTokenMatch[1], 1);
+    const tapAtk = (copyTokenMatch[2] || '').toLowerCase();
+    const isOther = Boolean(copyTokenMatch[3]);
+    const isNonlegendary = Boolean(copyTokenMatch[4]);
+    const what = copyTokenMatch[5].toLowerCase();
+    const youControl = Boolean(copyTokenMatch[6]);
+
+    let req: TargetRequirementKind = 'creature';
+    if (what === 'creature') {
+      if (youControl && isOther && isNonlegendary) req = 'other_your_nonlegendary_creature';
+      else if (youControl && isNonlegendary) req = 'your_nonlegendary_creature';
+      else if (youControl && isOther) req = 'other_your_creature';
+      else if (youControl) req = 'your_creature';
+      else req = 'creature';
+    } else if (what === 'artifact') {
+      req = 'artifact_or_enchantment';
+    } else {
+      req = 'permanent';
+    }
+    setTarget(req);
+
+    const exceptMatch = raw.match(/\bexcept\s+([^.\n]+)/i);
+    const exceptText = exceptMatch ? exceptMatch[1] : '';
+    const extraKeywords: string[] = [];
+    if (exceptText) {
+      extractKeywordsFromClause(exceptText).forEach(kw => {
+        if (!extraKeywords.includes(kw)) extraKeywords.push(kw);
+      });
+    }
+    if (/\b(?:it|they|that\s+token|those\s+tokens)\s+gains?\s+haste\b/i.test(raw) && !extraKeywords.includes('Haste')) {
+      extraKeywords.push('Haste');
+    }
+    const removeLegendary = /\bisn'?t\s+legendary\b|\bnot\s+legendary\b/i.test(exceptText || raw);
+    const sacrificeAtNextEndStep = /\bsacrifice\s+(?:it|them|that\s+token|those\s+tokens)\s+at\s+the\s+beginning\s+of\s+the\s+next\s+end\s+step\b|\bat\s+the\s+beginning\s+of\s+the\s+(?:next\s+)?end\s+step,\s*sacrifice\s+(?:it|them|this\s+\w+)\b/i.test(raw);
+    const exileAtNextEndStep = !sacrificeAtNextEndStep && /\bexile\s+(?:it|them|that\s+token|those\s+tokens)\s+at\s+the\s+beginning\s+of\s+the\s+next\s+end\s+step\b|\bat\s+the\s+beginning\s+of\s+the\s+(?:next\s+)?end\s+step,\s*exile\s+(?:it|them|this\s+\w+)\b/i.test(raw);
+
+    effects.push({
+      kind: 'CREATE_TOKEN_COPY',
+      target: req,
+      count: qty,
+      ...(isOther ? { excludeSelf: true } : {}),
+      ...(extraKeywords.length ? { keywords: extraKeywords } : {}),
+      ...(removeLegendary ? { removeLegendary: true } : {}),
+      tapped: /tapped/.test(tapAtk),
+      attacking: /attacking/.test(tapAtk),
+      ...(sacrificeAtNextEndStep ? { sacrificeAtNextEndStep: true } : {}),
+      ...(exileAtNextEndStep ? { exileAtNextEndStep: true } : {})
+    });
+    return { spellEffects: effects, targetRequirement, unparsedClauses };
+  }
+
   const isLinkedWhole =
     (/exile\s+(?:up to one\s+)?(?:another\s+|other\s+)?target\s+creature/i.test(raw) && /(controller gains life equal to its power|search their library for a basic land)/i.test(raw)) ||
     (/exile\s+[^.]*target/i.test(raw) && /return\s+(?:that|those|it)\b[^.]*to\s+the\s+battlefield/i.test(raw)) ||

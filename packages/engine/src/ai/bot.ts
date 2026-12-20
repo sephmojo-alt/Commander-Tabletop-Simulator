@@ -10,6 +10,7 @@ import {
   canPayManaCost,
   canPayManaCostForContext,
   createEmptyManaPool,
+  getActiveFaceTypeLine,
   parseManaCost
 } from '../state.js';
 import {
@@ -213,8 +214,8 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
     }
     if (myPrompt.kind === 'MULLIGAN_DECISION') {
       const handCards = player.zones.hand.map(id => state.cards[id]).filter(Boolean);
-      const lands = handCards.filter(c => /\bland\b/i.test(c.typeLine));
-      const nonLands = handCards.filter(c => !/\bland\b/i.test(c.typeLine));
+      const lands = handCards.filter(c => /\bland\b/i.test(getActiveFaceTypeLine(c)));
+      const nonLands = handCards.filter(c => !/\bland\b/i.test(getActiveFaceTypeLine(c)));
       // Keep if 2-5 lands OR already mulliganed 2+ times
       const shouldKeep = (lands.length >= 2 && lands.length <= 5) || myPrompt.mulligansTaken >= 2 || handCards.length === 0;
       if (!shouldKeep) {
@@ -346,9 +347,9 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
     // Instant-speed removal during opponent's combat, or Flash creatures / instant draw at opponent's End Step!
     for (const cid of playableNow) {
       const c = state.cards[cid];
-      if (!c || /\bland\b/i.test(c.typeLine)) continue;
+      if (!c || /\bland\b/i.test(getActiveFaceTypeLine(c))) continue;
       const dsl = compileCardDSL(c);
-      const isInstant = /\binstant\b/i.test(c.typeLine);
+      const isInstant = /\binstant\b/i.test(getActiveFaceTypeLine(c));
       const isFlash = dsl.keywords.includes('Flash');
       if (!isInstant && !isFlash) continue;
 
@@ -372,7 +373,7 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
   if (isMyTurn && (state.step === 'MAIN_1' || state.step === 'MAIN_2') && state.stack.length === 0) {
     // 4a. Play a land if available
     if (player.landsPlayedThisTurn < player.maxLandsPerTurn) {
-      const landInHand = player.zones.hand.find(cid => /\bland\b/i.test(state.cards[cid]?.typeLine || ''));
+      const landInHand = player.zones.hand.find(cid => /\bland\b/i.test(getActiveFaceTypeLine(state.cards[cid])));
       if (landInHand) {
         return { type: 'PLAY_LAND', seatIdx, cardId: landInHand };
       }
@@ -389,7 +390,7 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
           const subs = fetchAb.fetchSubtypes || [];
           const hasMatch = player.zones.library.some(lid => {
             const lc = state.cards[lid];
-            return Boolean(lc && subs.some(sub => new RegExp(`\\b${sub}\\b`, 'i').test(lc.typeLine)));
+            return Boolean(lc && subs.some(sub => new RegExp(`\\b${sub}\\b`, 'i').test(getActiveFaceTypeLine(lc))));
           });
           if (hasMatch) {
             return { type: 'ACTIVATE_ABILITY', seatIdx, cardId: c.id, abilityIdx: fetchAb.actIdx };
@@ -451,7 +452,7 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
     // 4b. Cast targeted removal or burn on opponent's strongest threat (or opponent's face!)
     for (const cid of playableNow) {
       const c = state.cards[cid];
-      if (!c || /\bland\b/i.test(c.typeLine)) continue;
+      if (!c || /\bland\b/i.test(getActiveFaceTypeLine(c))) continue;
       const dsl = compileCardDSL(c);
 
       // Modal spells (e.g. Abrade, Boros Charm): pick first mode with a valid opponent target (or untargeted mode)
@@ -495,8 +496,8 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
     const castableIds = [...player.zones.hand, ...player.zones.command]
       .filter(cid => {
         const c = state.cards[cid];
-        if (!c || /\bland\b/i.test(c.typeLine)) return false;
-        if (/\binstant\b/i.test(c.typeLine) && !/\bcreature\b/i.test(c.typeLine)) return false;
+        if (!c || /\bland\b/i.test(getActiveFaceTypeLine(c))) return false;
+        if (/\binstant\b/i.test(getActiveFaceTypeLine(c)) && !/\bcreature\b/i.test(getActiveFaceTypeLine(c))) return false;
         const dsl = compileCardDSL(c);
         if (dsl.targetRequirement) return false;
         const cost = parseManaCost(c.manaCost);

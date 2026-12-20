@@ -3,6 +3,7 @@
 // ============================================================================
 
 import type {
+  CardFaceData,
   CardObject,
   DerivedCardState,
   FormatRules,
@@ -272,6 +273,36 @@ export function payManaCostFromPool(pool: ManaPool, cost: ParsedManaCost): ManaP
     genLeft -= take;
   }
   return rem;
+}
+
+export function getActiveFace(
+  card: Pick<CardObject, 'faces' | 'activeFaceIndex'> | undefined
+): CardFaceData | undefined {
+  if (!card?.faces || card.faces.length === 0) return undefined;
+  return card.faces[card.activeFaceIndex || 0] ?? card.faces[0];
+}
+
+export function getActiveFaceTypeLine(
+  card: Pick<CardObject, 'typeLine' | 'faces' | 'activeFaceIndex'> | undefined
+): string {
+  if (!card) return '';
+  return getActiveFace(card)?.typeLine || card.typeLine || '';
+}
+
+export function getActiveFaceOracleText(
+  card: Pick<CardObject, 'oracleText' | 'faces' | 'activeFaceIndex'> | undefined
+): string {
+  if (!card) return '';
+  const face = getActiveFace(card);
+  return face ? face.oracleText : (card.oracleText || '');
+}
+
+export function getActiveFaceColors(
+  card: Pick<CardObject, 'colors' | 'faces' | 'activeFaceIndex'> | undefined
+): CardObject['colors'] {
+  if (!card) return [];
+  const face = getActiveFace(card);
+  return face && face.colors ? face.colors : (card.colors || []);
 }
 
 export function buildSpellSpendContext(

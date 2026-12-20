@@ -288,6 +288,10 @@ export interface TriggeredAbilitySpec {
 export type TargetRequirementKind =
   | 'any_target'
   | 'creature'
+  | 'your_creature'
+  | 'other_your_creature'
+  | 'your_nonlegendary_creature'
+  | 'other_your_nonlegendary_creature'
   | 'player'
   | 'creature_or_pw'
   | 'artifact_or_enchantment'
@@ -307,6 +311,7 @@ export interface SpellEffectSpec {
     | 'PUMP_EOT'
     | 'RAMP_BASIC_LAND'
     | 'CREATE_TOKEN'
+    | 'CREATE_TOKEN_COPY'
     | 'GAIN_LIFE'
     | 'SELF_LOSE_LIFE'
     | 'OPPONENTS_LOSE_LIFE'
@@ -336,6 +341,7 @@ export interface SpellEffectSpec {
     | 'EXTRA_TURN'
     | 'SACRIFICE_UNLESS_PAY'
     | 'SACRIFICE_SPECIFIC'
+    | 'EXILE_SPECIFIC'
     | 'SACRIFICE_KEEP_ONE_PER_TYPE'
     | 'COPY_TOKENS_ENTERED_THIS_TURN';
   target?:
@@ -397,6 +403,8 @@ export interface SpellEffectSpec {
   returnImmediately?: boolean;
   putCounterOnSourceIfOwnReturn?: boolean;
   sacrificeAtNextEndStep?: boolean;
+  exileAtNextEndStep?: boolean;
+  removeLegendary?: boolean;
   specificCardIds?: string[];
   upTo?: boolean;
   drawEqualToDiscarded?: boolean;
@@ -963,7 +971,7 @@ export interface MatchState {
 
 export interface DelayedEndStepTrigger {
   id: string;
-  kind: 'SACRIFICE_TOKENS';
+  kind: 'SACRIFICE_TOKENS' | 'EXILE_TOKENS';
   controllerSeat: number;
   sourceName: string;
   sourceCardId?: string;

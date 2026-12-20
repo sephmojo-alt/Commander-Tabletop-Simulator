@@ -82,11 +82,17 @@ export function parseWardCost(cleanText: string): WardCostSpec | undefined {
  */
 export function hasProtectionFrom(
   target: Pick<DerivedCardState, 'protections'> | undefined,
-  source: Pick<CardObject, 'colors' | 'typeLine'> | Pick<DerivedCardState, 'colors' | 'typeLine'> | undefined
+  source:
+    | Pick<CardObject, 'colors' | 'typeLine' | 'faces' | 'activeFaceIndex'>
+    | Pick<CardObject, 'colors' | 'typeLine'>
+    | Pick<DerivedCardState, 'colors' | 'typeLine'>
+    | undefined
 ): boolean {
   if (!target?.protections?.length || !source) return false;
-  const colors = source.colors || [];
-  const tl = String(source.typeLine || '').toLowerCase();
+  const srcWithFaces = source as Partial<Pick<CardObject, 'faces' | 'activeFaceIndex'>>;
+  const face = srcWithFaces.faces?.[srcWithFaces.activeFaceIndex || 0];
+  const colors = (face?.colors && face.colors.length ? face.colors : source.colors) || [];
+  const tl = String(face?.typeLine || source.typeLine || '').toLowerCase();
 
   for (const q of target.protections) {
     if (q === 'everything') return true;

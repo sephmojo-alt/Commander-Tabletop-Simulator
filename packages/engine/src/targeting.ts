@@ -11,6 +11,7 @@ import {
   buildSpellSpendContext,
   canPayManaCostForContext,
   canRestrictedManaPayContext,
+  getActiveFaceTypeLine,
   parseManaCost
 } from './state.js';
 import type {
@@ -276,7 +277,7 @@ export function getLegalTargetsForRequirement(
   state: GameState,
   casterSeat: number,
   req: TargetRequirementKind,
-  sourceCard?: Pick<CardObject, 'colors' | 'typeLine'>
+  sourceCard?: Partial<Pick<CardObject, 'id' | 'colors' | 'typeLine' | 'faces' | 'activeFaceIndex'>>
 ): TargetRef[] {
   const out: TargetRef[] = [];
 
@@ -285,7 +286,7 @@ export function getLegalTargetsForRequirement(
       if (st.kind !== 'spell') continue;
       if (req === 'noncreature_spell' && st.cardId) {
         const c = state.cards[st.cardId];
-        if (c && /\bcreature\b/i.test(c.typeLine)) continue;
+        if (c && /\bcreature\b/i.test(getActiveFaceTypeLine(c))) continue;
       }
       out.push({ kind: 'stack', id: st.id, seatIdx: st.controllerSeat, label: st.name });
     }
@@ -300,20 +301,26 @@ export function getLegalTargetsForRequirement(
     }
   }
 
-  // Battlefield permanents (respecting Hexproof & Shroud!)
+  // Battlefield permanents (respecting Hexproof, Shroud, Protection, controller, nonlegendary, and excludeSelf!)
   if (req !== 'player') {
+    const srcId = sourceCard?.id;
     for (const p of state.players) {
       for (const cid of p.zones.battlefield) {
         const d = state.derived.byCardId[cid];
         if (!d) continue;
         if (d.keywords.includes('Shroud')) continue;
         if (d.keywords.includes('Hexproof') && d.controllerSeat !== casterSeat) continue;
-        if (sourceCard && hasProtectionFrom(d, sourceCard)) continue;
+        if (sourceCard && hasProtectionFrom(d, sourceCard as Pick<CardObject, 'colors' | 'typeLine' | 'faces' | 'activeFaceIndex'>)) continue;
 
+        const isLegendary = /\blegendary\b/i.test(d.typeLine);
         const matches =
           req === 'permanent' ||
           (req === 'nonland_permanent' && !d.isLand) ||
           (req === 'creature' && d.isCreature) ||
+          (req === 'your_creature' && d.isCreature && d.controllerSeat === casterSeat) ||
+          (req === 'other_your_creature' && d.isCreature && d.controllerSeat === casterSeat && (!srcId || cid !== srcId)) ||
+          (req === 'your_nonlegendary_creature' && d.isCreature && d.controllerSeat === casterSeat && !isLegendary) ||
+          (req === 'other_your_nonlegendary_creature' && d.isCreature && d.controllerSeat === casterSeat && !isLegendary && (!srcId || cid !== srcId)) ||
           (req === 'creature_or_pw' && (d.isCreature || d.isPlaneswalker)) ||
           (req === 'any_target' && (d.isCreature || d.isPlaneswalker)) ||
           (req === 'artifact_or_enchantment' && (d.isArtifact || d.isEnchantment));
@@ -369,7 +376,8 @@ export function getPlayableHandCardIds(state: GameState, seatIdx: number): strin
     const card = state.cards[cid];
     if (!card) continue;
 
-    if (/\bland\b/i.test(card.typeLine)) {
+    const activeType = getActiveFaceTypeLine(card);
+    if (/\bland\b/i.test(activeType)) {
       if (card.zone === 'hand' && canSorcery && player.landsPlayedThisTurn < player.maxLandsPerTurn) {
         playable.push(cid);
       }
@@ -377,7 +385,7 @@ export function getPlayableHandCardIds(state: GameState, seatIdx: number): strin
     }
 
     const dsl = compileCardDSL(card);
-    const isInstantSpeed = /\binstant\b/i.test(card.typeLine) || dsl.keywords.includes('Flash');
+    const isInstantSpeed = /\binstant\b/i.test(activeType) || dsl.keywords.includes('Flash');
     if (!isInstantSpeed && !canSorcery) continue;
 
     // Check mana affordability via current pool + restrictedMana + legal untapped sources (CR 106.6)
@@ -449,6 +457,10 @@ export function getActivatableAbilities(
       canActivate = false;
       reason = 'Already tapped';
     }
+    if (canActivate && ab.tapCost && d?.isCreature && card.summoningSick && !d.keywords.includes('Haste')) {
+      canActivate = false;
+      reason = 'Summoning sick';
+    }
     if (canActivate && (ab.kind === 'EQUIP' || ab.kind === 'LOYALTY') && !canSorcery) {
       canActivate = false;
       reason = 'Sorcery speed only';
@@ -484,7 +496,7 @@ export function getActivatableAbilities(
         reason = 'No creature to equip';
       }
     } else if (ab.requiresTarget) {
-      legalTargets = getLegalTargetsForRequirement(state, seatIdx, ab.requiresTarget);
+      legalTargets = getLegalTargetsForRequirement(state, seatIdx, ab.requiresTarget, card);
       if (canActivate && legalTargets.length === 0) {
         canActivate = false;
         reason = 'No legal targets';

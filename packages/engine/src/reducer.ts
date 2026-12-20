@@ -40,6 +40,9 @@ import {
   createEmptyZones,
   deterministicShuffle,
   FORMAT_RULES,
+  getActiveFace,
+  getActiveFaceOracleText,
+  getActiveFaceTypeLine,
   makeCardObject,
   nextRandom,
   parseManaCost,
@@ -545,9 +548,9 @@ function executeMoveCardWithReplacement(
     if (/\bplaneswalker\b/i.test(effTypeLine) && startLoy && !card.counters.Loyalty) {
       card.counters.Loyalty = startLoy;
     }
-    // ETB tapped & Shocklands (pay 2 life or enters tapped)
-    if (fromZone !== 'battlefield' && /\bland\b/i.test(card.typeLine)) {
-      const ot = card.oracleText || '';
+    // ETB tapped & Shocklands (pay 2 life or enters tapped) — strictly uses active DFC/MDFC face
+    if (fromZone !== 'battlefield' && /\bland\b/i.test(effTypeLine)) {
+      const ot = activeFace ? activeFace.oracleText : (card.oracleText || '');
       if (/as\b[^.]*\benters\b[^.]*\bpay 2 life\.\s*if you don'?t,\s*(?:it|this land)\s+enters(?: the battlefield)? tapped/i.test(ot)) {
         card.tapped = true;
         state.prompts.push({
@@ -555,7 +558,7 @@ function executeMoveCardWithReplacement(
           kind: 'SHOCKLAND_CHOICE',
           seatIdx: card.controllerSeat,
           cardId: card.id,
-          cardName: card.name,
+          cardName: activeFace?.name || card.name,
           lifeCost: 2
         });
       } else if (/\benters(?: the battlefield)? tapped\b/i.test(ot) && !/\bunless\b/i.test(ot)) {
@@ -621,15 +624,15 @@ function executeMoveCardWithReplacement(
       }
     }
   } else if (finalZone === 'battlefield' && fromZone !== 'battlefield') {
+    const activeFace = card.faces?.[card.activeFaceIndex || 0];
+    const effTypeLine = activeFace?.typeLine || card.typeLine;
+    const effOracle = activeFace ? activeFace.oracleText : (card.oracleText || '');
     enqueueTriggersForEvent(state, 'ENTERS_BATTLEFIELD', card.controllerSeat, card);
-    if (/\bland\b/i.test(card.typeLine)) {
+    if (/\bland\b/i.test(effTypeLine)) {
       enqueueTriggersForEvent(state, 'LANDFALL', card.controllerSeat, card);
     }
     // CR 714.3a & CR 702.155a: Sagas enter with 1 lore counter and trigger Chapter I,
     // unless otherwise stated ("enters with no lore counters") or Read ahead (choose chapter 1..N).
-    const activeFace = card.faces?.[card.activeFaceIndex || 0];
-    const effTypeLine = activeFace?.typeLine || card.typeLine;
-    const effOracle = activeFace?.oracleText || card.oracleText || '';
     if (/\bsaga\b/i.test(effTypeLine) && !card.faceDown) {
       const suppressesInitialLore = /\b(?:enters\s+with\s+no\s+lore\s+counters|doesn't\s+enter\s+with\s+a\s+lore\s+counter)\b/i.test(effOracle);
       if (!suppressesInitialLore) {
@@ -742,6 +745,7 @@ function executeCreateToken(
     tapped?: boolean;
     attacking?: boolean;
     sacrificeAtNextEndStep?: boolean;
+    exileAtNextEndStep?: boolean;
     sourceName?: string;
     sourceCardId?: string;
     count: number;
@@ -821,11 +825,11 @@ function executeCreateToken(
     for (const tok of createdTokens) {
       enqueueTriggersForEvent(state, 'ENTERS_BATTLEFIELD', seatIdx, tok);
     }
-    if (params.sacrificeAtNextEndStep) {
+    if (params.sacrificeAtNextEndStep || params.exileAtNextEndStep) {
       if (!state.delayedEndStepTriggers) state.delayedEndStepTriggers = [];
       state.delayedEndStepTriggers.push({
         id: `dly_${state.seq}_${state.nextTimestamp++}`,
-        kind: 'SACRIFICE_TOKENS',
+        kind: params.exileAtNextEndStep ? 'EXILE_TOKENS' : 'SACRIFICE_TOKENS',
         controllerSeat: seatIdx,
         sourceName: params.sourceName || params.name,
         sourceCardId: params.sourceCardId,
@@ -1033,21 +1037,24 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
           const aliveTargets = dly.targetCardIds.filter(cid => state.cards[cid]?.zone === 'battlefield');
           if (aliveTargets.length === 0) continue;
           const tokNames = aliveTargets.map(cid => state.cards[cid]?.name || 'token').join(', ');
+          const isExile = dly.kind === 'EXILE_TOKENS';
+          const verb = isExile ? 'exile' : 'sacrifice';
+          const capVerb = isExile ? 'Exile' : 'Sacrifice';
           state.triggerQueue.push({
             id: `tr_${state.seq}_${dly.id}`,
             sourceCardId: dly.sourceCardId || aliveTargets[0],
             sourceName: `${dly.sourceName} (Delayed End Step)`,
             sourceImg: dly.sourceCardId ? (state.cards[dly.sourceCardId]?.img || '') : '',
             controllerSeat: dly.controllerSeat,
-            triggerKey: `${dly.sourceName.toLowerCase()}::DELAYED_SAC_END_STEP`,
+            triggerKey: `${dly.sourceName.toLowerCase()}::DELAYED_${isExile ? 'EXILE' : 'SAC'}_END_STEP`,
             eventType: 'PHASE_END_STEP',
             optional: false,
-            fullText: `At the beginning of the end step, sacrifice ${aliveTargets.length} token(s): ${tokNames}.`,
-            effectText: `Sacrifice ${tokNames}.`,
+            fullText: `At the beginning of the end step, ${verb} ${aliveTargets.length} token(s): ${tokNames}.`,
+            effectText: `${capVerb} ${tokNames}.`,
             quickEffects: [],
-            spellEffects: [{ kind: 'SACRIFICE_SPECIFIC', specificCardIds: aliveTargets }]
+            spellEffects: [{ kind: isExile ? 'EXILE_SPECIFIC' : 'SACRIFICE_SPECIFIC', specificCardIds: aliveTargets }]
           });
-          appendLog(state, dly.controllerSeat, 'trigger', `Delayed end-step trigger queued: sacrifice ${aliveTargets.length}× ${state.cards[aliveTargets[0]]?.name || 'token'} (${dly.sourceName}).`);
+          appendLog(state, dly.controllerSeat, 'trigger', `Delayed end-step trigger queued: ${verb} ${aliveTargets.length}× ${state.cards[aliveTargets[0]]?.name || 'token'} (${dly.sourceName}).`);
         }
       }
       enqueueTriggersForEvent(state, 'PHASE_END_STEP', state.activeSeat);
@@ -1801,15 +1808,16 @@ function executeEffectListInternal(
         const matchingIds = topIds.filter(cid => {
           const c = state.cards[cid];
           if (!c) return false;
-          if (subFilt && subFilt.length > 0 && !subFilt.some(s => new RegExp(`\\b${s}\\b`, 'i').test(c.typeLine))) {
+          const cType = getActiveFaceTypeLine(c);
+          if (subFilt && subFilt.length > 0 && !subFilt.some(s => new RegExp(`\\b${s}\\b`, 'i').test(cType))) {
             return false;
           }
           if (filt === 'any') return true;
           if (filt === 'colorless') return (c.colors || []).length === 0;
-          if (filt === 'creature') return /\bcreature\b/i.test(c.typeLine);
-          if (filt === 'land') return /\bland\b/i.test(c.typeLine);
-          if (filt === 'instant_or_sorcery') return /\b(instant|sorcery)\b/i.test(c.typeLine);
-          if (filt === 'permanent') return !/\b(instant|sorcery)\b/i.test(c.typeLine);
+          if (filt === 'creature') return /\bcreature\b/i.test(cType);
+          if (filt === 'land') return /\bland\b/i.test(cType);
+          if (filt === 'instant_or_sorcery') return /\b(instant|sorcery)\b/i.test(cType);
+          if (filt === 'permanent') return !/\b(instant|sorcery)\b/i.test(cType);
           return true;
         });
         state.prompts.push({
@@ -1986,6 +1994,65 @@ function executeEffectListInternal(
         break;
       }
 
+      case 'CREATE_TOKEN_COPY': {
+        const tgt = primaryTarget?.kind === 'card' && primaryTarget.id ? state.cards[primaryTarget.id] : undefined;
+        if (!tgt || tgt.zone !== 'battlefield') {
+          ctx.lastCreatedTokenCount = 0;
+          break;
+        }
+        const tFace = getActiveFace(tgt);
+        const copyName = tFace?.name || tgt.name;
+        let copyType = tFace?.typeLine || tgt.typeLine || 'Creature';
+        if (eff.removeLegendary) {
+          copyType = copyType.replace(/\bLegendary\s+/gi, '').trim();
+        }
+        if (!/\bToken\b/i.test(copyType)) {
+          copyType = `Token ${copyType}`;
+        }
+        const baseKws = Array.isArray(tgt.keywords) ? [...tgt.keywords] : [];
+        const mergedKws = Array.from(new Set([...baseKws, ...(eff.keywords || [])]));
+        const baseOracle = tFace ? tFace.oracleText : (tgt.oracleText || '');
+        const extraKwLines = (eff.keywords || []).filter(kw => !new RegExp(`\\b${kw}\\b`, 'i').test(baseOracle));
+        const copyOracle = [baseOracle, extraKwLines.join(', ')].filter(Boolean).join('\n');
+        const copyColors = tFace?.colors?.length ? [...tFace.colors] : [...tgt.colors];
+        const copyPower = tFace?.power !== undefined ? tFace.power : tgt.basePower;
+        const copyToughness = tFace?.toughness !== undefined ? tFace.toughness : tgt.baseToughness;
+        const copyImg = tFace?.img || tgt.img;
+        const tokCount = eff.count || 1;
+        const created = executeCreateToken(
+          state,
+          ctrlSeat,
+          {
+            name: copyName,
+            typeLine: copyType,
+            power: copyPower,
+            toughness: copyToughness,
+            colors: copyColors,
+            keywords: mergedKws,
+            oracleText: copyOracle,
+            img: copyImg,
+            tapped: eff.tapped,
+            attacking: eff.attacking,
+            sacrificeAtNextEndStep: eff.sacrificeAtNextEndStep,
+            exileAtNextEndStep: eff.exileAtNextEndStep,
+            sourceName: item.name,
+            sourceCardId: item.sourceCardId,
+            count: tokCount
+          },
+          events
+        );
+        ctx.lastCreatedTokenCount = created.length;
+        if (created.length > 0) {
+          appendLog(
+            state,
+            ctrlSeat,
+            'action',
+            `${state.players[ctrlSeat]?.name || 'Player'} created ${created.length}× token copy of ${copyName}${eff.keywords?.length ? ` with ${eff.keywords.join(', ')}` : ''} (${item.name}).`
+          );
+        }
+        break;
+      }
+
       case 'SACRIFICE_SPECIFIC': {
         const ids = eff.specificCardIds || [];
         const sacrificed: string[] = [];
@@ -1998,6 +2065,22 @@ function executeEffectListInternal(
         }
         if (sacrificed.length > 0) {
           appendLog(state, ctrlSeat, 'action', `${state.players[ctrlSeat]?.name || 'Player'} sacrificed ${sacrificed.length}× ${sacrificed[0]} (${item.name}).`);
+        }
+        break;
+      }
+
+      case 'EXILE_SPECIFIC': {
+        const ids = eff.specificCardIds || [];
+        const exiled: string[] = [];
+        for (const cid of ids) {
+          const c = state.cards[cid];
+          if (c && c.zone === 'battlefield') {
+            executeMoveCardWithReplacement(state, c, 'exile', events);
+            exiled.push(c.name);
+          }
+        }
+        if (exiled.length > 0) {
+          appendLog(state, ctrlSeat, 'action', `${state.players[ctrlSeat]?.name || 'Player'} exiled ${exiled.length}× ${exiled[0]} (${item.name}).`);
         }
         break;
       }
@@ -2548,7 +2631,7 @@ function executeEffectListInternal(
         const dest: ZoneId = eff.reanimateDest === 'hand' ? 'hand' : 'battlefield';
         const candId = [...p.zones.graveyard].reverse().find(cid => {
           const c = state.cards[cid];
-          return c && (dest === 'hand' || /\bcreature\b/i.test(c.typeLine));
+          return c && (dest === 'hand' || /\bcreature\b/i.test(getActiveFaceTypeLine(c)));
         });
         if (candId && state.cards[candId]) {
           executeMoveCardWithReplacement(state, state.cards[candId], dest, events);
@@ -2682,8 +2765,9 @@ function resolveTopOfStackInternal(state: GameState, events: ReduceResult['event
   if (item.kind === 'spell' && item.cardId) {
     const card = state.cards[item.cardId];
     if (card) {
-      const isInstSorc = /\b(instant|sorcery)\b/i.test(card.typeLine);
-      const isAura = /\baura\b/i.test(card.typeLine);
+      const activeSpellType = getActiveFaceTypeLine(card);
+      const isInstSorc = /\b(instant|sorcery)\b/i.test(activeSpellType);
+      const isAura = /\baura\b/i.test(activeSpellType);
       if (isInstSorc) {
         executeSpellEffectsInternal(state, item, card, events);
         executeMoveCardWithReplacement(state, card, 'graveyard', events);
@@ -3201,7 +3285,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       const card = state.cards[action.cardId];
       if (!player || !card || card.ownerSeat !== action.seatIdx) break;
       if (isStrict) {
-        if (!/\bland\b/i.test(card.typeLine)) {
+        if (!/\bland\b/i.test(getActiveFaceTypeLine(card))) {
           warnings.push(`${card.name} is not a land.`);
           return { state: prevState, events, warnings };
         }
@@ -3487,7 +3571,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           return { state: prevState, events, warnings };
         }
       } else if (isStrict && ab.requiresTarget) {
-        const legal = getLegalTargetsForRequirement(state, action.seatIdx, ab.requiresTarget);
+        const legal = getLegalTargetsForRequirement(state, action.seatIdx, ab.requiresTarget, card);
         const chosen = action.targets?.[0];
         const ok = Boolean(
           chosen &&
@@ -3499,10 +3583,14 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         }
       }
 
-      // Check tap cost
+      // Check tap cost & CR 302.6 summoning sickness on creature {T} abilities
       if (ab.tapCost && card.tapped) {
         warnings.push(`${card.name} is already tapped.`);
         break;
+      }
+      if (isStrict && ab.tapCost && d?.isCreature && card.summoningSick && !d.keywords.includes('Haste')) {
+        warnings.push(`${card.faces?.[card.activeFaceIndex || 0]?.name || card.name} has summoning sickness and cannot activate {T} abilities this turn (CR 302.6).`);
+        return { state: prevState, events, warnings };
       }
 
       // CR 106.1a / 106.1b: Sacrifice mana abilities (Treasure / Gold / Black Lotus) MUST require a color choice
@@ -3875,13 +3963,14 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           const activeP = state.players[state.activeSeat];
           const lockCard = activeP?.zones.battlefield
             .map(cid => state.cards[cid])
-            .find(c => c && /your opponents can'?t cast spells during your turn/i.test(c.oracleText || ''));
+            .find(c => c && !state.derived.byCardId[c.id]?.abilitiesRemoved && /your opponents can'?t cast spells during your turn/i.test(getActiveFaceOracleText(c)));
           if (lockCard) {
             warnings.push(`Cannot cast ${card.name} during ${activeP.name}'s turn (${lockCard.name}).`);
             return { state: prevState, events, warnings };
           }
         }
-        if (/\bland\b/i.test(card.typeLine)) {
+        const activeCastType = getActiveFaceTypeLine(card);
+        if (/\bland\b/i.test(activeCastType)) {
           warnings.push(`${card.name} is a land and cannot be cast as a spell.`);
           return { state: prevState, events, warnings };
         }
@@ -3898,7 +3987,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           return { state: prevState, events, warnings };
         }
         const dsl = compileCardDSL(card);
-        const isInstantSpeed = /\binstant\b/i.test(card.typeLine) || dsl.keywords.includes('Flash');
+        const isInstantSpeed = /\binstant\b/i.test(activeCastType) || dsl.keywords.includes('Flash');
         if (!isInstantSpeed) {
           const canSorcery = state.activeSeat === action.seatIdx && (state.step === 'MAIN_1' || state.step === 'MAIN_2') && state.stack.length === 0;
           if (!canSorcery) {
@@ -4000,7 +4089,8 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       const [tr] = state.triggerQueue.splice(idx, 1);
       let chosenTargets = action.targets ? [...action.targets] : [];
       if (isStrict && tr.targetRequirement && chosenTargets.length === 0) {
-        const legal = getLegalTargetsForRequirement(state, tr.controllerSeat, tr.targetRequirement);
+        const srcCard = tr.sourceCardId ? state.cards[tr.sourceCardId] : undefined;
+        const legal = getLegalTargetsForRequirement(state, tr.controllerSeat, tr.targetRequirement, srcCard);
         if (legal.length === 0) {
           appendLog(state, tr.controllerSeat, 'trigger', `${tr.sourceName} trigger removed from queue (no legal targets).`);
           break;
@@ -4041,7 +4131,8 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       for (const tr of batch) {
         let autoTargets: typeof state.stack[number]['targets'] = [];
         if (tr.targetRequirement) {
-          const legal = getLegalTargetsForRequirement(state, tr.controllerSeat, tr.targetRequirement);
+          const srcCard = tr.sourceCardId ? state.cards[tr.sourceCardId] : undefined;
+          const legal = getLegalTargetsForRequirement(state, tr.controllerSeat, tr.targetRequirement, srcCard);
           if (legal.length === 0) {
             appendLog(state, tr.controllerSeat, 'trigger', `${tr.sourceName} trigger had no legal targets.`);
             continue;
