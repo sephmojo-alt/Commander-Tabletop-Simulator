@@ -226,10 +226,30 @@ export function shouldAutoPassPriority(state: GameState, seatIdx: number): boole
   const player = state.players[seatIdx];
   if (!player || player.lost) return true;
 
-  // 1. Hold Priority or F6 Yield Until End of Turn
+  // 1. Hold Priority
   if (state.priority.holdPrioritySeats.includes(seatIdx)) {
     return false;
   }
+
+  // 1b. Never auto-pass a human player when the top item on The Stack targets them or a permanent they control
+  // (CR 117.3: players always receive priority to respond before a targeted spell/ability completes!)
+  if (state.stack.length > 0 && !player.isAI) {
+    const top = state.stack[state.stack.length - 1];
+    const yieldedKeys = state.priority.yieldedTriggerKeys[seatIdx] || [];
+    const explicitlyYieldedThisTrigger = Boolean(top.triggerKey && yieldedKeys.includes(top.triggerKey));
+    if (!explicitlyYieldedThisTrigger && top.targets.length > 0) {
+      const targetsThisSeat = top.targets.some(t =>
+        (t.kind === 'player' && t.seatIdx === seatIdx) ||
+        (t.kind === 'card' && t.id && state.cards[t.id]?.controllerSeat === seatIdx) ||
+        (t.kind === 'stack' && t.id && state.stack.some(s => s.id === t.id && s.controllerSeat === seatIdx))
+      );
+      if (targetsThisSeat) {
+        return false;
+      }
+    }
+  }
+
+  // 1c. F6 Yield Until End of Turn
   if (state.priority.yieldedUntilEotSeats.includes(seatIdx)) {
     return true;
   }

@@ -1550,6 +1550,11 @@ describe('Strict MTG Rules Enforcement — Stack, Priority, Combat, Triggers & L
     expect(mayPrompt).toBeDefined();
     s = reduce(s, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: mayPrompt!.id, choice: 'YES' }).state;
     expect(s.players[0].counters.energy).toBe(0);
+    // CR 603.12: Paying {E}{E}{E} puts the reflexive buff trigger on The Stack so players get priority before it resolves!
+    expect(s.stack.length).toBe(1);
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    s = reduce(s, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(s.stack.length).toBe(0);
 
     // 3. Advance to END_STEP -> BOTH Ocelot Pride AND Delayed Mobilize Sacrifice trigger enter triggerQueue!
     let safety = 0;

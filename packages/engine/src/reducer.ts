@@ -1325,12 +1325,27 @@ function executeEffectListInternal(
             oppTargets.find(t => t.kind === 'player') ||
             oppTargets[0] ||
             legal[0];
-          if (pick.kind === 'player' && pick.seatIdx !== undefined) {
-            applyNonCombatDamageInternal(state, ctrlSeat, 'player', pick.seatIdx, undefined, amt, events, srcCard);
-          } else if (pick.kind === 'card' && pick.id) {
-            const tc = state.cards[pick.id];
-            if (tc) applyNonCombatDamageInternal(state, ctrlSeat, 'card', tc.controllerSeat, tc.id, amt, events, srcCard);
-          }
+          // CR 603.12 / 117.3: Push reflexive triggered ability onto The Stack targeting `pick`
+          // so all players receive priority before damage is dealt!
+          const srcFace = srcCard?.faces?.[srcCard.activeFaceIndex || 0];
+          const reflexiveDmgItem = {
+            id: `ref_dmg_${state.seq}_${state.nextTimestamp++}`,
+            kind: 'trigger' as const,
+            name: `${srcFace?.name || item.name} (reflexive trigger)`,
+            img: srcFace?.img || item.img,
+            controllerSeat: ctrlSeat,
+            ownerSeat: ctrlSeat,
+            sourceCardId: srcCard?.id,
+            oracleText: `Deal ${amt} damage to ${pick.label}.`,
+            optional: false,
+            targets: [pick],
+            targetRequirement: req,
+            abilityEffects: [{ kind: 'DEAL_DAMAGE' as const, target: req, amount: amt }],
+            quickEffects: []
+          };
+          state.stack.push(reflexiveDmgItem);
+          enqueueWardTriggersForTargets(state, reflexiveDmgItem, [pick]);
+          appendLog(state, ctrlSeat, 'trigger', `${reflexiveDmgItem.name} put on The Stack targeting ${pick.label} (${amt} damage).`);
           break;
         }
 
@@ -2126,26 +2141,48 @@ function executeEffectListInternal(
           tgtId = myAttackers[0]?.attackerId;
         }
         if (tgtId && state.cards[tgtId]) {
+          const tgtCard = state.cards[tgtId];
+          const tgtD = state.derived.byCardId[tgtId];
+          const tgtRef = {
+            kind: 'card' as const,
+            id: tgtCard.id,
+            seatIdx: tgtCard.controllerSeat,
+            label: tgtD?.name || tgtCard.name
+          };
           p.counters.energy -= costE;
-          executeAddCounters(state, ctrlSeat, tgtId, '+1/+1', eff.amount || 2, events);
-          if (eff.keywords?.length) {
-            state.manualContinuousEffects.push({
-              id: `ebuff_${state.seq}_${state.nextTimestamp}`,
-              subId: 'energy_kw_buff',
-              auto: false,
-              enabled: true,
-              sourceName: item.name,
-              sourceSeat: ctrlSeat,
-              targetCardId: tgtId,
-              layer: 6,
-              scope: 'specific_card',
-              addKeywords: eff.keywords,
-              duration: 'static',
-              summary: `${item.name}: ${eff.keywords.join(', ')} counter`,
-              timestamp: state.nextTimestamp++
-            });
-          }
-          appendLog(state, ctrlSeat, 'action', `${p.name} paid ${costE} {E} -> buffed ${state.cards[tgtId].name} (+${eff.amount || 2}/+${eff.amount || 2}${eff.keywords?.length ? `, ${eff.keywords.join(', ')}` : ''}).`);
+          // CR 603.12 / 117.3: Paying {E} creates a reflexive triggered ability targeting the creature
+          // that goes on The Stack so opponents receive priority before the buff resolves!
+          const reflexiveBuffItem = {
+            id: `ref_buff_${state.seq}_${state.nextTimestamp++}`,
+            kind: 'trigger' as const,
+            name: `${item.name} (reflexive buff)`,
+            img: item.img,
+            controllerSeat: ctrlSeat,
+            ownerSeat: ctrlSeat,
+            sourceCardId: item.sourceCardId,
+            oracleText: `Put ${eff.amount || 2} +1/+1 counter(s)${eff.keywords?.length ? ` and ${eff.keywords.join(', ')}` : ''} on ${tgtRef.label}.`,
+            optional: false,
+            targets: [tgtRef],
+            targetRequirement: 'creature' as const,
+            abilityEffects: [
+              {
+                kind: 'ADD_COUNTERS' as const,
+                target: 'creature' as const,
+                counterType: '+1/+1',
+                amount: eff.amount || 2,
+                ...(eff.keywords?.length ? { keywords: [...eff.keywords] } : {})
+              }
+            ],
+            quickEffects: []
+          };
+          state.stack.push(reflexiveBuffItem);
+          enqueueWardTriggersForTargets(state, reflexiveBuffItem, [tgtRef]);
+          appendLog(
+            state,
+            ctrlSeat,
+            'trigger',
+            `${p.name} paid ${costE} {E} -> put reflexive trigger targeting ${tgtRef.label} on The Stack.`
+          );
         }
         break;
       }
@@ -2188,6 +2225,23 @@ function executeEffectListInternal(
         else if (primaryTarget?.kind === 'card' && primaryTarget.id) tgtCard = state.cards[primaryTarget.id];
         if (tgtCard && tgtCard.zone === 'battlefield') {
           executeAddCounters(state, ctrlSeat, tgtCard.id, cType, amt, events);
+          if (eff.keywords?.length) {
+            state.manualContinuousEffects.push({
+              id: `ebuff_${state.seq}_${state.nextTimestamp}`,
+              subId: 'energy_kw_buff',
+              auto: false,
+              enabled: true,
+              sourceName: item.name,
+              sourceSeat: ctrlSeat,
+              targetCardId: tgtCard.id,
+              layer: 6,
+              scope: 'specific_card',
+              addKeywords: [...eff.keywords],
+              duration: 'static',
+              summary: `${item.name}: ${eff.keywords.join(', ')} counter`,
+              timestamp: state.nextTimestamp++
+            });
+          }
         }
         break;
       }
@@ -3245,9 +3299,9 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         }
       } else {
         // Put non-mana activated ability (Loyalty / Clue / Food / Generic) onto The Stack!
-        state.stack.push({
+        const abilityItem = {
           id: `ab_${state.seq}_${card.id}_${ab.actIdx}`,
-          kind: 'ability',
+          kind: 'ability' as const,
           abilityKind: ab.kind,
           name: `${activeCardName}: ${ab.label || ab.costText}`,
           img: activeCardImg,
@@ -3260,8 +3314,12 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           targetRequirement: ab.requiresTarget,
           abilityEffects: ab.spellEffects,
           quickEffects: []
-        });
-        appendLog(state, action.seatIdx, 'action', `${player.name} activated ${card.name} (${ab.costText}).`);
+        };
+        state.stack.push(abilityItem);
+        if (abilityItem.targets.length > 0) {
+          enqueueWardTriggersForTargets(state, abilityItem, abilityItem.targets);
+        }
+        appendLog(state, action.seatIdx, 'action', `${player.name} activated ${activeCardName} (${ab.costText}).`);
         if (applyPostStackPriority(state, action.seatIdx, action.holdPriority, events)) {
           return { state, events, warnings };
         }
@@ -3563,9 +3621,9 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         warnings.push(`Choose a legal target for ${tr.sourceName} trigger (${tr.targetRequirement}).`);
         return { state: prevState, events, warnings };
       }
-      state.stack.push({
+      const stackedTrig = {
         id: `st_${state.seq}_${tr.id}`,
-        kind: 'trigger',
+        kind: 'trigger' as const,
         name: `${tr.sourceName} trigger`,
         img: tr.sourceImg,
         controllerSeat: tr.controllerSeat,
@@ -3581,7 +3639,11 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         interveningIf: tr.interveningIf,
         abilityEffects: tr.spellEffects,
         quickEffects: tr.quickEffects
-      });
+      };
+      state.stack.push(stackedTrig);
+      if (chosenTargets.length > 0) {
+        enqueueWardTriggersForTargets(state, stackedTrig, chosenTargets);
+      }
       resetPriorityToActivePlayer(state);
       appendLog(state, tr.controllerSeat, 'trigger', `Put ${tr.sourceName} trigger on The Stack.`);
       break;
@@ -3602,9 +3664,9 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           const oppTarget = isHarmful ? legal.find(t => t.seatIdx !== tr.controllerSeat) : undefined;
           autoTargets = [oppTarget || legal[0]];
         }
-        state.stack.push({
+        const stackedTrig = {
           id: `st_${state.seq}_${tr.id}`,
-          kind: 'trigger',
+          kind: 'trigger' as const,
           name: `${tr.sourceName} trigger`,
           img: tr.sourceImg,
           controllerSeat: tr.controllerSeat,
@@ -3620,7 +3682,11 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           interveningIf: tr.interveningIf,
           abilityEffects: tr.spellEffects,
           quickEffects: tr.quickEffects
-        });
+        };
+        state.stack.push(stackedTrig);
+        if (autoTargets.length > 0) {
+          enqueueWardTriggersForTargets(state, stackedTrig, autoTargets);
+        }
       }
       if (batch.length) {
         resetPriorityToActivePlayer(state);
@@ -4243,8 +4309,12 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       } else if (prompt.kind === 'MAY_TRIGGER') {
         const actor = state.players[prompt.seatIdx];
         if (action.choice === 'YES') {
+          const stackBefore = state.stack.length;
           executeTriggerBodyInternal(state, prompt.stackItem, events);
           appendLog(state, prompt.seatIdx, 'trigger', `${actor?.name || 'Player'} chose YES for ${prompt.sourceName}.`);
+          if (state.stack.length > stackBefore) {
+            resetPriorityToActivePlayer(state);
+          }
         } else {
           appendLog(state, prompt.seatIdx, 'trigger', `${actor?.name || 'Player'} declined ${prompt.sourceName}.`);
         }
@@ -4417,16 +4487,52 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       } else if (prompt.kind === 'CHOOSE_TARGET_DAMAGE') {
         const rawChoice = String(action.choice || '');
         const srcCard = prompt.sourceCardId ? state.cards[prompt.sourceCardId] : undefined;
+        const srcFace = srcCard?.faces?.[srcCard.activeFaceIndex || 0];
+        let chosenTarget: import('./types/index.js').TargetRef | null = null;
         if (rawChoice.startsWith('player:')) {
           const tgtSeat = Number.parseInt(rawChoice.slice('player:'.length), 10);
           if (Number.isFinite(tgtSeat) && state.players[tgtSeat] && !state.players[tgtSeat].lost) {
-            applyNonCombatDamageInternal(state, prompt.seatIdx, 'player', tgtSeat, undefined, prompt.amount, events, srcCard);
+            chosenTarget = {
+              kind: 'player',
+              seatIdx: tgtSeat,
+              label: state.players[tgtSeat].name
+            };
           }
         } else if (rawChoice.startsWith('card:')) {
           const cid = rawChoice.slice('card:'.length);
           const tc = state.cards[cid];
           if (tc && tc.zone === 'battlefield') {
-            applyNonCombatDamageInternal(state, prompt.seatIdx, 'card', tc.controllerSeat, tc.id, prompt.amount, events, srcCard);
+            chosenTarget = {
+              kind: 'card',
+              id: tc.id,
+              seatIdx: tc.controllerSeat,
+              label: state.derived.byCardId[tc.id]?.name || tc.name
+            };
+          }
+        }
+        // CR 603.12 / 117.3: Push reflexive triggered ability onto The Stack targeting `chosenTarget`
+        // and pass priority so opponents can respond before damage resolves!
+        if (chosenTarget) {
+          const reflexiveItem = {
+            id: `ref_dmg_${state.seq}_${state.nextTimestamp++}`,
+            kind: 'trigger' as const,
+            name: `${srcFace?.name || prompt.sourceName} (reflexive trigger)`,
+            img: srcFace?.img || srcCard?.img || '',
+            controllerSeat: prompt.seatIdx,
+            ownerSeat: prompt.seatIdx,
+            sourceCardId: srcCard?.id,
+            oracleText: `Deal ${prompt.amount} damage to ${chosenTarget.label}.`,
+            optional: false,
+            targets: [chosenTarget],
+            targetRequirement: prompt.targetRequirement,
+            abilityEffects: [{ kind: 'DEAL_DAMAGE' as const, target: prompt.targetRequirement, amount: prompt.amount }],
+            quickEffects: []
+          };
+          state.stack.push(reflexiveItem);
+          enqueueWardTriggersForTargets(state, reflexiveItem, [chosenTarget]);
+          appendLog(state, prompt.seatIdx, 'trigger', `${reflexiveItem.name} put on The Stack targeting ${chosenTarget.label} (${prompt.amount} damage).`);
+          if (applyPostStackPriority(state, prompt.seatIdx, false, events)) {
+            return { state, events, warnings };
           }
         }
       } else if (prompt.kind === 'KEEP_PER_TYPE_CHOICE') {

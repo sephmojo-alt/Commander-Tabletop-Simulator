@@ -557,6 +557,13 @@ describe('Reported gameplay bugs (feat/mind-sculptor)', () => {
         promptId: dmgPrompt.id,
         choice: 'player:1',
       }).state;
+      // CR 603.12 / 117.3: Reflexive trigger MUST go on The Stack and pass priority to opponent BEFORE dealing damage!
+      expect(state.stack).toHaveLength(1);
+      expect(state.stack[0]!.targets[0]).toMatchObject({ kind: 'player', seatIdx: 1 });
+      expect(state.priority.holderSeat).toBe(1);
+      expect(state.players[1]!.life).toBe(oppLifeBefore);
+      // Only after opponent passes priority does the 4 damage resolve!
+      state = resolveTop(state);
       expect(state.players[1]!.life).toBe(oppLifeBefore - 4);
     }
 
@@ -584,5 +591,147 @@ describe('Reported gameplay bugs (feat/mind-sculptor)', () => {
     state = reduce(state, { type: 'MOVE_CARD', seatIdx: 0, cardId: 'ajani_0', toZone: 'graveyard' }).state;
     expect(state.cards['ajani_0']!.activeFaceIndex).toBe(0);
     expect(state.cards['ajani_0']!.img).toBe(FRONT_IMG);
+  });
+
+  it('CR 117.3 / 603.12: passes priority to targeted human player (even after F6) before spells or reflexive triggers resolve, and fizzles if target leaves in response', () => {
+    let state = createInitialGameState({
+      format: 'MODERN',
+      rulesMode: 'STRICT',
+      seed: 91,
+      players: [
+        { name: 'Human', isAI: false },
+        { name: 'AI Bot', isAI: true },
+      ],
+    });
+    state.match.status = 'IN_GAME';
+    state.step = 'MAIN_1';
+    state.activeSeat = 1;
+    state.priority.holderSeat = 1;
+    // Human had previously pressed F6 Yield Turn
+    state.priority.yieldedUntilEotSeats = [0];
+
+    const humanBear = makeCard('h_bear', 'Grizzly Bears', 0, {
+      typeLine: 'Creature — Bear',
+      basePower: '2',
+      baseToughness: '2',
+      colors: ['G'],
+      zone: 'battlefield',
+    });
+    const aiBolt = makeCard('ai_bolt', 'Lightning Bolt', 1, {
+      manaCost: '{R}',
+      manaValue: 1,
+      typeLine: 'Instant',
+      oracleText: 'Lightning Bolt deals 3 damage to any target.',
+      colors: ['R'],
+      zone: 'hand',
+    });
+    const aiMtn = makeCard('ai_mtn', 'Mountain', 1, {
+      typeLine: 'Basic Land — Mountain',
+      oracleText: '{T}: Add {R}.',
+      zone: 'battlefield',
+    });
+    const aiAjani = makeCard('ai_ajani', 'Ajani, Nacatl Avenger', 1, {
+      typeLine: 'Legendary Planeswalker — Ajani',
+      oracleText:
+        '+2: Put a +1/+1 counter on each Cat you control.\n0: Create a 2/1 white Cat Warrior creature token. When you do, if you control a red permanent other than Ajani, he deals damage equal to the number of creatures you control to any target.',
+      baseLoyalty: '3',
+      colors: ['R', 'W'],
+      counters: { Loyalty: 3 },
+      zone: 'battlefield',
+    });
+    const aiRedPerm = makeCard('ai_red', 'Goblin Bombardment', 1, {
+      manaCost: '{1}{R}',
+      manaValue: 2,
+      typeLine: 'Enchantment',
+      colors: ['R'],
+      zone: 'battlefield',
+    });
+    const humanUnsummon = makeCard('h_unsummon', 'Unsummon', 0, {
+      manaCost: '{U}',
+      manaValue: 1,
+      typeLine: 'Instant',
+      oracleText: "Return target creature to its owner's hand.",
+      colors: ['U'],
+      zone: 'hand',
+    });
+    const humanIsland = makeCard('h_isl', 'Island', 0, {
+      typeLine: 'Basic Land — Island',
+      oracleText: '{T}: Add {U}.',
+      zone: 'battlefield',
+    });
+
+    state.cards = {
+      h_bear: humanBear,
+      h_unsummon: humanUnsummon,
+      h_isl: humanIsland,
+      ai_bolt: aiBolt,
+      ai_mtn: aiMtn,
+      ai_ajani: aiAjani,
+      ai_red: aiRedPerm,
+    };
+    state.players[0]!.zones.battlefield = ['h_bear', 'h_isl'];
+    state.players[0]!.zones.hand = ['h_unsummon'];
+    state.players[1]!.zones.battlefield = ['ai_mtn', 'ai_ajani', 'ai_red'];
+    state.players[1]!.zones.hand = ['ai_bolt'];
+    state.derived = evaluateLayers(state);
+
+    // 1. AI casts Lightning Bolt targeting Human's Grizzly Bears -> MUST pause for Human priority even though F6 was set!
+    state = reduce(state, {
+      type: 'CAST_SPELL',
+      seatIdx: 1,
+      cardId: 'ai_bolt',
+      targets: [{ kind: 'card', id: 'h_bear', seatIdx: 0, label: 'Grizzly Bears' }],
+      autoTap: true,
+    }).state;
+    expect(state.stack).toHaveLength(1);
+    expect(state.priority.holderSeat).toBe(0);
+    expect(state.cards['h_bear']!.zone).toBe('battlefield');
+
+    // Human responds with Unsummon on their own Grizzly Bears -> Bolt fizzles on resolution!
+    state = reduce(state, {
+      type: 'CAST_SPELL',
+      seatIdx: 0,
+      cardId: 'h_unsummon',
+      targets: [{ kind: 'card', id: 'h_bear', seatIdx: 0, label: 'Grizzly Bears' }],
+      autoTap: true,
+    }).state;
+    // AI passes -> Unsummon resolves -> Grizzly Bears returns to hand
+    state = reduce(state, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(state.cards['h_bear']!.zone).toBe('hand');
+    // Both pass -> Bolt fizzles cleanly (Bear stays in hand, NOT graveyard!)
+    state = reduce(state, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    if (state.stack.length > 0) {
+      state = reduce(state, { type: 'PASS_PRIORITY', seatIdx: state.priority.holderSeat }).state;
+    }
+    expect(state.stack).toHaveLength(0);
+    expect(state.cards['h_bear']!.zone).toBe('hand');
+
+    // 2. AI activates Ajani 0: -> creates Cat Warrior token -> reflexive trigger targets Human (or permanent)
+    //    MUST go on The Stack and pass priority to Human BEFORE dealing damage!
+    const humanLifeBefore = state.players[0]!.life;
+    const ajaniDsl = compileCardDSL(state.cards['ai_ajani']!);
+    const zeroAb = ajaniDsl.activatedAbilities.find((a) => a.loyaltyDelta === 0)!;
+    state = reduce(state, {
+      type: 'ACTIVATE_ABILITY',
+      seatIdx: 1,
+      cardId: 'ai_ajani',
+      abilityIdx: zeroAb.actIdx,
+    }).state;
+    // Both pass to resolve Ajani's 0: ability -> creates token & pushes reflexive trigger targeting Human!
+    state = reduce(state, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    expect(state.stack).toHaveLength(1);
+    expect(state.stack[0]!.kind).toBe('trigger');
+    expect(state.stack[0]!.targets[0]).toMatchObject({ kind: 'player', seatIdx: 0 });
+    expect(state.players[0]!.life).toBe(humanLifeBefore); // Damage NOT dealt yet!
+
+    // Active player (AI, seat 1) passes priority -> MUST pause on Human (seat 0) even with F6!
+    state = reduce(state, { type: 'PASS_PRIORITY', seatIdx: 1 }).state;
+    expect(state.priority.holderSeat).toBe(0);
+    expect(state.players[0]!.life).toBe(humanLifeBefore);
+
+    // Human passes -> reflexive trigger resolves and deals 1 damage (from 1 Cat Warrior token)
+    state = reduce(state, { type: 'PASS_PRIORITY', seatIdx: 0 }).state;
+    expect(state.stack).toHaveLength(0);
+    expect(state.players[0]!.life).toBe(humanLifeBefore - 1);
   });
 });
