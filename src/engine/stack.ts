@@ -21,7 +21,7 @@ import {
   resolveTokenCreationReplacement,
 } from './replacements';
 import { matchesObjectFilter } from './search';
-import { buildStackItemDetails, createCardObject } from './state';
+import { buildStackItemDetails, createCardObject, getActiveCardCharacteristics } from './state';
 export { buildStackItemDetails } from './state';
 import { hasAnyLegalTarget, hasKeyword } from './targeting';
 import { checkInterveningIf } from './triggers';
@@ -350,7 +350,18 @@ export function executeEffectPrimitive(
       const sourceObj = current.objects[context.sourceId];
       const hasDeathtouch = sourceObj ? hasKeyword(sourceObj, Keyword.Deathtouch) : false;
       const hasLifelink = sourceObj ? hasKeyword(sourceObj, Keyword.Lifelink) : false;
-      const baseAmount = effect.useXValue ? Math.max(0, context.xValue) : effect.amount;
+      let baseAmount = effect.useXValue ? Math.max(0, context.xValue) : effect.amount;
+      if (effect.amountFromObjectCount) {
+        let counted = 0;
+        for (const bid of current.battlefield) {
+          const bobj = current.objects[bid];
+          if (!bobj || bobj.phasedOut) continue;
+          if (matchesObjectFilter(current, bobj, effect.amountFromObjectCount, context.controllerId, context.sourceId)) {
+            counted += 1;
+          }
+        }
+        baseAmount = counted;
+      }
       const targets = effect.divided
         ? context.targets
         : resolveDamageTargets(current, effect.recipient, context);
@@ -462,17 +473,37 @@ export function executeEffectPrimitive(
             emitted.push(ctrEvt.event);
             continue;
           }
-          current = {
-            ...current,
-            objects: {
-              ...current.objects,
-              [t.id]: {
-                ...obj,
-                damageMarked: obj.damageMarked + finalAmt,
-                deathtouchDamageMarked: obj.deathtouchDamageMarked || hasDeathtouch,
+          const targetEff = getActiveCardCharacteristics(obj);
+          if (targetEff.cardTypes.includes(CardType.Planeswalker)) {
+            // CR 120.3c: Damage dealt to a planeswalker removes that many loyalty counters.
+            const prevLoy = obj.counters[CounterType.Loyalty] ?? 0;
+            const nextLoy = Math.max(0, prevLoy - finalAmt);
+            current = {
+              ...current,
+              objects: {
+                ...current.objects,
+                [t.id]: {
+                  ...obj,
+                  counters: {
+                    ...obj.counters,
+                    [CounterType.Loyalty]: nextLoy,
+                  },
+                },
               },
-            },
-          };
+            };
+          } else {
+            current = {
+              ...current,
+              objects: {
+                ...current.objects,
+                [t.id]: {
+                  ...obj,
+                  damageMarked: obj.damageMarked + finalAmt,
+                  deathtouchDamageMarked: obj.deathtouchDamageMarked || hasDeathtouch,
+                },
+              },
+            };
+          }
           totalDealt += finalAmt;
           const dmgEvt = appendEvent(current, {
             type: EventType.DamageDealt,
@@ -571,15 +602,16 @@ export function executeEffectPrimitive(
           current.objects[moved.newObjectId]?.zone === Zone.Exile &&
           current.objects[moved.newObjectId]?.backFace !== undefined
         ) {
+          const returnController = effect.returnUnderOwnerControl ? origOwnerId : context.controllerId;
           const returned = moveObjectToZone(current, moved.newObjectId, Zone.Battlefield, {
-            controllerId: context.controllerId,
+            controllerId: returnController,
             isTransformed: true,
           });
           current = returned.nextState;
           emitted.push(...returned.events);
           const xfEvt = appendEvent(current, {
             type: EventType.PermanentTransformed,
-            playerId: context.controllerId,
+            playerId: returnController,
             objectId: returned.newObjectId,
             details: { isTransformed: true },
           });
@@ -1433,6 +1465,93 @@ export function executeEffectPrimitive(
         });
         current = evt.nextState;
         emitted.push(evt.event);
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.ReflexiveTrigger: {
+      // CR 603.12 + CR 603.4: Check intervening-if condition before queueing reflexive trigger!
+      if (
+        effect.condition !== undefined &&
+        !checkInterveningIf(current, effect.condition, context.controllerId, context.sourceId)
+      ) {
+        break;
+      }
+      const trgAlloc = allocateTriggerId(current);
+      current = trgAlloc.nextState;
+      const tsAlloc = allocateTimestamp(current);
+      current = tsAlloc.nextState;
+      const reflexiveTrigger: Trigger = {
+        id: trgAlloc.id,
+        abilityId: `reflexive_${trgAlloc.id}`,
+        sourceId: context.sourceId,
+        sourceName: effect.reflexiveName,
+        sourceZone: current.objects[context.sourceId]?.zone ?? Zone.Battlefield,
+        controllerId: context.controllerId,
+        triggerEventId: `reflexive_evt_${tsAlloc.timestamp}`,
+        condition: {
+          eventType: EventType.StackItemResolved,
+          ...(effect.condition !== undefined ? { interveningIf: effect.condition } : {}),
+        },
+        targetSpecs: effect.reflexiveTargetSpecs,
+        effects: effect.reflexiveEffects,
+        oracleText: effect.oracleText ?? `When you do (${effect.reflexiveName}), apply reflexive trigger effects.`,
+        createdAtTimestamp: tsAlloc.timestamp,
+      };
+      current = {
+        ...current,
+        pendingTriggers: [...current.pendingTriggers, reflexiveTrigger],
+      };
+      const qEvt = appendEvent(current, {
+        type: EventType.TriggerQueued,
+        playerId: context.controllerId,
+        sourceId: context.sourceId,
+        details: { triggerId: reflexiveTrigger.id, reflexive: true },
+      });
+      current = qEvt.nextState;
+      emitted.push(qEvt.event);
+      break;
+    }
+
+    case EffectPrimitiveKind.SacrificeKeepOnePerType: {
+      const excluded = effect.excludeCardTypes ?? [CardType.Land];
+      for (const pid of resolvePlayerRecipients(current, effect.recipient, context)) {
+        const eligibleIds = current.battlefield.filter((bid) => {
+          const obj = current.objects[bid];
+          if (!obj || obj.phasedOut) return false;
+          const ctrlId = obj.computed?.controllerId ?? obj.controllerId;
+          if (ctrlId !== pid) return false;
+          const eff = getActiveCardCharacteristics(obj);
+          return !excluded.some((exT) => eff.cardTypes.includes(exT));
+        });
+        if (eligibleIds.length === 0) continue;
+
+        const scoreObj = (bid: ObjectId): number => {
+          const obj = current.objects[bid];
+          if (!obj) return 0;
+          const eff = getActiveCardCharacteristics(obj);
+          return eff.manaValue * 10 + (eff.power ?? 0) * 2 + (obj.counters[CounterType.Loyalty] ?? 0) * 3;
+        };
+
+        const keepSet = new Set<ObjectId>();
+        for (const cType of effect.cardTypes) {
+          const bucket = eligibleIds
+            .filter((bid) => {
+              const obj = current.objects[bid];
+              return Boolean(obj && getActiveCardCharacteristics(obj).cardTypes.includes(cType));
+            })
+            .sort((a, b) => scoreObj(b) - scoreObj(a));
+          const pick = bucket.find((bid) => !keepSet.has(bid)) ?? bucket[0];
+          if (pick) keepSet.add(pick);
+        }
+
+        for (const bid of eligibleIds) {
+          if (keepSet.has(bid)) continue;
+          if (!current.objects[bid]) continue;
+          const moved = moveObjectToZone(current, bid, Zone.Graveyard, { position: 'TOP' });
+          current = moved.nextState;
+          emitted.push(...moved.events);
+        }
       }
       break;
     }

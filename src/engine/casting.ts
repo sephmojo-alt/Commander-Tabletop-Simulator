@@ -736,6 +736,33 @@ export function canActivateAbility(
     };
   }
 
+  // CR 606.3: Only one loyalty ability of a permanent may be activated per turn, at sorcery speed, with enough loyalty.
+  if (ability.isLoyaltyAbility) {
+    if (!isSorceryWindow(state, playerId)) {
+      return {
+        code: EngineErrorCode.IllegalTiming,
+        message: 'Loyalty abilities may only be activated during your main phase with an empty stack',
+      };
+    }
+    if (source.loyaltyActivatedTurn === state.turnNumber) {
+      return {
+        code: EngineErrorCode.IllegalTiming,
+        message: 'A loyalty ability of this permanent has already been activated this turn',
+      };
+    }
+    for (const cost of ability.costs) {
+      if (cost.kind === CostComponentKind.Loyalty) {
+        const curLoy = source.counters[CounterType.Loyalty] ?? 0;
+        if (curLoy + (cost.amount ?? 0) < 0) {
+          return {
+            code: EngineErrorCode.InvalidAction,
+            message: 'Insufficient loyalty counters to activate this loyalty ability',
+          };
+        }
+      }
+    }
+  }
+
   if (ability.costs.some((c) => c.kind === CostComponentKind.TapSource)) {
     if (source.tapped) {
       return { code: EngineErrorCode.InvalidAction, message: 'Permanent is already tapped' };
@@ -881,6 +908,20 @@ export function activateAbility(
   }
   current = nonManaPaid.nextState;
   emitted.push(...nonManaPaid.events);
+
+  if (ability.isLoyaltyAbility && current.objects[source.id]) {
+    const updatedSrc = current.objects[source.id]!;
+    current = {
+      ...current,
+      objects: {
+        ...current.objects,
+        [source.id]: {
+          ...updatedSrc,
+          loyaltyActivatedTurn: current.turnNumber,
+        },
+      },
+    };
+  }
 
   const stkAlloc = allocateStackItemId(current);
   current = stkAlloc.nextState;

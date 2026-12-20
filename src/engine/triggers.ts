@@ -17,7 +17,7 @@ import {
   allocateTriggerId,
 } from './rng';
 import { matchesObjectFilter } from './search';
-import { buildStackItemDetails, getAPNAPOrder } from './state';
+import { buildStackItemDetails, getActiveCardCharacteristics, getAPNAPOrder } from './state';
 import { getLegalTargets, validateTargetDivisions, validateTargetSelection } from './targeting';
 import {
   AbilityKind,
@@ -192,10 +192,29 @@ function matchesTriggerEvent(
     if (!eventObjId) {
       return false;
     }
-    const eventObj = state.objects[eventObjId];
+    const rawEventObj = state.objects[eventObjId];
+    if (!rawEventObj) {
+      return false;
+    }
+    // CR 603.10a / CR 601: For Died / LeavesBattlefield / SpellCast events, the triggering object
+    // has already moved out of Battlefield (to Graveyard / Exile / Stack), so evaluate filter
+    // characteristics without requiring `Zone.Battlefield` and preserve its last controller from `event.playerId`.
+    const isPostZoneMove =
+      event.type === EventType.Died ||
+      event.type === EventType.LeavesBattlefield ||
+      event.type === EventType.SpellCast;
+    const effectiveFilter = isPostZoneMove
+      ? (() => {
+          const { zones: _omitZones, ...rest } = cond.sourceFilter;
+          return rest;
+        })()
+      : cond.sourceFilter;
+    const eventObj =
+      isPostZoneMove && event.playerId && rawEventObj.controllerId !== event.playerId
+        ? { ...rawEventObj, controllerId: event.playerId }
+        : rawEventObj;
     if (
-      !eventObj ||
-      !matchesObjectFilter(state, eventObj, cond.sourceFilter, sourceControllerId, sourceObjId)
+      !matchesObjectFilter(state, eventObj, effectiveFilter, sourceControllerId, sourceObjId)
     ) {
       return false;
     }
@@ -289,7 +308,7 @@ export function collectTriggersForEvents(
     for (const permId of current.battlefield) {
       const perm = current.objects[permId];
       if (!perm || perm.phasedOut) continue;
-      const effective = perm.computed?.effective ?? perm.base;
+      const effective = getActiveCardCharacteristics(perm);
       const ctrlId = perm.computed?.controllerId ?? perm.controllerId;
 
       for (const ab of effective.abilities) {

@@ -481,6 +481,16 @@ export function resolveEnteringBattlefieldReplacement(
     }
   }
 
+  // CR 306.5b: Planeswalkers enter the battlefield with loyalty counters equal to their printed loyalty
+  // (respecting the active face for transforming DFCs such as Ajani, Nacatl Avenger).
+  if (
+    activeFace.cardTypes.includes(CardType.Planeswalker) &&
+    activeFace.loyalty !== null &&
+    activeFace.loyalty > 0
+  ) {
+    counters[CounterType.Loyalty] = (counters[CounterType.Loyalty] ?? 0) + activeFace.loyalty;
+  }
+
   const candidates = gatherActiveReplacementEffects(state);
   for (const eff of candidates) {
     if (eff.optional) continue;

@@ -337,6 +337,8 @@ export interface CardObject {
   /** CR 702.155b: Tracks turn and chosen chapter when a Saga entered with Read ahead. */
   readonly readAheadEnteredTurn?: number;
   readonly readAheadChapterChosen?: number;
+  /** CR 606.3: Tracks the turn number on which a loyalty ability of this permanent was last activated. */
+  readonly loyaltyActivatedTurn?: number;
   /** Cached Layer 1-7 evaluation snapshot (recomputed on state evaluation). */
   readonly computed?: ComputedCharacteristics;
 }
@@ -437,6 +439,8 @@ export enum EffectPrimitiveKind {
   Regenerate = 'REGENERATE',
   RevealHand = 'REVEAL_HAND',
   SacrificeUnlessPay = 'SACRIFICE_UNLESS_PAY',
+  ReflexiveTrigger = 'REFLEXIVE_TRIGGER',
+  SacrificeKeepOnePerType = 'SACRIFICE_KEEP_ONE_PER_TYPE',
   NoOp = 'NO_OP',
 }
 
@@ -483,6 +487,7 @@ export type EffectPrimitive =
       readonly kind: EffectPrimitiveKind.DealDamage;
       readonly recipient: EffectRecipient;
       readonly amount: number;
+      readonly amountFromObjectCount?: ObjectFilter;
       readonly useXValue?: boolean;
       readonly divided?: boolean;
       readonly isCombatDamage?: boolean;
@@ -500,6 +505,7 @@ export type EffectPrimitive =
       readonly returnAtNextEndStep?: boolean;
       readonly putCounterOnSourceIfOwnReturn?: boolean;
       readonly returnTransformedUnderControl?: boolean;
+      readonly returnUnderOwnerControl?: boolean;
     }
   | {
       readonly kind: EffectPrimitiveKind.ReturnExiledCard;
@@ -616,6 +622,20 @@ export type EffectPrimitive =
       readonly kind: EffectPrimitiveKind.SacrificeUnlessPay;
       readonly recipient: EffectRecipient;
       readonly manaCost: ManaCost;
+    }
+  | {
+      readonly kind: EffectPrimitiveKind.ReflexiveTrigger;
+      readonly condition?: InterveningIfCondition;
+      readonly reflexiveName: string;
+      readonly reflexiveTargetSpecs: readonly TargetSpec[];
+      readonly reflexiveEffects: readonly EffectPrimitive[];
+      readonly oracleText?: string;
+    }
+  | {
+      readonly kind: EffectPrimitiveKind.SacrificeKeepOnePerType;
+      readonly recipient: EffectRecipient;
+      readonly cardTypes: readonly CardType[];
+      readonly excludeCardTypes?: readonly CardType[];
     }
   | {
       readonly kind: EffectPrimitiveKind.NoOp;

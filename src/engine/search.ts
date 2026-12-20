@@ -61,7 +61,9 @@ export function matchesObjectFilter(
     return true;
   }
 
-  const effective = object.computed?.effective ?? object.base;
+  const effective =
+    object.computed?.effective ??
+    (object.isTransformed && object.backFace ? object.backFace : object.base);
   const controllerId = object.computed?.controllerId ?? object.controllerId;
 
   if (filter.objectIds !== undefined && !filter.objectIds.includes(object.id)) {

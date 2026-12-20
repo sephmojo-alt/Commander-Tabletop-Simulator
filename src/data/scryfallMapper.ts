@@ -27,6 +27,7 @@ export interface ScryfallFaceInput {
   readonly type_line?: string;
   readonly oracle_text?: string;
   readonly colors?: readonly string[];
+  readonly color_indicator?: readonly string[];
   readonly power?: string;
   readonly toughness?: string;
   readonly loyalty?: string;
@@ -284,7 +285,7 @@ function mapFace(
   const oracleText = (face.oracle_text ?? '').trim();
   const { supertypes, cardTypes, subtypes } = parseTypeLine(face.type_line);
   const manaCost = safeParseManaCost(face.mana_cost);
-  const colors = parseColors(face.colors);
+  const colors = parseColors(face.colors?.length ? face.colors : face.color_indicator);
   const keywords = parseKeywords(keywordsRaw, oracleText);
 
   const compiled = compileOracleText({

@@ -436,6 +436,34 @@ function parseObjectFilterPhrase(rawPhrase: string): ObjectFilter | null {
     }
   }
 
+  // Extract standalone creature/kindred subtype like "each Cat you control", "one or more other Cats you control"
+  if (subtypes.length === 0 && cardTypes.length === 0 && !/\bpermanents?\b/.test(lower)) {
+    const standaloneSubMatch = rawPhrase.match(
+      /\b(?:each|all|another|other|one\s+or\s+more\s+other|one\s+or\s+more|a|an)\s+(?:other\s+)?([A-Z][a-z]+)(?:\s+you\s+control|\s+an\s+opponent\s+controls)?\b/,
+    );
+    if (standaloneSubMatch?.[1]) {
+      const rawTok = standaloneSubMatch[1];
+      const skip = new Set([
+        'Creature', 'Creatures', 'Permanent', 'Permanents', 'Artifact', 'Artifacts',
+        'Enchantment', 'Enchantments', 'Land', 'Lands', 'Planeswalker', 'Planeswalkers',
+        'Instant', 'Instants', 'Sorcery', 'Sorceries', 'Card', 'Cards', 'Spell', 'Spells',
+        'Player', 'Players', 'Opponent', 'Opponents', 'Token', 'Tokens', 'Nontoken',
+        'Other', 'Another', 'Target', 'Each', 'All', 'White', 'Blue', 'Black', 'Red', 'Green',
+        'Colorless', 'Legendary', 'Basic', 'Nonbasic', 'Nonland', 'Noncreature',
+      ]);
+      if (!skip.has(rawTok)) {
+        const singularMap: Record<string, string> = {
+          Elves: 'Elf', Dwarves: 'Dwarf', Wolves: 'Wolf', Allies: 'Ally', Faeries: 'Faerie',
+          Harpies: 'Harpy', Zombies: 'Zombie', Vampires: 'Vampire',
+        };
+        const normalized =
+          singularMap[rawTok] ??
+          (rawTok.endsWith('s') && rawTok.length > 3 && !rawTok.endsWith('ss') ? rawTok.slice(0, -1) : rawTok);
+        subtypes.push(normalized);
+      }
+    }
+  }
+
   for (const [word, proper] of Object.entries(BASIC_LAND_TYPES)) {
     if (new RegExp(`\\b${word}\\b`, 'i').test(lower) && !subtypes.includes(proper)) {
       subtypes.push(proper);
@@ -780,9 +808,9 @@ function compileEffectBody(
     }
   }
 
-  // Special multi-sentence pattern 4: Exile self and return transformed (e.g. Fable of the Mirror-Breaker III)
+  // Special multi-sentence pattern 4: Exile self and return transformed (e.g. Fable of the Mirror-Breaker III, Ajani)
   if (
-    /^exile\s+~(?:,\s*then|\.\s*then)\s+return\s+it\s+to\s+the\s+battlefield\s+transformed\s+under\s+(?:your|its\s+owner's)\s+control\.?$/i.test(
+    /^exile\s+~(?:,\s*then|\.\s*then)\s+return\s+(?:it|him|her)\s+to\s+the\s+battlefield\s+transformed\s+under\s+(?:your|(?:its|his|her)\s+owner's)\s+control\.?$/i.test(
       rawBody.trim(),
     )
   ) {
@@ -790,6 +818,75 @@ function compileEffectBody(
       kind: EffectPrimitiveKind.Exile,
       recipient: { kind: 'SOURCE' },
       returnTransformedUnderControl: true,
+      ...(/owner's/i.test(rawBody) ? { returnUnderOwnerControl: true } : {}),
+    });
+    return { effects, targetSpecs, unparsedSubclauses };
+  }
+
+  // Special multi-sentence pattern 4b: Create token + CR 603.12 reflexive conditional dynamic damage (e.g. Ajani, Nacatl Avenger 0)
+  const tokReflDmgMatch = rawBody.trim().match(
+    /^create\s+(.+?)\.\s*when\s+you\s+do,\s*(?:if\s+you\s+control\s+(?:a|an)\s+(white|blue|black|red|green)\s+permanent(\s+other\s+than\s+~)?,\s*)?(?:~|he|she|it)\s+deals\s+damage\s+equal\s+to\s+the\s+number\s+of\s+(.+?)\s+to\s+(.+?)\.?$/i,
+  );
+  if (tokReflDmgMatch) {
+    const builtTok = buildTokenCharacteristics(tokReflDmgMatch[1]!);
+    const countFilter = parseObjectFilterPhrase(tokReflDmgMatch[4]!);
+    const reflTarget = parseTargetPhraseToSpec(tokReflDmgMatch[5]!, `${idPrefix}_refl_tgt_0`);
+    if (builtTok && countFilter && reflTarget) {
+      const condColorWord = tokReflDmgMatch[2]?.toLowerCase();
+      const condColor = condColorWord ? COLOR_WORDS[condColorWord] : undefined;
+      const condExcludeSelf = Boolean(tokReflDmgMatch[3]);
+      effects.push({
+        kind: EffectPrimitiveKind.CreateToken,
+        recipient: { kind: 'CONTROLLER' },
+        token: {
+          count: builtTok.count,
+          characteristics: builtTok.characteristics,
+          ...(builtTok.tapped ? { tapped: true } : {}),
+        },
+      });
+      effects.push({
+        kind: EffectPrimitiveKind.ReflexiveTrigger,
+        ...(condColor !== undefined
+          ? {
+              condition: {
+                kind: 'CONTROLLER_CONTROLS_MIN_OBJECTS' as const,
+                filter: {
+                  zones: [Zone.Battlefield],
+                  colors: [condColor],
+                  controllerRelation: 'SELF' as const,
+                  ...(condExcludeSelf ? { excludeSource: true } : {}),
+                },
+                count: 1,
+              },
+            }
+          : {}),
+        reflexiveName: `${sourceName} (reflexive)`,
+        reflexiveTargetSpecs: [reflTarget.spec],
+        reflexiveEffects: [
+          {
+            kind: EffectPrimitiveKind.DealDamage,
+            recipient: { kind: 'TARGET', targetIndex: 0 },
+            amount: 0,
+            amountFromObjectCount: countFilter,
+          },
+        ],
+        oracleText: rawBody.trim(),
+      });
+      return { effects, targetSpecs, unparsedSubclauses };
+    }
+  }
+
+  // Special multi-sentence pattern 4c: Keep one per type, sacrifice the rest (Ajani, Nacatl Avenger -4 / Cataclysm)
+  if (
+    /^each\s+opponent\s+chooses\s+an\s+artifact,\s+a\s+creature,\s+an\s+enchantment,\s+and\s+a\s+planeswalker\s+from\s+among\s+the\s+nonland\s+permanents\s+they\s+control,\s+then\s+sacrifices\s+the\s+rest\.?$/i.test(
+      rawBody.trim(),
+    )
+  ) {
+    effects.push({
+      kind: EffectPrimitiveKind.SacrificeKeepOnePerType,
+      recipient: { kind: 'EACH_OPPONENT' },
+      cardTypes: [CardType.Artifact, CardType.Creature, CardType.Enchantment, CardType.Planeswalker],
+      excludeCardTypes: [CardType.Land],
     });
     return { effects, targetSpecs, unparsedSubclauses };
   }
@@ -1535,7 +1632,7 @@ function parseTriggerHeader(header: string): TriggerEventCondition | null {
       };
     }
   }
-  const otherDies = h.match(/^when(?:ever)?\s+(.+?)\s+dies$/i);
+  const otherDies = h.match(/^when(?:ever)?\s+(.+?)\s+dies?$/i);
   if (otherDies) {
     const flt = parseObjectFilterPhrase(otherDies[1]!);
     if (flt) {
@@ -2025,8 +2122,29 @@ function tryCompileActivatedOrMana(
   const costStr = line.slice(0, colonIdx).trim();
   const effectStr = line.slice(colonIdx + 1).trim();
   if (!costStr || !effectStr) return null;
-  // Ignore loyalty abilities ("+1:", "0:", "-2:") for now unless we parse loyalty costs explicitly
-  if (/^[+-−]?\d+$/.test(costStr)) return null;
+  // CR 606: Planeswalker loyalty abilities ("+2:", "0:", "−4:", "-3:")
+  const loyaltyMatch = costStr.match(/^([+−–-]\d+|0)$/);
+  if (loyaltyMatch) {
+    const delta = Number.parseInt(loyaltyMatch[1]!.replace(/[−–]/g, '-'), 10);
+    const compiled = compileEffectBody(effectStr, sourceName, `${idPrefix}_loy`);
+    if (compiled.effects.length === 0) return null;
+    return {
+      abilities: [
+        {
+          id: `${idPrefix}_loy`,
+          kind: AbilityKind.Activated,
+          text: line,
+          costs: [{ kind: CostComponentKind.Loyalty, amount: delta }],
+          timing: ActivationTiming.SorcerySpeed,
+          isLoyaltyAbility: true,
+          maxActivationsPerTurn: 1,
+          targetSpecs: compiled.targetSpecs,
+          effects: compiled.effects,
+        },
+      ],
+      unparsed: compiled.unparsedSubclauses,
+    };
+  }
 
   const costs = parseActivatedCosts(costStr);
   if (!costs) return null;
