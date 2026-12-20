@@ -228,6 +228,8 @@ export function moveObjectToZone(
     readonly controllerId?: PlayerId;
     readonly tapped?: boolean;
     readonly faceDown?: boolean;
+    readonly isTransformed?: boolean;
+    readonly readAheadChapter?: number;
   },
 ): {
   readonly nextState: GameState;
@@ -302,7 +304,7 @@ export function moveObjectToZone(
     zone: finalDestination,
     base: oldObj.base,
     ...(oldObj.backFace !== undefined ? { backFace: oldObj.backFace } : {}),
-    isTransformed: false,
+    isTransformed: Boolean(options?.isTransformed && oldObj.backFace !== undefined),
     isToken: oldObj.isToken,
     isEmblem: oldObj.isEmblem,
     isCommander: oldObj.isCommander,
@@ -324,8 +326,17 @@ export function moveObjectToZone(
 
   const etbRepl =
     finalDestination === Zone.Battlefield
-      ? resolveEnteringBattlefieldReplacement(current, baseEnteringObj)
+      ? resolveEnteringBattlefieldReplacement(current, baseEnteringObj, {
+          ...(options?.readAheadChapter !== undefined
+            ? { readAheadChapter: options.readAheadChapter }
+            : {}),
+        })
       : undefined;
+
+  const activeFaceForEtb =
+    baseEnteringObj.isTransformed && baseEnteringObj.backFace
+      ? baseEnteringObj.backFace
+      : baseEnteringObj.base;
 
   const newObj: CardObject = {
     ...baseEnteringObj,
@@ -333,10 +344,16 @@ export function moveObjectToZone(
       finalDestination === Zone.Battlefield
         ? (options?.tapped ??
           (Boolean(etbRepl?.entersTapped) ||
-            (/\benters\s+tapped\b/i.test(oldObj.base.oracleText) &&
-              !/\bunless\b/i.test(oldObj.base.oracleText))))
+            (/\benters\s+tapped\b/i.test(activeFaceForEtb.oracleText) &&
+              !/\bunless\b/i.test(activeFaceForEtb.oracleText))))
         : false,
     counters: etbRepl ? etbRepl.initialCounters : {},
+    ...(etbRepl?.readAheadChapterChosen !== undefined
+      ? {
+          readAheadEnteredTurn: current.turnNumber,
+          readAheadChapterChosen: etbRepl.readAheadChapterChosen,
+        }
+      : {}),
   };
 
   remainingObjects[newObjectId] = newObj;
@@ -406,7 +423,7 @@ export function moveObjectToZone(
   if (finalDestination === Zone.Battlefield && fromZone !== Zone.Battlefield) {
     // Materialize WhileOnBattlefield static continuous effects (e.g., Blood Moon, Anthems)
     const addedEffects: ContinuousEffect[] = [];
-    for (const ab of newObj.base.abilities) {
+    for (const ab of activeFaceForEtb.abilities) {
       if (ab.kind !== AbilityKind.Static || !ab.continuousEffects?.length) continue;
       for (const tmpl of ab.continuousEffects) {
         const effAlloc = allocateEffectId(current);
@@ -456,7 +473,14 @@ export function moveObjectToZone(
           playerId: newObj.controllerId,
           objectId: newObjectId,
           amount: amt,
-          details: { counterType, previousCount: 0, newCount: amt },
+          details: {
+            counterType,
+            previousCount: 0,
+            newCount: amt,
+            ...(etbRepl.readAheadChapterChosen !== undefined && counterType === 'LORE'
+              ? { readAhead: true, readAheadChapter: etbRepl.readAheadChapterChosen }
+              : {}),
+          },
         });
         current = ctrEvt.nextState;
         emitted.push(ctrEvt.event);

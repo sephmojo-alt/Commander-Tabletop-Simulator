@@ -565,6 +565,29 @@ export function executeEffectPrimitive(
         current = moved.nextState;
         emitted.push(...moved.events);
 
+        if (
+          effect.returnTransformedUnderControl &&
+          moved.newObjectId &&
+          current.objects[moved.newObjectId]?.zone === Zone.Exile &&
+          current.objects[moved.newObjectId]?.backFace !== undefined
+        ) {
+          const returned = moveObjectToZone(current, moved.newObjectId, Zone.Battlefield, {
+            controllerId: context.controllerId,
+            isTransformed: true,
+          });
+          current = returned.nextState;
+          emitted.push(...returned.events);
+          const xfEvt = appendEvent(current, {
+            type: EventType.PermanentTransformed,
+            playerId: context.controllerId,
+            objectId: returned.newObjectId,
+            details: { isTransformed: true },
+          });
+          current = xfEvt.nextState;
+          emitted.push(xfEvt.event);
+          continue;
+        }
+
         if (effect.returnAtNextEndStep && moved.newObjectId && current.objects[moved.newObjectId]?.zone === Zone.Exile) {
           const trgAlloc = allocateTriggerId(current);
           current = trgAlloc.nextState;
@@ -1500,6 +1523,9 @@ export function resolveTopOfStack(state: GameState): {
       if (isPermanent) {
         const moved = moveObjectToZone(current, sourceObj.id, Zone.Battlefield, {
           controllerId: item.controllerId,
+          ...(item.readAheadChapter !== undefined
+            ? { readAheadChapter: item.readAheadChapter }
+            : {}),
         });
         current = moved.nextState;
         emitted.push(...moved.events);

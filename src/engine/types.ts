@@ -239,6 +239,7 @@ export enum Keyword {
   Overload = 'OVERLOAD',
   Partner = 'PARTNER',
   Background = 'BACKGROUND',
+  ReadAhead = 'READ_AHEAD',
 }
 
 export interface ProtectionQuality {
@@ -333,6 +334,9 @@ export interface CardObject {
   /** Assigned on zone entry, attach, face-up/down, or transform (Rule 613.7). */
   readonly timestamp: Timestamp;
   readonly enteredBattlefieldTurn: number | null;
+  /** CR 702.155b: Tracks turn and chosen chapter when a Saga entered with Read ahead. */
+  readonly readAheadEnteredTurn?: number;
+  readonly readAheadChapterChosen?: number;
   /** Cached Layer 1-7 evaluation snapshot (recomputed on state evaluation). */
   readonly computed?: ComputedCharacteristics;
 }
@@ -495,6 +499,7 @@ export type EffectPrimitive =
       readonly faceDown?: boolean;
       readonly returnAtNextEndStep?: boolean;
       readonly putCounterOnSourceIfOwnReturn?: boolean;
+      readonly returnTransformedUnderControl?: boolean;
     }
   | {
       readonly kind: EffectPrimitiveKind.ReturnExiledCard;
@@ -918,6 +923,7 @@ export interface StackItem {
   readonly oracleText?: string;
   readonly paidCost?: CalculatedCost;
   readonly wasKicked?: boolean;
+  readonly readAheadChapter?: number;
   readonly isCopy: boolean;
   readonly castFromZone?: Zone;
   readonly interveningIf?: InterveningIfCondition;
@@ -1306,6 +1312,7 @@ export type Action =
       readonly divisions?: readonly TargetDivision[];
       readonly alternativeCost?: AlternativeCostKind;
       readonly kicked?: boolean;
+      readonly readAheadChapter?: number;
       readonly sacrificeIds?: readonly ObjectId[];
       readonly discardIds?: readonly ObjectId[];
     }

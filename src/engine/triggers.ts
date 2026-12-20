@@ -132,6 +132,16 @@ function matchesTriggerEvent(
       if (!(prevCount < cond.sagaChapter && newCount >= cond.sagaChapter)) {
         return false;
       }
+      // CR 702.155b: On the turn a Saga entered with Read ahead, chapter abilities whose
+      // chapter number is strictly less than the chosen Read ahead chapter do not trigger.
+      if (
+        targetObj &&
+        targetObj.readAheadEnteredTurn === state.turnNumber &&
+        targetObj.readAheadChapterChosen !== undefined &&
+        cond.sagaChapter < targetObj.readAheadChapterChosen
+      ) {
+        return false;
+      }
     }
   }
 

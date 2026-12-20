@@ -473,9 +473,21 @@ describe('General Compositional Oracle-Text Compiler (Zero Hand-Coded Cards)', (
       color_identity: ['R'],
     });
     expect(saga.base.sagaFinalChapter).toBe(3);
-    // Chapter I compiled cleanly, exotic Chapters II/III honestly flagged in unparsedClauses!
-    expect(saga.base.compileCoverage).toBe('PARTIAL');
-    expect(saga.base.unparsedClauses?.length).toBeGreaterThanOrEqual(1);
+    // All three chapters of Fable of the Mirror-Breaker now compile cleanly to FULL
+    expect(saga.base.compileCoverage).toBe('FULL');
+
+    // Exotic uncompiled chapter clauses are still honestly flagged as PARTIAL
+    const exoticSaga = mapScryfallCardToDeckEntry({
+      name: 'Exotic Chronicle',
+      mana_cost: '{3}{U}',
+      cmc: 4,
+      type_line: 'Enchantment — Saga',
+      oracle_text: 'I — Draw a card.\nII — Take an extra turn after this one.',
+      colors: ['U'],
+      color_identity: ['U'],
+    });
+    expect(exoticSaga.base.compileCoverage).toBe('PARTIAL');
+    expect(exoticSaga.base.unparsedClauses?.length).toBeGreaterThanOrEqual(1);
 
     const sagaSetup = putInHandWithMana(
       createInitialGameState(makeDecks([{ cardDefId: 'fable', ...saga }], []), 13).state,

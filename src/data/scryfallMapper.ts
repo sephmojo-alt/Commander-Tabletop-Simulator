@@ -96,6 +96,7 @@ const KEYWORD_MAP: Readonly<Record<string, Keyword>> = {
   shroud: Keyword.Shroud,
   ward: Keyword.Ward,
   protection: Keyword.Protection,
+  'read ahead': Keyword.ReadAhead,
 };
 
 const BASIC_SUBTYPE_TO_MANA: Readonly<Record<string, ManaType>> = {

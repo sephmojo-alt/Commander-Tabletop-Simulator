@@ -629,6 +629,17 @@ function buildTokenCharacteristics(rawTokenDesc: string): {
         !(w.toLowerCase() in COLOR_WORDS),
     );
   const name = subtypes.join(' ') || 'Creature';
+  const tokenAbilities: Ability[] = [];
+  const quotedMatch = kwTail.match(/"([^"]+)"/);
+  const quotedText = quotedMatch?.[1]?.trim();
+  if (quotedText) {
+    const normalizedQuote = quotedText.replace(/\bthis\s+(?:creature|token|permanent)\b/gi, '~');
+    const trigRes = tryCompileTriggerLine(normalizedQuote, name, 'tok_ab_0');
+    if (trigRes) {
+      tokenAbilities.push(trigRes.ability);
+    }
+  }
+  const tokenOracleParts = [keywords.join(', '), quotedText ?? ''].filter(Boolean);
 
   return {
     count,
@@ -642,8 +653,8 @@ function buildTokenCharacteristics(rawTokenDesc: string): {
       supertypes: [],
       cardTypes: isArtifact ? [CardType.Artifact, CardType.Creature] : [CardType.Creature],
       subtypes,
-      oracleText: keywords.join(', '),
-      abilities: [],
+      oracleText: tokenOracleParts.join('\n'),
+      abilities: tokenAbilities,
       keywords,
       power,
       toughness,
@@ -767,6 +778,39 @@ function compileEffectBody(
       });
       return { effects, targetSpecs, unparsedSubclauses };
     }
+  }
+
+  // Special multi-sentence pattern 4: Exile self and return transformed (e.g. Fable of the Mirror-Breaker III)
+  if (
+    /^exile\s+~(?:,\s*then|\.\s*then)\s+return\s+it\s+to\s+the\s+battlefield\s+transformed\s+under\s+(?:your|its\s+owner's)\s+control\.?$/i.test(
+      rawBody.trim(),
+    )
+  ) {
+    effects.push({
+      kind: EffectPrimitiveKind.Exile,
+      recipient: { kind: 'SOURCE' },
+      returnTransformedUnderControl: true,
+    });
+    return { effects, targetSpecs, unparsedSubclauses };
+  }
+
+  // Special multi-sentence pattern 5: Rummage ("You may discard up to N cards. If you do, draw that many cards.")
+  const rummageMatch = rawBody.trim().match(
+    /^(?:you\s+may\s+)?discard\s+up\s+to\s+(a|an|one|two|three|four|five|\d+)\s+cards?\.\s*if\s+you\s+do,\s*draw\s+that\s+many\s+cards?\.?$/i,
+  );
+  if (rummageMatch) {
+    const qty = parseNumberToken(rummageMatch[1]) ?? 1;
+    effects.push({
+      kind: EffectPrimitiveKind.Discard,
+      recipient: { kind: 'CONTROLLER' },
+      count: qty,
+    });
+    effects.push({
+      kind: EffectPrimitiveKind.Draw,
+      recipient: { kind: 'CONTROLLER' },
+      count: qty,
+    });
+    return { effects, targetSpecs, unparsedSubclauses };
   }
 
   const clauses = splitEffectClauses(rawBody);

@@ -17,6 +17,7 @@ import {
   CounterType,
   EffectDuration,
   EventType,
+  Keyword,
   ReplacementActionKind,
   ReplacementKind,
   Zone,
@@ -410,22 +411,28 @@ export function resolveDamageReplacement(
 }
 
 /**
- * Resolves CR 614.1c & CR 714.3a entering-the-battlefield replacements (enters tapped,
- * enters with N counters, Saga initial lore counter).
+ * Resolves CR 614.1c, CR 714.3a & CR 702.155 entering-the-battlefield replacements
+ * (enters tapped, enters with N counters, Saga initial lore counter / Read ahead).
  */
 export function resolveEnteringBattlefieldReplacement(
   state: GameState,
   enteringObj: CardObject,
+  options?: { readonly readAheadChapter?: number },
 ): {
   readonly entersTapped: boolean;
   readonly initialCounters: Readonly<Record<string, number>>;
   readonly appliedEffectIds: readonly EffectId[];
+  readonly readAheadChapterChosen?: number;
 } {
   let entersTapped = false;
   const counters: Record<string, number> = {};
   const appliedOrder: EffectId[] = [];
+  let readAheadChapterChosen: number | undefined;
 
-  for (const ab of enteringObj.base.abilities) {
+  const activeFace =
+    enteringObj.isTransformed && enteringObj.backFace ? enteringObj.backFace : enteringObj.base;
+
+  for (const ab of activeFace.abilities) {
     if (ab.kind !== AbilityKind.Static || !ab.replacementEffects?.length) continue;
     ab.replacementEffects.forEach((tmpl, idx) => {
       if (tmpl.optional) return;
@@ -442,9 +449,36 @@ export function resolveEnteringBattlefieldReplacement(
     });
   }
 
-  // CR 714.3a: Sagas enter the battlefield with 1 lore counter
-  if (enteringObj.base.subtypes.some((s) => s.toLowerCase() === 'saga')) {
-    counters[CounterType.Lore] = (counters[CounterType.Lore] ?? 0) + 1;
+  // CR 714.3a & CR 702.155a: Sagas enter the battlefield with 1 lore counter unless
+  // otherwise stated (e.g. "enters with no lore counters" or Read ahead choosing 1..finalChapter).
+  const isSaga = activeFace.subtypes.some((s) => s.toLowerCase() === 'saga');
+  if (isSaga) {
+    const suppressesInitialLore =
+      /\b(?:enters\s+with\s+no\s+lore\s+counters|doesn't\s+enter\s+with\s+a\s+lore\s+counter)\b/i.test(
+        activeFace.oracleText,
+      );
+    const hasReadAhead =
+      activeFace.keywords.includes(Keyword.ReadAhead) ||
+      /(?:^|\n)\s*read\s+ahead\b/i.test(activeFace.oracleText);
+    if (!suppressesInitialLore) {
+      if (hasReadAhead) {
+        let finalChapter = activeFace.sagaFinalChapter ?? 0;
+        for (const ab of activeFace.abilities) {
+          if (ab.kind === AbilityKind.Triggered && ab.condition.sagaChapter !== undefined) {
+            finalChapter = Math.max(finalChapter, ab.condition.sagaChapter);
+          }
+        }
+        const maxCh = Math.max(1, finalChapter);
+        const chosen =
+          options?.readAheadChapter !== undefined && Number.isFinite(options.readAheadChapter)
+            ? Math.max(1, Math.min(maxCh, Math.floor(options.readAheadChapter)))
+            : 1;
+        readAheadChapterChosen = chosen;
+        counters[CounterType.Lore] = (counters[CounterType.Lore] ?? 0) + chosen;
+      } else {
+        counters[CounterType.Lore] = (counters[CounterType.Lore] ?? 0) + 1;
+      }
+    }
   }
 
   const candidates = gatherActiveReplacementEffects(state);
@@ -484,5 +518,10 @@ export function resolveEnteringBattlefieldReplacement(
     appliedOrder.push(...mod.appliedEffectIds);
   }
 
-  return { entersTapped, initialCounters: finalCounters, appliedEffectIds: appliedOrder };
+  return {
+    entersTapped,
+    initialCounters: finalCounters,
+    appliedEffectIds: appliedOrder,
+    ...(readAheadChapterChosen !== undefined ? { readAheadChapterChosen } : {}),
+  };
 }

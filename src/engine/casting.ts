@@ -633,6 +633,7 @@ export function castSpell(
     effects: resolvedEffects,
     paidCost: calculated,
     ...(wasKicked ? { wasKicked: true } : {}),
+    ...(action.readAheadChapter !== undefined ? { readAheadChapter: action.readAheadChapter } : {}),
     isCopy: false,
     castFromZone: action.fromZone,
     timestamp: tsAlloc.timestamp,

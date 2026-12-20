@@ -23,6 +23,7 @@ import {
 } from './triggers';
 import { advanceStep, playLand } from './turn';
 import {
+  AbilityKind,
   ActionType,
   CardType,
   EngineErrorCode,
@@ -30,6 +31,7 @@ import {
   Keyword,
   PendingChoiceKind,
   SbaType,
+  StackItemKind,
   TurnStep,
   Zone,
   type Action,
@@ -232,6 +234,46 @@ function runBaselineSbaLoop(state: GameState): {
         exile: nextExile,
         command: nextCommand,
       };
+    }
+
+    // 3b. CR 714.4: Sacrifice Sagas whose lore counters >= final chapter once no chapter ability is on stack or pending
+    const finishedSagaIds: ObjectId[] = [];
+    for (const id of current.battlefield) {
+      const obj = current.objects[id];
+      if (!obj || obj.phasedOut) continue;
+      const effective =
+        obj.computed?.effective ?? (obj.isTransformed && obj.backFace ? obj.backFace : obj.base);
+      if (!effective.subtypes.some((s) => s.toLowerCase() === 'saga')) continue;
+      let finalChapter = effective.sagaFinalChapter ?? 0;
+      for (const ab of effective.abilities) {
+        if (ab.kind === AbilityKind.Triggered && ab.condition.sagaChapter !== undefined) {
+          finalChapter = Math.max(finalChapter, ab.condition.sagaChapter);
+        }
+      }
+      if (finalChapter <= 0) continue;
+      const loreCount = obj.counters['LORE'] ?? 0;
+      if (loreCount < finalChapter) continue;
+      const hasChapterOnStack = current.stack.some(
+        (stk) => stk.sourceId === id && stk.kind === StackItemKind.TriggeredAbility,
+      );
+      const hasChapterPending = current.pendingTriggers.some((trg) => trg.sourceId === id);
+      if (!hasChapterOnStack && !hasChapterPending) {
+        finishedSagaIds.push(id);
+      }
+    }
+    for (const sagaId of finishedSagaIds) {
+      if (!current.objects[sagaId]) continue;
+      appliedThisPass += 1;
+      const moved = moveObjectToZone(current, sagaId, Zone.Graveyard, { position: 'TOP' });
+      current = moved.nextState;
+      emitted.push(...moved.events);
+      const sbaEvt = appendEvent(current, {
+        type: EventType.SbaApplied,
+        objectId: moved.newObjectId,
+        details: { sbaType: SbaType.SagaFinalChapter },
+      });
+      current = sbaEvt.nextState;
+      emitted.push(sbaEvt.event);
     }
 
     // 4. Check game over (<= 1 living player)
