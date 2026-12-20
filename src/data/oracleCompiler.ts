@@ -1282,6 +1282,11 @@ function compileEffectBody(
       }
     }
 
+    // Batch 3: Static / non-gameplay tags (Compleated, Choose a Background, demonstrate)
+    if (/^(?:compleated|choose a background|demonstrate(?:\s+[^.\n]+)?)$/i.test(c.trim())) {
+      continue;
+    }
+
     // 13b. Token-copy creation (CR 707.2)
     const copyTokMatch = c.match(/^(?:you\s+)?create\s+(a|an|one|two|three|four|five|\d+)\s+(?:(tapped(?:\s+and\s+attacking)?)\s+)?tokens?\s+that(?:'s|\s+is|\s+are)\s+(?:a\s+)?cop(?:y|ies)\s+of\s+(.+)$/i);
     if (copyTokMatch) {
