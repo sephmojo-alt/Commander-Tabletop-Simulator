@@ -2185,6 +2185,15 @@ function parseActivatedCosts(costPart: string): readonly CostComponent[] | null 
       });
       continue;
     }
+    const exileGy = part.match(/^exile\s+(?:a|an|one|two|three|\d+)\s+(.+?)\s+cards?\s+from\s+(?:your|their)\s+graveyard$/i);
+    if (exileGy) {
+      costs.push({
+        kind: CostComponentKind.ExileCard,
+        amount: parseNumberToken(exileGy[1]) ?? 1,
+        filter: { zones: [Zone.Graveyard], controllerRelation: 'SELF' },
+      });
+      continue;
+    }
     return null;
   }
   return costs;
