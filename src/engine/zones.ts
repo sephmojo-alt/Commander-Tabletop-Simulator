@@ -575,6 +575,19 @@ export function millCards(
       break;
     }
 
+    if (!current.objects[topCardId]) {
+      current = {
+        ...current,
+        players: {
+          ...current.players,
+          [playerId]: {
+            ...player,
+            library: player.library.filter((id) => id !== topCardId),
+          },
+        },
+      };
+      continue;
+    }
     const moved = moveObjectToZone(current, topCardId, Zone.Graveyard, { position: 'TOP' });
     current = moved.nextState;
     emitted.push(...moved.events);
