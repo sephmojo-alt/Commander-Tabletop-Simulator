@@ -566,6 +566,14 @@ export type EffectPrimitive =
       readonly kind: EffectPrimitiveKind.CreateToken;
       readonly recipient: EffectRecipient;
       readonly token: TokenTemplate;
+      readonly copySource?: {
+        readonly targetFilter?: ObjectFilter;
+        readonly excludeSelf?: boolean;
+        readonly removeLegendary?: boolean;
+        readonly extraKeywords?: readonly Keyword[];
+        readonly exileAtEndStep?: boolean;
+        readonly sacrificeAtEndStep?: boolean;
+      };
     }
   | {
       readonly kind: EffectPrimitiveKind.AddMana;

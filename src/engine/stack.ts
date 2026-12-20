@@ -33,7 +33,7 @@ import {
   EffectPrimitiveKind,
   EngineErrorCode,
   EventType,
-  Keyword,
+  Keyword, Supertype,
   Layer,
   PendingChoiceKind,
   StackItemKind,
@@ -1016,10 +1016,25 @@ export function executeEffectPrimitive(
             isToken: true,
             timestamp: tsAlloc.timestamp,
           });
+          const copyMeta = effect.copySource;
+          const mergedKeywords = copyMeta?.extraKeywords
+            ? Array.from(new Set([...baseToken.base.keywords, ...copyMeta.extraKeywords]))
+            : baseToken.base.keywords;
+          const mergedSupertypes = copyMeta?.removeLegendary
+            ? baseToken.base.supertypes.filter((s: Supertype) => s !== Supertype.Legendary)
+            : baseToken.base.supertypes;
+          const resolvedBase = copyMeta
+            ? {
+                ...baseToken.base,
+                supertypes: mergedSupertypes,
+                keywords: mergedKeywords,
+              }
+            : baseToken.base;
           const tokenObj: CardObject = {
             ...baseToken,
+            base: resolvedBase,
             tapped: effect.token.tapped ?? false,
-            summoningSick: !effect.token.characteristics.keywords.includes(Keyword.Haste),
+            summoningSick: !mergedKeywords.includes(Keyword.Haste),
             enteredBattlefieldTurn: current.turnNumber,
           };
 

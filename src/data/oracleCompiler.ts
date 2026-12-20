@@ -1282,6 +1282,57 @@ function compileEffectBody(
       }
     }
 
+    // 13b. Token-copy creation (CR 707.2)
+    const copyTokMatch = c.match(/^(?:you\s+)?create\s+(a|an|one|two|three|four|five|\d+)\s+(?:(tapped(?:\s+and\s+attacking)?)\s+)?tokens?\s+that(?:'s|\s+is|\s+are)\s+(?:a\s+)?cop(?:y|ies)\s+of\s+(.+)$/i);
+    if (copyTokMatch) {
+      const count = parseNumberToken(copyTokMatch[1]!) ?? 1;
+      const tapAtk = (copyTokMatch[2] ?? '').toLowerCase();
+      const copyRest = copyTokMatch[3] ?? '';
+      const isOther = /\b(?:another|other)\b/i.test(copyRest);
+      const removeLegendary = /\b(?:isn'?t|not)\s+legendary\b/i.test(c);
+      const extraKeywords: Keyword[] = [];
+      if (/\b(?:it|they|that\s+token|those\s+tokens)\s+gains?\s+haste\b/i.test(c)) {
+        extraKeywords.push(Keyword.Haste);
+      }
+      const sacrificeAtEndStep = /\bsacrifice\s+(?:it|them|that\s+token|those\s+tokens)\s+at\s+the\s+beginning\s+of\s+the\s+(?:next\s+)?end\s+step\b/i.test(c);
+      const exileAtEndStep = !sacrificeAtEndStep && /\bexile\s+(?:it|them|that\s+token|those\s+tokens)\s+at\s+the\s+beginning\s+of\s+the\s+(?:next\s+)?end\s+step\b/i.test(c);
+      const fallbackBuilt = buildTokenCharacteristics(copyRest);
+      const baseChars = fallbackBuilt?.characteristics ?? {
+        name: 'Token Copy',
+        manaCost: null,
+        manaValue: 0,
+        colors: [],
+        colorIdentity: [],
+        supertypes: [],
+        cardTypes: [CardType.Creature],
+        subtypes: [],
+        oracleText: '',
+        abilities: [],
+        keywords: extraKeywords,
+        power: null,
+        toughness: null,
+        loyalty: null,
+        defense: null,
+      };
+      effects.push({
+        kind: EffectPrimitiveKind.CreateToken,
+        recipient: { kind: 'CONTROLLER' },
+        token: {
+          count,
+          characteristics: baseChars,
+          tapped: /tapped/.test(tapAtk),
+        },
+        copySource: {
+          excludeSelf: isOther,
+          removeLegendary,
+          ...(extraKeywords.length ? { extraKeywords } : {}),
+          ...(exileAtEndStep ? { exileAtEndStep: true } : {}),
+          ...(sacrificeAtEndStep ? { sacrificeAtEndStep: true } : {}),
+        },
+      });
+      continue;
+    }
+
     // 14. Create token(s)
     const tokenMatch = c.match(/^(?:you\s+)?create\s+(.+)$/i);
     if (tokenMatch) {
