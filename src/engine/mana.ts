@@ -11,6 +11,7 @@ import {
   AbilityKind,
   ActionType,
   CardType,
+  Color,
   CostComponentKind,
   CostModifierKind,
   EngineErrorCode,
@@ -33,6 +34,65 @@ import {
   type ManaPool,
   type PlayerId,
 } from './types';
+import { moveObjectToZone } from './zones';
+
+/** CR 106.1a: The five colors of mana. Colorless (C) is explicitly NOT a color (CR 106.1b). */
+export const FIVE_MANA_COLORS: readonly ManaType[] = [
+  ManaType.White,
+  ManaType.Blue,
+  ManaType.Black,
+  ManaType.Red,
+  ManaType.Green,
+];
+
+const COLOR_TO_MANA_TYPE: Readonly<Record<Color, ManaType>> = {
+  [Color.White]: ManaType.White,
+  [Color.Blue]: ManaType.Blue,
+  [Color.Black]: ManaType.Black,
+  [Color.Red]: ManaType.Red,
+  [Color.Green]: ManaType.Green,
+};
+
+/**
+ * Returns the legal mana choices for a choice/any-color mana ability,
+ * or `null` if the ability produces fixed mana with no choice required.
+ * Enforces CR 106.1a/b: "mana of any color" ONLY allows W/U/B/R/G (never Colorless).
+ */
+export function getAllowedManaTypesForAbility(
+  state: GameState,
+  playerId: PlayerId,
+  ability: ManaAbility,
+): readonly ManaType[] | null {
+  if (ability.restrictToCommanderIdentity) {
+    const player = state.players[playerId];
+    if (!player) return [];
+    const allowed = new Set<ManaType>();
+    for (const obj of Object.values(state.objects)) {
+      if (obj.ownerId !== playerId || !obj.isCommander) continue;
+      for (const c of obj.base.colorIdentity) {
+        const mt = COLOR_TO_MANA_TYPE[c];
+        if (mt) allowed.add(mt);
+      }
+      if (obj.backFace) {
+        for (const c of obj.backFace.colorIdentity) {
+          const mt = COLOR_TO_MANA_TYPE[c];
+          if (mt) allowed.add(mt);
+        }
+      }
+    }
+    return FIVE_MANA_COLORS.filter((mt) => allowed.has(mt));
+  }
+
+  if (ability.allowedManaTypes && ability.allowedManaTypes.length > 0) {
+    return ability.allowedManaTypes;
+  }
+
+  if (ability.canProduceAnyColor) {
+    return FIVE_MANA_COLORS;
+  }
+
+  return null;
+}
 
 export const ZERO_MANA_COST: ManaCost = {
   generic: 0,
@@ -411,6 +471,7 @@ export function activateManaAbility(
 
   let updatedPool = player.manaPool;
   let updatedLife = player.life;
+  let requiresSacSelf = false;
 
   for (const cost of ability.costs) {
     if (cost.kind === CostComponentKind.Mana && cost.mana) {
@@ -424,12 +485,41 @@ export function activateManaAbility(
         return errorResult(state, EngineErrorCode.InvalidAction, 'Insufficient life for ability');
       }
       updatedLife -= cost.amount;
+    } else if (cost.kind === CostComponentKind.Sacrifice && cost.selfOnly) {
+      requiresSacSelf = true;
     }
   }
 
-  const producedMana: Partial<Record<ManaType, number>> = ability.canProduceAnyColor
-    ? { [action.chosenManaType ?? ManaType.Colorless]: 1 }
-    : ability.produces;
+  // CR 106.1a / 106.1b / 605.3: Any-color / choice mana abilities MUST specify a legal color choice
+  // and NEVER default to or allow Colorless unless explicitly permitted (e.g. "mana of any type" / "{C}").
+  const allowedManaTypes = getAllowedManaTypesForAbility(state, action.playerId, ability);
+  let producedMana: Partial<Record<ManaType, number>>;
+  if (allowedManaTypes !== null) {
+    if (allowedManaTypes.length === 0) {
+      return errorResult(
+        state,
+        EngineErrorCode.InvalidAction,
+        `"${effective.name}" cannot produce mana (no allowed colors in color identity)`,
+      );
+    }
+    if (action.chosenManaType === undefined) {
+      return errorResult(
+        state,
+        EngineErrorCode.InvalidAction,
+        `Must choose a mana color (${allowedManaTypes.join(', ')}) when activating "${effective.name}"`,
+      );
+    }
+    if (!allowedManaTypes.includes(action.chosenManaType)) {
+      return errorResult(
+        state,
+        EngineErrorCode.InvalidAction,
+        `Illegal mana choice "${action.chosenManaType}" for "${effective.name}"; legal choices are ${allowedManaTypes.join(', ')} (CR 106.1a/b: colorless is not a color)`,
+      );
+    }
+    producedMana = { [action.chosenManaType]: ability.anyColorAmount ?? 1 };
+  } else {
+    producedMana = ability.produces;
+  }
 
   updatedPool = addManaToPool(updatedPool, producedMana);
 
@@ -466,11 +556,21 @@ export function activateManaAbility(
     emitted.push(tappedEvt.event);
   }
 
+  if (requiresSacSelf && current.objects[obj.id]) {
+    const sacrificed = moveObjectToZone(current, obj.id, Zone.Graveyard, { position: 'TOP' });
+    current = sacrificed.nextState;
+    emitted.push(...sacrificed.events);
+  }
+
   const activatedEvt = appendEvent(current, {
     type: EventType.ManaAbilityActivated,
     playerId: action.playerId,
     sourceId: obj.id,
-    details: { abilityId: ability.id },
+    details: {
+      abilityId: ability.id,
+      sourceName: effective.name,
+      ...(action.chosenManaType !== undefined ? { chosenManaType: action.chosenManaType } : {}),
+    },
   });
   current = activatedEvt.nextState;
   emitted.push(activatedEvt.event);
@@ -479,7 +579,12 @@ export function activateManaAbility(
     type: EventType.ManaAdded,
     playerId: action.playerId,
     sourceId: obj.id,
-    details: { mana: producedMana },
+    details: {
+      mana: producedMana,
+      sourceName: effective.name,
+      oracleText: effective.oracleText,
+      abilityText: ability.text,
+    },
   });
   current = manaEvt.nextState;
   emitted.push(manaEvt.event);

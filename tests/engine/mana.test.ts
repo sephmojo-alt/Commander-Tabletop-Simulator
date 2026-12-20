@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { mapScryfallCardToDeckEntry } from '../../src/data/scryfallMapper';
+import { getLegalActions } from '../../src/engine/legalActions';
 import {
   activateManaAbility,
   addManaToPool,
@@ -17,15 +19,19 @@ import {
   Color,
   CostComponentKind,
   CostModifierKind,
+  EngineErrorCode,
   EventType,
   ManaType,
   Supertype,
   Zone,
   type CardCharacteristics,
   type GameState,
+  type ManaAbility,
   type PlayerDeckInput,
 } from '../../src/engine/types';
 import { moveObjectToZone } from '../../src/engine/zones';
+import { createAuditLedger } from '../sim/auditor/ledger';
+import { auditWithRulesOracle } from '../sim/auditor/rulesOracle';
 
 function makeForest(): CardCharacteristics {
   return {
@@ -220,5 +226,208 @@ describe('P1-06: Mana Pool, Cost Calculation & Payment', () => {
     const emptied = emptyAllManaPools(res.nextState);
     expect(emptied.nextState.players['p1']!.manaPool.G).toBe(0);
     expect(emptied.events.map((e) => e.type)).toEqual([EventType.ManaEmptied]);
+  });
+
+  it('requires an explicit color choice (W/U/B/R/G) for Treasure, Gold, and any-color mana abilities and rejects Colorless (CR 106.1a/b)', () => {
+    const treasureMapped = mapScryfallCardToDeckEntry({
+      name: 'Treasure',
+      mana_cost: '',
+      cmc: 0,
+      type_line: 'Artifact — Treasure',
+      oracle_text: '{T}, Sacrifice this artifact: Add one mana of any color.',
+      colors: [],
+      color_identity: [],
+    });
+    const goldMapped = mapScryfallCardToDeckEntry({
+      name: 'Gold',
+      mana_cost: '',
+      cmc: 0,
+      type_line: 'Artifact — Gold',
+      oracle_text: 'Sacrifice this artifact: Add one mana of any color.',
+      colors: [],
+      color_identity: [],
+    });
+    const lotusMapped = mapScryfallCardToDeckEntry({
+      name: 'Black Lotus',
+      mana_cost: '{0}',
+      cmc: 0,
+      type_line: 'Artifact',
+      oracle_text: '{T}, Sacrifice Black Lotus: Add three mana of any one color.',
+      colors: [],
+      color_identity: [],
+    });
+    const solRingMapped = mapScryfallCardToDeckEntry({
+      name: 'Sol Ring',
+      mana_cost: '{1}',
+      cmc: 1,
+      type_line: 'Artifact',
+      oracle_text: '{T}: Add {C}{C}.',
+      colors: [],
+      color_identity: [],
+    });
+
+    const p1Deck: PlayerDeckInput = {
+      playerId: 'p1',
+      name: 'P1',
+      commanders: [],
+      library: [
+        { cardDefId: 'treasure', ...treasureMapped },
+        { cardDefId: 'gold', ...goldMapped },
+        { cardDefId: 'lotus', ...lotusMapped },
+        { cardDefId: 'sol_ring', ...solRingMapped },
+        ...makeDeck('p1').library,
+      ],
+    };
+    let state = createInitialGameState([p1Deck, makeDeck('p2')], 99).state;
+    const findByName = (name: string) =>
+      [...state.players['p1']!.hand, ...state.players['p1']!.library].find(
+        (id) => state.objects[id]?.base.name === name,
+      )!;
+
+    const placedTreasure = moveObjectToZone(state, findByName('Treasure'), Zone.Battlefield);
+    state = placedTreasure.nextState;
+    const placedGold = moveObjectToZone(state, findByName('Gold'), Zone.Battlefield);
+    state = placedGold.nextState;
+    const placedLotus = moveObjectToZone(state, findByName('Black Lotus'), Zone.Battlefield);
+    state = placedLotus.nextState;
+    const placedSol = moveObjectToZone(state, findByName('Sol Ring'), Zone.Battlefield);
+    state = placedSol.nextState;
+
+    const treasureAb = state.objects[placedTreasure.newObjectId]!.base.abilities.find(
+      (a): a is ManaAbility => a.kind === AbilityKind.Mana,
+    )!;
+    const goldAb = state.objects[placedGold.newObjectId]!.base.abilities.find(
+      (a): a is ManaAbility => a.kind === AbilityKind.Mana,
+    )!;
+    const lotusAb = state.objects[placedLotus.newObjectId]!.base.abilities.find(
+      (a): a is ManaAbility => a.kind === AbilityKind.Mana,
+    )!;
+    const solAb = state.objects[placedSol.newObjectId]!.base.abilities.find(
+      (a): a is ManaAbility => a.kind === AbilityKind.Mana,
+    )!;
+
+    // 1. Legal actions for Treasure enumerate strictly W/U/B/R/G — NEVER Colorless (C) and NEVER undefined
+    const legal = getLegalActions({ ...state, priorityPlayerId: 'p1' }, 'p1');
+    const treasureLegal = legal
+      .map((l) => l.action)
+      .filter(
+        (a): a is Extract<typeof a, { type: ActionType.ActivateManaAbility }> =>
+          a.type === ActionType.ActivateManaAbility && a.sourceId === placedTreasure.newObjectId,
+      );
+    expect(treasureLegal.map((a) => a.chosenManaType)).toEqual([
+      ManaType.White,
+      ManaType.Blue,
+      ManaType.Black,
+      ManaType.Red,
+      ManaType.Green,
+    ]);
+
+    // 2. Omitting chosenManaType on Treasure is REJECTED (no silent fallback to Colorless!)
+    const missingChoice = activateManaAbility(state, {
+      type: ActionType.ActivateManaAbility,
+      playerId: 'p1',
+      sourceId: placedTreasure.newObjectId,
+      abilityId: treasureAb.id,
+    });
+    expect(missingChoice.errors[0]?.code).toBe(EngineErrorCode.InvalidAction);
+
+    // 3. Explicitly requesting Colorless (C) on Treasure is REJECTED
+    const colorlessTreasure = activateManaAbility(state, {
+      type: ActionType.ActivateManaAbility,
+      playerId: 'p1',
+      sourceId: placedTreasure.newObjectId,
+      abilityId: treasureAb.id,
+      chosenManaType: ManaType.Colorless,
+    });
+    expect(colorlessTreasure.errors[0]?.code).toBe(EngineErrorCode.InvalidAction);
+
+    // 4. Choosing Red on Treasure succeeds: taps, sacrifices Treasure to graveyard, adds {R}
+    const redTreasure = activateManaAbility(state, {
+      type: ActionType.ActivateManaAbility,
+      playerId: 'p1',
+      sourceId: placedTreasure.newObjectId,
+      abilityId: treasureAb.id,
+      chosenManaType: ManaType.Red,
+    });
+    expect(redTreasure.errors).toEqual([]);
+    expect(redTreasure.nextState.players['p1']!.manaPool.R).toBe(1);
+    expect(redTreasure.nextState.players['p1']!.manaPool.C).toBe(0);
+    expect(redTreasure.nextState.battlefield.includes(placedTreasure.newObjectId)).toBe(false);
+    state = redTreasure.nextState;
+
+    // 5. Gold token works even while tapped (CR 111.10b: no {T} cost), rejects Colorless, adds chosen Blue
+    const tappedGoldState = {
+      ...state,
+      objects: {
+        ...state.objects,
+        [placedGold.newObjectId]: { ...state.objects[placedGold.newObjectId]!, tapped: true },
+      },
+    };
+    const colorlessGold = activateManaAbility(tappedGoldState, {
+      type: ActionType.ActivateManaAbility,
+      playerId: 'p1',
+      sourceId: placedGold.newObjectId,
+      abilityId: goldAb.id,
+      chosenManaType: ManaType.Colorless,
+    });
+    expect(colorlessGold.errors[0]?.code).toBe(EngineErrorCode.InvalidAction);
+
+    const blueGold = activateManaAbility(tappedGoldState, {
+      type: ActionType.ActivateManaAbility,
+      playerId: 'p1',
+      sourceId: placedGold.newObjectId,
+      abilityId: goldAb.id,
+      chosenManaType: ManaType.Blue,
+    });
+    expect(blueGold.errors).toEqual([]);
+    expect(blueGold.nextState.players['p1']!.manaPool.U).toBe(1);
+    expect(blueGold.nextState.battlefield.includes(placedGold.newObjectId)).toBe(false);
+    state = blueGold.nextState;
+
+    // 6. Black Lotus adds 3 mana of chosen color (and rejects Colorless)
+    const greenLotus = activateManaAbility(state, {
+      type: ActionType.ActivateManaAbility,
+      playerId: 'p1',
+      sourceId: placedLotus.newObjectId,
+      abilityId: lotusAb.id,
+      chosenManaType: ManaType.Green,
+    });
+    expect(greenLotus.errors).toEqual([]);
+    expect(greenLotus.nextState.players['p1']!.manaPool.G).toBe(3);
+    state = greenLotus.nextState;
+
+    // 7. Sol Ring explicitly says "Add {C}{C}." -> STILL legally produces {C}{C} without a color choice
+    const solRes = activateManaAbility(state, {
+      type: ActionType.ActivateManaAbility,
+      playerId: 'p1',
+      sourceId: placedSol.newObjectId,
+      abilityId: solAb.id,
+    });
+    expect(solRes.errors).toEqual([]);
+    expect(solRes.nextState.players['p1']!.manaPool.C).toBe(2);
+
+    // 8. Auditor catches any synthetic ManaAdded({ C: 1 }) emitted by an any-color source
+    const ledger = createAuditLedger();
+    ledger.recordEvents(state, [
+      {
+        id: 'evt_bad_treasure_c',
+        type: EventType.ManaAdded,
+        playerId: 'p1',
+        sourceId: placedTreasure.newObjectId,
+        timestamp: state.globalTimestamp + 1,
+        turnNumber: state.turnNumber,
+        step: state.step,
+        details: {
+          mana: { C: 1 },
+          sourceName: 'Treasure',
+          oracleText: '{T}, Sacrifice this artifact: Add one mana of any color.',
+          abilityText: '{T}, Sacrifice ~: Add one mana of any color.',
+        },
+      },
+    ]);
+    const report = auditWithRulesOracle(ledger, 501);
+    expect(
+      report.violations.some((v) => v.cardNameOrRule.includes('Illegal Colorless From Any-Color Mana')),
+    ).toBe(true);
   });
 });

@@ -231,16 +231,29 @@ function buildLandManaAbilities(
             : qtyMatch?.[1] === 'two'
               ? 2
               : 1;
-      for (const mt of [ManaType.White, ManaType.Blue, ManaType.Black, ManaType.Red, ManaType.Green]) {
-        abilities.push({
-          id: `mana_any_${mt.toLowerCase()}`,
-          kind: AbilityKind.Mana,
-          text: `{T}: Add ${qty} {${mt}}.`,
-          costs: [{ kind: CostComponentKind.TapSource }],
-          produces: { [mt]: qty },
-          canProduceAnyColor: true,
-        });
-      }
+      const isCmdId = /in your commander'?s color identity/.test(lower);
+      abilities.push({
+        id: 'mana_any_color',
+        kind: AbilityKind.Mana,
+        text: isCmdId
+          ? `{T}: Add ${qty} mana of any color in your commander's color identity.`
+          : `{T}: Add ${qty} mana of any color.`,
+        costs: [{ kind: CostComponentKind.TapSource }],
+        produces: {},
+        canProduceAnyColor: true,
+        anyColorAmount: qty,
+        ...(isCmdId
+          ? { restrictToCommanderIdentity: true }
+          : {
+              allowedManaTypes: [
+                ManaType.White,
+                ManaType.Blue,
+                ManaType.Black,
+                ManaType.Red,
+                ManaType.Green,
+              ],
+            }),
+      });
     } else {
       const symbolMatches = oracleText.match(/\{T\}:[^.\n]*Add\s+((?:\{[WUBRGC]\}(?:\s+or\s+)?)+)/i);
       if (symbolMatches?.[1]) {

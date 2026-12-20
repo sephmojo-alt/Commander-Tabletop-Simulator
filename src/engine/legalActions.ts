@@ -6,7 +6,7 @@
  */
 
 import { canActivateAbility, canCastSpell } from './casting';
-import { calculateTotalCost, canPayManaCost } from './mana';
+import { calculateTotalCost, canPayManaCost, getAllowedManaTypesForAbility } from './mana';
 import { getMatchingLibraryCards } from './search';
 import { getActiveCardCharacteristics, getAPNAPOrder } from './state';
 import { getLegalTargets, hasKeyword } from './targeting';
@@ -657,16 +657,35 @@ export function getLegalActions(state: GameState, playerId: PlayerId): readonly 
       if (!manaCostOk || !canPayAdditionalNonManaCosts(state, playerId, manaAb.costs, id)) {
         continue;
       }
-      actions.push({
-        action: {
-          type: ActionType.ActivateManaAbility,
-          playerId,
-          sourceId: id,
-          abilityId: manaAb.id,
-        },
-        label: `Mana: ${eff.name} (${manaAb.text})`,
-        category: 'MANA',
-      });
+      const allowedChoices = getAllowedManaTypesForAbility(state, playerId, manaAb);
+      if (allowedChoices !== null) {
+        if (allowedChoices.length === 0) continue;
+        const qty = manaAb.anyColorAmount ?? 1;
+        for (const chosenManaType of allowedChoices) {
+          actions.push({
+            action: {
+              type: ActionType.ActivateManaAbility,
+              playerId,
+              sourceId: id,
+              abilityId: manaAb.id,
+              chosenManaType,
+            },
+            label: `Mana: ${eff.name} (+${qty} {${chosenManaType}})`,
+            category: 'MANA',
+          });
+        }
+      } else {
+        actions.push({
+          action: {
+            type: ActionType.ActivateManaAbility,
+            playerId,
+            sourceId: id,
+            abilityId: manaAb.id,
+          },
+          label: `Mana: ${eff.name} (${manaAb.text})`,
+          category: 'MANA',
+        });
+      }
     }
   }
 

@@ -12,11 +12,13 @@ import { canPayManaCost, parseManaCost } from '../../../src/engine/mana';
 import { matchesObjectFilter } from '../../../src/engine/search';
 import { hasKeyword } from '../../../src/engine/targeting';
 import {
+  AbilityKind,
   ActionType,
   CardType,
   EventType,
   Keyword,
   Layer,
+  ManaType,
   PendingChoiceKind,
   StackItemKind,
   Supertype,
@@ -707,6 +709,39 @@ export function evaluateStep(
   onLedgerEvent(oracle.triggerWatcher, prevState, entry, nextState, seed);
 
   if (!state) return;
+
+  // 2d. CR 106.1a / 106.1b: Any-color mana abilities can NEVER produce Colorless ({C})
+  // unless the ability explicitly says {C} or "mana of any type".
+  if (entry.kind === 'EVENT' && entry.event?.type === EventType.ManaAdded) {
+    const manaMap = entry.event.details?.mana as Record<string, number> | undefined;
+    if (manaMap && (manaMap.C ?? 0) > 0) {
+      const srcId = entry.event.sourceId;
+      const srcObj = srcId ? (state.objects[srcId] ?? prevState?.objects[srcId]) : undefined;
+      const eff = srcObj ? getEffectiveChars(srcObj) : undefined;
+      const sourceName = String(entry.event.details?.sourceName ?? eff?.name ?? srcId ?? 'Mana Source');
+      const abilityText = String(entry.event.details?.abilityText ?? '');
+      const oracleText = String(entry.event.details?.oracleText ?? eff?.oracleText ?? '');
+      const textToCheck = abilityText || oracleText;
+      const isAnyColor = /\bmana\s+of\s+any\s+(?:one\s+)?color\b/i.test(textToCheck);
+      const allowsColorless =
+        /\{c\}|\bcolorless\b|\bmana\s+of\s+any\s+(?:one\s+)?type\b/i.test(textToCheck);
+      if (isAnyColor && !allowsColorless) {
+        oracle.violations.push({
+          category: 'contract',
+          checkName: 'clause-contract',
+          cardNameOrRule: `CR 106.1a / 106.1b (${sourceName} :: Illegal Colorless From Any-Color Mana)`,
+          oracleClause: textToCheck.slice(0, 140),
+          summary: `"${sourceName}" produced {C} (colorless) from an any-color mana ability; colorless is not a color (must choose W, U, B, R, or G)`,
+          seed,
+          seq: entry.seq,
+          turn: entry.turn,
+          step: entry.step,
+          expected: 'chosenManaType in {W, U, B, R, G}',
+          actual: JSON.stringify(manaMap),
+        });
+      }
+    }
+  }
 
   // Track PriorityPassed in current step & for current top-of-stack item (CR 117.3 / 608.1)
   if (entry.kind === 'EVENT' && entry.event?.type === EventType.PriorityPassed && entry.event.playerId) {
@@ -1741,9 +1776,37 @@ export function evaluateStep(
     if (priorityPid !== null && state.pendingChoice === null && !state.gameOver) {
       const legalActions = getLegalActions(state, priorityPid);
 
-      // 6a. Verify no illegal CAST_SPELL is surfaced under cast-restriction / timing rules
+      // 6a. Verify no illegal CAST_SPELL or illegal colorless any-color mana action is surfaced
       for (const legalEntry of legalActions) {
         const act = legalEntry.action;
+        if (act.type === ActionType.ActivateManaAbility) {
+          const srcObj = state.objects[act.sourceId];
+          const srcEff = srcObj ? getEffectiveChars(srcObj) : undefined;
+          const manaAb = srcEff?.abilities.find(
+            (a) => a.id === act.abilityId && a.kind === AbilityKind.Mana,
+          );
+          if (
+            manaAb &&
+            manaAb.kind === AbilityKind.Mana &&
+            manaAb.canProduceAnyColor &&
+            !(manaAb.allowedManaTypes?.includes(ManaType.Colorless)) &&
+            (act.chosenManaType === undefined || act.chosenManaType === ManaType.Colorless)
+          ) {
+            oracle.violations.push({
+              category: 'contract',
+              checkName: 'clause-contract',
+              cardNameOrRule: `CR 106.1a / 106.1b (${srcEff?.name ?? act.sourceId} :: Illegal Colorless Legal Mana Action)`,
+              oracleClause: manaAb.text.slice(0, 140),
+              summary: `Legal action for "${srcEff?.name ?? act.sourceId}" offered missing/colorless mana choice (${String(act.chosenManaType ?? 'none')}) for any-color mana ability`,
+              seed,
+              seq: entry.seq,
+              turn: entry.turn,
+              step: entry.step,
+              expected: 'explicit chosenManaType in {W, U, B, R, G}',
+              actual: String(act.chosenManaType ?? 'undefined'),
+            });
+          }
+        }
         if (act.type !== ActionType.CastSpell) continue;
         const spellObj = state.objects[act.objectId];
         const castViol = findActiveCastRestrictionViolation(state, act.playerId, spellObj);

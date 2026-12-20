@@ -602,15 +602,78 @@ function buildTokenCharacteristics(rawTokenDesc: string): {
   readonly tapped: boolean;
 } | null {
   const trimmed = rawTokenDesc.trim();
-  // Named predefined tokens (Treasure, Clue, Food, Map, Blood, Powerstone)
+  // Named predefined tokens (Treasure, Gold, Clue, Food, Map, Blood, Powerstone)
   const namedMatch = trimmed.match(
-    /^(a|an|one|two|three|four|five|\d+)\s+(tapped\s+)?(Treasure|Clue|Food|Map|Blood|Powerstone)\s+tokens?\b/i,
+    /^(a|an|one|two|three|four|five|\d+)\s+(tapped\s+)?(Treasure|Gold|Clue|Food|Map|Blood|Powerstone)\s+tokens?\b/i,
   );
   if (namedMatch) {
     const count = parseNumberToken(namedMatch[1]) ?? 1;
     const tapped = Boolean(namedMatch[2]);
     const tokenName =
       namedMatch[3]!.charAt(0).toUpperCase() + namedMatch[3]!.slice(1).toLowerCase();
+    const predefinedTokenData: Record<
+      string,
+      { readonly oracleText: string; readonly abilities: readonly Ability[] }
+    > = {
+      Treasure: {
+        oracleText: '{T}, Sacrifice this artifact: Add one mana of any color.',
+        abilities: [
+          {
+            id: 'treasure_mana_any_color',
+            kind: AbilityKind.Mana,
+            text: '{T}, Sacrifice ~: Add one mana of any color.',
+            costs: [
+              { kind: CostComponentKind.TapSource },
+              {
+                kind: CostComponentKind.Sacrifice,
+                selfOnly: true,
+                amount: 1,
+                filter: { zones: [Zone.Battlefield] },
+              },
+            ],
+            produces: {},
+            canProduceAnyColor: true,
+            anyColorAmount: 1,
+            allowedManaTypes: [
+              ManaType.White,
+              ManaType.Blue,
+              ManaType.Black,
+              ManaType.Red,
+              ManaType.Green,
+            ],
+          },
+        ],
+      },
+      Gold: {
+        oracleText: 'Sacrifice this artifact: Add one mana of any color.',
+        abilities: [
+          {
+            id: 'gold_mana_any_color',
+            kind: AbilityKind.Mana,
+            text: 'Sacrifice ~: Add one mana of any color.',
+            costs: [
+              {
+                kind: CostComponentKind.Sacrifice,
+                selfOnly: true,
+                amount: 1,
+                filter: { zones: [Zone.Battlefield] },
+              },
+            ],
+            produces: {},
+            canProduceAnyColor: true,
+            anyColorAmount: 1,
+            allowedManaTypes: [
+              ManaType.White,
+              ManaType.Blue,
+              ManaType.Black,
+              ManaType.Red,
+              ManaType.Green,
+            ],
+          },
+        ],
+      },
+    };
+    const preset = predefinedTokenData[tokenName];
     return {
       count,
       tapped,
@@ -623,8 +686,8 @@ function buildTokenCharacteristics(rawTokenDesc: string): {
         supertypes: [],
         cardTypes: [CardType.Artifact],
         subtypes: [tokenName],
-        oracleText: '',
-        abilities: [],
+        oracleText: preset?.oracleText ?? '',
+        abilities: preset?.abilities ?? [],
         keywords: [],
         power: null,
         toughness: null,
@@ -2281,11 +2344,13 @@ function tryCompileActivatedOrMana(
     }
   }
 
+  // CR 106.1a / 106.1b / 106.7: "Add one/N mana of any [one] color" (strictly W/U/B/R/G, NEVER Colorless)
   const anyColorMana = effectStr.match(
-    /^add\s+(one|two|three|four|\d+)\s+mana\s+of\s+any\s+(?:one\s+)?color\.?$/i,
+    /^add\s+(one|two|three|four|\d+)\s+mana\s+of\s+any\s+(?:one\s+)?color(\s+in\s+your\s+commander'?s\s+color\s+identity)?\.?$/i,
   );
   if (anyColorMana) {
     const qty = parseNumberToken(anyColorMana[1]) ?? 1;
+    const isCommanderId = Boolean(anyColorMana[2]);
     return {
       abilities: [
         {
@@ -2293,8 +2358,50 @@ function tryCompileActivatedOrMana(
           kind: AbilityKind.Mana,
           text: line,
           costs,
-          produces: { [ManaType.Colorless]: qty },
+          produces: {},
           canProduceAnyColor: true,
+          anyColorAmount: qty,
+          ...(isCommanderId
+            ? { restrictToCommanderIdentity: true }
+            : {
+                allowedManaTypes: [
+                  ManaType.White,
+                  ManaType.Blue,
+                  ManaType.Black,
+                  ManaType.Red,
+                  ManaType.Green,
+                ],
+              }),
+        },
+      ],
+      unparsed: [],
+    };
+  }
+
+  // CR 106.1b: "Add one/N mana of any type" explicitly includes Colorless alongside W/U/B/R/G
+  const anyTypeMana = effectStr.match(
+    /^add\s+(one|two|three|four|\d+)\s+mana\s+of\s+any\s+(?:one\s+)?type\.?$/i,
+  );
+  if (anyTypeMana) {
+    const qty = parseNumberToken(anyTypeMana[1]) ?? 1;
+    return {
+      abilities: [
+        {
+          id: `${idPrefix}_mana_any_type`,
+          kind: AbilityKind.Mana,
+          text: line,
+          costs,
+          produces: {},
+          canProduceAnyColor: true,
+          anyColorAmount: qty,
+          allowedManaTypes: [
+            ManaType.White,
+            ManaType.Blue,
+            ManaType.Black,
+            ManaType.Red,
+            ManaType.Green,
+            ManaType.Colorless,
+          ],
         },
       ],
       unparsed: [],

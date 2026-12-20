@@ -730,6 +730,16 @@ export interface ManaAbility extends BaseAbility {
   readonly produces: Partial<Record<ManaType, number>>;
   /** Mana abilities do not use the stack (Rule 605.3). */
   readonly canProduceAnyColor?: boolean;
+  /** Number of mana produced when choosing a color (e.g. 3 for Black Lotus / Gilded Lotus). Defaults to 1. */
+  readonly anyColorAmount?: number;
+  /**
+   * Explicit allowed mana types when the ability requires a choice.
+   * When `canProduceAnyColor` is true and this is omitted, defaults strictly to W/U/B/R/G (CR 106.1a/b: colorless is NOT a color).
+   * Colorless (C) is only valid when explicitly included here (e.g., "mana of any type" or "Add {C} or {W}").
+   */
+  readonly allowedManaTypes?: readonly ManaType[];
+  /** Restricts any-color choices to the controller's commander color identity (CR 106.7, e.g. Command Tower / Arcane Signet). */
+  readonly restrictToCommanderIdentity?: boolean;
 }
 
 export interface TriggeredAbility extends BaseAbility {
