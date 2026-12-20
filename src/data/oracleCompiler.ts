@@ -1901,8 +1901,8 @@ function tryCompileStaticOrReplacement(
     };
   }
 
-  // CR 614.1c: "~ enters tapped"
-  if (/^~\s+enters\s+tapped$/.test(lower)) {
+  // CR 614.1c: "~ enters tapped" (including "~ enters tapped unless ...")
+  if (/^~\s+enters\s+tapped(?:\s+unless\b.+)?\.?$/.test(lower)) {
     return {
       id: `${idPrefix}_etb_tapped`,
       kind: AbilityKind.Static,

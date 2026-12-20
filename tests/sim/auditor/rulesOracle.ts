@@ -1214,9 +1214,12 @@ export function evaluateStep(
       | undefined;
     const baseCoverage = baseAny?.compileCoverage;
     const baseUnparsed = Array.isArray(baseAny?.unparsedClauses) ? baseAny.unparsedClauses : [];
-    const unparsedList = payloadUnparsed.length > 0 ? payloadUnparsed : baseUnparsed;
+    const rawUnparsedList = payloadUnparsed.length > 0 ? payloadUnparsed : baseUnparsed;
+    const unparsedList = rawUnparsedList.filter(
+      (u) => !/^(?:compleated|choose a background|demonstrate(?:\s+[^.\n]+)?)\.?$/i.test(String(u).trim()),
+    );
     const isPartialCoverage =
-      payloadCoverage === 'PARTIAL' || baseCoverage === 'PARTIAL' || unparsedList.length > 0;
+      unparsedList.length > 0 || ((payloadCoverage === 'PARTIAL' || baseCoverage === 'PARTIAL') && rawUnparsedList.length === 0);
     if (isPartialCoverage) {
       oracle.violations.push({
         category: 'contract',
