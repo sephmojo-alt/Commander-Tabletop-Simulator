@@ -42,6 +42,7 @@ import {
   type EffectPrimitive,
   type InterveningIfCondition,
   type ManaAbility,
+  type ManaSpendRestriction,
   type ModeOption,
   type ObjectFilter,
   type ReplacementEffect,
@@ -602,15 +603,97 @@ function buildTokenCharacteristics(rawTokenDesc: string): {
   readonly tapped: boolean;
 } | null {
   const trimmed = rawTokenDesc.trim();
-  // Named predefined tokens (Treasure, Clue, Food, Map, Blood, Powerstone)
+  // Named predefined tokens (Treasure, Gold, Clue, Food, Map, Blood, Powerstone)
   const namedMatch = trimmed.match(
-    /^(a|an|one|two|three|four|five|\d+)\s+(tapped\s+)?(Treasure|Clue|Food|Map|Blood|Powerstone)\s+tokens?\b/i,
+    /^(a|an|one|two|three|four|five|\d+)\s+(tapped\s+)?(Treasure|Gold|Clue|Food|Map|Blood|Powerstone)\s+tokens?\b/i,
   );
   if (namedMatch) {
     const count = parseNumberToken(namedMatch[1]) ?? 1;
     const tapped = Boolean(namedMatch[2]);
     const tokenName =
       namedMatch[3]!.charAt(0).toUpperCase() + namedMatch[3]!.slice(1).toLowerCase();
+    const predefinedTokenData: Record<
+      string,
+      { readonly oracleText: string; readonly abilities: readonly Ability[] }
+    > = {
+      Treasure: {
+        oracleText: '{T}, Sacrifice this artifact: Add one mana of any color.',
+        abilities: [
+          {
+            id: 'treasure_mana_any_color',
+            kind: AbilityKind.Mana,
+            text: '{T}, Sacrifice ~: Add one mana of any color.',
+            costs: [
+              { kind: CostComponentKind.TapSource },
+              {
+                kind: CostComponentKind.Sacrifice,
+                selfOnly: true,
+                amount: 1,
+                filter: { zones: [Zone.Battlefield] },
+              },
+            ],
+            produces: {},
+            canProduceAnyColor: true,
+            anyColorAmount: 1,
+            allowedManaTypes: [
+              ManaType.White,
+              ManaType.Blue,
+              ManaType.Black,
+              ManaType.Red,
+              ManaType.Green,
+            ],
+          },
+        ],
+      },
+      Gold: {
+        oracleText: 'Sacrifice this artifact: Add one mana of any color.',
+        abilities: [
+          {
+            id: 'gold_mana_any_color',
+            kind: AbilityKind.Mana,
+            text: 'Sacrifice ~: Add one mana of any color.',
+            costs: [
+              {
+                kind: CostComponentKind.Sacrifice,
+                selfOnly: true,
+                amount: 1,
+                filter: { zones: [Zone.Battlefield] },
+              },
+            ],
+            produces: {},
+            canProduceAnyColor: true,
+            anyColorAmount: 1,
+            allowedManaTypes: [
+              ManaType.White,
+              ManaType.Blue,
+              ManaType.Black,
+              ManaType.Red,
+              ManaType.Green,
+            ],
+          },
+        ],
+      },
+      Powerstone: {
+        oracleText: "{T}: Add {C}. This mana can't be spent to cast a nonartifact spell.",
+        abilities: [
+          {
+            id: 'powerstone_mana_c',
+            kind: AbilityKind.Mana,
+            text: "{T}: Add {C}. This mana can't be spent to cast a nonartifact spell.",
+            costs: [{ kind: CostComponentKind.TapSource }],
+            produces: { [ManaType.Colorless]: 1 },
+            manaRestriction: {
+              label: "Can't cast nonartifact spells",
+              allowSpells: true,
+              allowAbilities: true,
+              allowOtherCosts: true,
+              forbidSpellWithoutCardType: CardType.Artifact,
+            },
+          },
+        ],
+      },
+    };
+    const preset = predefinedTokenData[tokenName];
     return {
       count,
       tapped,
@@ -623,8 +706,8 @@ function buildTokenCharacteristics(rawTokenDesc: string): {
         supertypes: [],
         cardTypes: [CardType.Artifact],
         subtypes: [tokenName],
-        oracleText: '',
-        abilities: [],
+        oracleText: preset?.oracleText ?? '',
+        abilities: preset?.abilities ?? [],
         keywords: [],
         power: null,
         toughness: null,
@@ -2255,6 +2338,193 @@ function parseActivatedCosts(costPart: string): readonly CostComponent[] | null 
   return costs;
 }
 
+/**
+ * CR 106.6: Universal Oracle-text parser for restricted mana spending clauses
+ * (Powerstone, Mishra's Workshop, Ancient Ziggurat, Jeweled Lotus, Cavern of Souls,
+ * Delighted Halfling, Jegantha, Pillar of the Paruns, Eldrazi Temple, Omen Hawker, etc.).
+ */
+export function parseManaSpendRestriction(tailText: string): {
+  readonly restriction?: ManaSpendRestriction;
+  readonly recognized: boolean;
+} {
+  const cleaned = tailText.trim();
+  if (!cleaned) return { recognized: true };
+
+  // 1. "This mana can't be spent to pay generic mana costs." (Jegantha)
+  if (/^this\s+mana\s+can't\s+be\s+spent\s+to\s+pay\s+generic\s+mana\s+costs\.?$/i.test(cleaned)) {
+    return {
+      recognized: true,
+      restriction: {
+        label: "Can't pay generic costs",
+        allowSpells: true,
+        allowAbilities: true,
+        allowOtherCosts: true,
+        cantPayGeneric: true,
+      },
+    };
+  }
+
+  // 2. "This mana can't be spent to cast a non<type> spell." (Powerstone, etc.)
+  const nonTypeMatch = cleaned.match(
+    /^this\s+mana\s+can't\s+be\s+spent\s+to\s+cast\s+(?:a\s+|an\s+)?non(artifact|creature|enchantment|instant|sorcery|planeswalker)\s+spells?\.?$/i,
+  );
+  if (nonTypeMatch) {
+    const typeMap: Record<string, CardType> = {
+      artifact: CardType.Artifact,
+      creature: CardType.Creature,
+      enchantment: CardType.Enchantment,
+      instant: CardType.Instant,
+      sorcery: CardType.Sorcery,
+      planeswalker: CardType.Planeswalker,
+    };
+    const reqType = typeMap[nonTypeMatch[1]!.toLowerCase()];
+    if (reqType) {
+      return {
+        recognized: true,
+        restriction: {
+          label: `Can't cast non${nonTypeMatch[1]!.toLowerCase()} spells`,
+          allowSpells: true,
+          allowAbilities: true,
+          allowOtherCosts: true,
+          forbidSpellWithoutCardType: reqType,
+        },
+      };
+    }
+  }
+
+  // 3. "This mana can't be spent to cast spells."
+  if (/^this\s+mana\s+can't\s+be\s+spent\s+to\s+cast\s+spells\.?$/i.test(cleaned)) {
+    return {
+      recognized: true,
+      restriction: {
+        label: "Can't cast spells",
+        allowSpells: false,
+        allowAbilities: true,
+        allowOtherCosts: true,
+      },
+    };
+  }
+
+  // 4. "Spend this mana only to ..." (positive restriction + optional "and that spell can't be countered")
+  const onlyMatch = cleaned.match(/^spend\s+this\s+mana\s+only\s+to\s+(.+?)\.?$/i);
+  if (onlyMatch) {
+    let body = onlyMatch[1]!.trim();
+    const cantBeCountered = /,?\s*and\s+that\s+spell\s+can't\s+be\s+countered$/i.test(body);
+    if (cantBeCountered) {
+      body = body.replace(/,?\s*and\s+that\s+spell\s+can't\s+be\s+countered$/i, '').trim();
+    }
+
+    const hasCast = /\bcast\b/i.test(body);
+    const hasActivate = /\bactivate\s+abilities\b/i.test(body);
+    if (!hasCast && !hasActivate) {
+      return { recognized: false };
+    }
+
+    const extractTypes = (phrase: string): CardType[] => {
+      const types: CardType[] = [];
+      if (/\bartifacts?\b/i.test(phrase)) types.push(CardType.Artifact);
+      if (/\bcreatures?\b/i.test(phrase)) types.push(CardType.Creature);
+      if (/\benchantments?\b/i.test(phrase)) types.push(CardType.Enchantment);
+      if (/\binstants?\b/i.test(phrase)) types.push(CardType.Instant);
+      if (/\bsorcer(?:y|ies)\b/i.test(phrase)) types.push(CardType.Sorcery);
+      if (/\bplaneswalkers?\b/i.test(phrase)) types.push(CardType.Planeswalker);
+      if (/\bbattles?\b/i.test(phrase)) types.push(CardType.Battle);
+      return types;
+    };
+
+    const extractKnownSubtypes = (phrase: string): string[] => {
+      const known = [
+        'Eldrazi',
+        'Sliver',
+        'Dragon',
+        'Wizard',
+        'Elf',
+        'Goblin',
+        'Zombie',
+        'Spirit',
+        'Ally',
+        'Elemental',
+        'Shrine',
+        'Vampire',
+        'Angel',
+        'Demon',
+        'Knight',
+        'Soldier',
+        'Merfolk',
+        'Human',
+        'Cat',
+        'Dog',
+        'Dinosaur',
+        'Phyrexian',
+        'Saga',
+        'Aura',
+        'Equipment',
+      ];
+      return known.filter((st) => new RegExp(`\\b${st}s?\\b`, 'i').test(phrase));
+    };
+
+    // Split cast clause vs activate-abilities clause if both are present
+    const actSplit = body.split(/\bor\s+to\s+activate\s+abilities|\bor\s+activate\s+abilities/i);
+    const castClause = hasCast ? actSplit[0]! : '';
+    const activateClause = hasActivate
+      ? (actSplit.length > 1 ? actSplit.slice(1).join(' ') : body.replace(/^activate\s+abilities/i, ''))
+      : '';
+
+    const allowedSpellCardTypes = hasCast ? extractTypes(castClause) : [];
+    const allowedSpellSupertypes: Supertype[] =
+      hasCast && /\blegendary\b/i.test(castClause) ? [Supertype.Legendary] : [];
+    const allowedSpellSubtypes = hasCast ? extractKnownSubtypes(castClause) : [];
+    const requireCommanderSpell = hasCast && /\byour\s+commander\b/i.test(castClause);
+    const requireMulticoloredSpell = hasCast && /\bmulticolored\b/i.test(castClause);
+    const requireColorlessSpell = hasCast && /\bcolorless\b/i.test(castClause);
+    const requireHistoricSpell = hasCast && /\bhistoric\b/i.test(castClause);
+
+    const allowedAbilitySourceCardTypes = hasActivate ? extractTypes(activateClause) : [];
+    const allowedAbilitySourceSubtypes = hasActivate ? extractKnownSubtypes(activateClause) : [];
+    const requireColorlessAbilitySource = hasActivate && /\bcolorless\b/i.test(activateClause);
+
+    const labelParts: string[] = [];
+    if (hasCast) {
+      if (requireCommanderSpell) labelParts.push('Commander only');
+      else if (requireHistoricSpell) labelParts.push('Historic spells only');
+      else if (requireMulticoloredSpell) labelParts.push('Multicolored spells only');
+      else if (allowedSpellSupertypes.length) labelParts.push('Legendary spells only');
+      else if (allowedSpellSubtypes.length)
+        labelParts.push(`${requireColorlessSpell ? 'Colorless ' : ''}${allowedSpellSubtypes.join('/')} spells`);
+      else if (allowedSpellCardTypes.length)
+        labelParts.push(`${allowedSpellCardTypes.map((t) => t.toLowerCase()).join('/')} spells`);
+      else labelParts.push('Specific spells only');
+    }
+    if (hasActivate) {
+      labelParts.push(hasCast ? 'or abilities' : 'Abilities only');
+    }
+    if (cantBeCountered) labelParts.push("(can't be countered)");
+
+    return {
+      recognized: true,
+      restriction: {
+        label: labelParts.join(' '),
+        allowSpells: hasCast,
+        allowAbilities: hasActivate,
+        allowOtherCosts: false,
+        ...(allowedSpellCardTypes.length > 0 ? { allowedSpellCardTypes } : {}),
+        ...(allowedSpellSupertypes.length > 0 ? { allowedSpellSupertypes } : {}),
+        ...(allowedSpellSubtypes.length > 0 ? { allowedSpellSubtypes } : {}),
+        ...(requireCommanderSpell ? { requireCommanderSpell: true } : {}),
+        ...(requireMulticoloredSpell ? { requireMulticoloredSpell: true } : {}),
+        ...(requireColorlessSpell ? { requireColorlessSpell: true } : {}),
+        ...(requireHistoricSpell ? { requireHistoricSpell: true } : {}),
+        ...(allowedAbilitySourceCardTypes.length > 0 ? { allowedAbilitySourceCardTypes } : {}),
+        ...(allowedAbilitySourceSubtypes.length > 0 ? { allowedAbilitySourceSubtypes } : {}),
+        ...(requireColorlessAbilitySource ? { requireColorlessAbilitySource: true } : {}),
+        ...(cantBeCountered ? { cantBeCountered: true } : {}),
+      },
+    };
+  }
+
+  return { recognized: false };
+}
+
 function tryCompileActivatedOrMana(
   line: string,
   sourceName: string,
@@ -2292,78 +2562,139 @@ function tryCompileActivatedOrMana(
   const costs = parseActivatedCosts(costStr);
   if (!costs) return null;
 
-  // Check pure mana ability (CR 605): "Add {G}{U}." OR choice "Add {W} or {B}." / "Add {W}, {U}, or {B}."
-  const choiceManaMatch = effectStr.match(
-    /^add\s+((?:\{[WUBRGC]\})+(?:(?:,\s*|\s+or\s+|,\s*or\s+)(?:\{[WUBRGC]\})+)+)\.?$/i,
-  );
-  if (choiceManaMatch) {
-    const options = choiceManaMatch[1]!
-      .split(/(?:,\s*or\s+|\s+or\s+|,\s*)/i)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const manaAbilities: ManaAbility[] = [];
-    options.forEach((opt, optIdx) => {
+  // Split leading "Add ..." sentence from optional CR 106.6 mana restriction sentence(s)
+  const firstPeriodIdx = effectStr.indexOf('.');
+  const addSentence = (firstPeriodIdx >= 0 ? effectStr.slice(0, firstPeriodIdx) : effectStr).trim();
+  const tailSentence = (firstPeriodIdx >= 0 ? effectStr.slice(firstPeriodIdx + 1) : '').trim();
+  const parsedRestriction = parseManaSpendRestriction(tailSentence);
+
+  if (parsedRestriction.recognized) {
+    const restrictionSpread =
+      parsedRestriction.restriction !== undefined
+        ? { manaRestriction: parsedRestriction.restriction }
+        : {};
+
+    // Check pure mana ability (CR 605): "Add {G}{U}." OR choice "Add {W} or {B}." / "Add {W}, {U}, or {B}."
+    const choiceManaMatch = addSentence.match(
+      /^add\s+((?:\{[WUBRGC]\})+(?:(?:,\s*|\s+or\s+|,\s*or\s+)(?:\{[WUBRGC]\})+)+)$/i,
+    );
+    if (choiceManaMatch) {
+      const options = choiceManaMatch[1]!
+        .split(/(?:,\s*or\s+|\s+or\s+|,\s*)/i)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const manaAbilities: ManaAbility[] = [];
+      options.forEach((opt, optIdx) => {
+        const produces: Partial<Record<ManaType, number>> = {};
+        for (const m of opt.matchAll(/\{([WUBRGC])\}/gi)) {
+          const mt = MANA_SYMBOL_MAP[m[1]!.toUpperCase()];
+          if (mt) produces[mt] = (produces[mt] ?? 0) + 1;
+        }
+        if (Object.keys(produces).length > 0) {
+          manaAbilities.push({
+            id: `${idPrefix}_mana_${optIdx}`,
+            kind: AbilityKind.Mana,
+            text: tailSentence ? `${costStr}: Add ${opt}. ${tailSentence}` : `${costStr}: Add ${opt}.`,
+            costs,
+            produces,
+            ...restrictionSpread,
+          });
+        }
+      });
+      if (manaAbilities.length > 0) {
+        return { abilities: manaAbilities, unparsed: [] };
+      }
+    }
+
+    const pureManaMatch = addSentence.match(/^add\s+((?:\{[WUBRGC]\})+)$/i);
+    if (pureManaMatch) {
       const produces: Partial<Record<ManaType, number>> = {};
-      for (const m of opt.matchAll(/\{([WUBRGC])\}/gi)) {
+      for (const m of pureManaMatch[1]!.matchAll(/\{([WUBRGC])\}/gi)) {
         const mt = MANA_SYMBOL_MAP[m[1]!.toUpperCase()];
         if (mt) produces[mt] = (produces[mt] ?? 0) + 1;
       }
       if (Object.keys(produces).length > 0) {
-        manaAbilities.push({
-          id: `${idPrefix}_mana_${optIdx}`,
-          kind: AbilityKind.Mana,
-          text: `${costStr}: Add ${opt}.`,
-          costs,
-          produces,
-        });
+        return {
+          abilities: [
+            {
+              id: `${idPrefix}_mana`,
+              kind: AbilityKind.Mana,
+              text: line,
+              costs,
+              produces,
+              ...restrictionSpread,
+            },
+          ],
+          unparsed: [],
+        };
       }
-    });
-    if (manaAbilities.length > 0) {
-      return { abilities: manaAbilities, unparsed: [] };
     }
-  }
 
-  const pureManaMatch = effectStr.match(/^add\s+((?:\{[WUBRGC]\})+)\.?$/i);
-  if (pureManaMatch) {
-    const produces: Partial<Record<ManaType, number>> = {};
-    for (const m of pureManaMatch[1]!.matchAll(/\{([WUBRGC])\}/gi)) {
-      const mt = MANA_SYMBOL_MAP[m[1]!.toUpperCase()];
-      if (mt) produces[mt] = (produces[mt] ?? 0) + 1;
-    }
-    if (Object.keys(produces).length > 0) {
+    // CR 106.1a / 106.1b / 106.7: "Add one/N mana of any [one] color" (strictly W/U/B/R/G, NEVER Colorless)
+    const anyColorMana = addSentence.match(
+      /^add\s+(one|two|three|four|\d+)\s+mana\s+of\s+any\s+(?:one\s+)?color(\s+in\s+your\s+commander'?s\s+color\s+identity)?$/i,
+    );
+    if (anyColorMana) {
+      const qty = parseNumberToken(anyColorMana[1]) ?? 1;
+      const isCommanderId = Boolean(anyColorMana[2]);
       return {
         abilities: [
           {
-            id: `${idPrefix}_mana`,
+            id: `${idPrefix}_mana_any`,
             kind: AbilityKind.Mana,
             text: line,
             costs,
-            produces,
+            produces: {},
+            canProduceAnyColor: true,
+            anyColorAmount: qty,
+            ...(isCommanderId
+              ? { restrictToCommanderIdentity: true }
+              : {
+                  allowedManaTypes: [
+                    ManaType.White,
+                    ManaType.Blue,
+                    ManaType.Black,
+                    ManaType.Red,
+                    ManaType.Green,
+                  ],
+                }),
+            ...restrictionSpread,
           },
         ],
         unparsed: [],
       };
     }
-  }
 
-  const anyColorMana = effectStr.match(
-    /^add\s+(one|two|three|four|\d+)\s+mana\s+of\s+any\s+(?:one\s+)?color\.?$/i,
-  );
-  if (anyColorMana) {
-    const qty = parseNumberToken(anyColorMana[1]) ?? 1;
-    return {
-      abilities: [
-        {
-          id: `${idPrefix}_mana_any`,
-          kind: AbilityKind.Mana,
-          text: line,
-          costs,
-          produces: { [ManaType.Colorless]: qty },
-          canProduceAnyColor: true,
-        },
-      ],
-      unparsed: [],
-    };
+    // CR 106.1b: "Add one/N mana of any type" explicitly includes Colorless alongside W/U/B/R/G
+    const anyTypeMana = addSentence.match(
+      /^add\s+(one|two|three|four|\d+)\s+mana\s+of\s+any\s+(?:one\s+)?type$/i,
+    );
+    if (anyTypeMana) {
+      const qty = parseNumberToken(anyTypeMana[1]) ?? 1;
+      return {
+        abilities: [
+          {
+            id: `${idPrefix}_mana_any_type`,
+            kind: AbilityKind.Mana,
+            text: line,
+            costs,
+            produces: {},
+            canProduceAnyColor: true,
+            anyColorAmount: qty,
+            allowedManaTypes: [
+              ManaType.White,
+              ManaType.Blue,
+              ManaType.Black,
+              ManaType.Red,
+              ManaType.Green,
+              ManaType.Colorless,
+            ],
+            ...restrictionSpread,
+          },
+        ],
+        unparsed: [],
+      };
+    }
   }
 
   const sorceryOnly = /activate\s+only\s+as\s+a\s+sorcery/i.test(effectStr);

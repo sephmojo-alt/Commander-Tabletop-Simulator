@@ -732,12 +732,89 @@ export interface ActivatedAbility extends BaseAbility {
   readonly maxActivationsPerTurn?: number;
 }
 
+export interface ManaSpendRestriction {
+  /** Human-readable restriction label (e.g. "Can't cast nonartifact spells", "Creature spells only"). */
+  readonly label: string;
+  /** Whether this mana may be spent to cast spells (default true). */
+  readonly allowSpells?: boolean;
+  /** Whether this mana may be spent to activate abilities (default true unless "only to cast ..."). */
+  readonly allowAbilities?: boolean;
+  /** Whether this mana may be spent on non-cast/non-activation costs such as Ward, taxes, or trigger payments. */
+  readonly allowOtherCosts?: boolean;
+  /** If true, this mana cannot pay generic mana costs (e.g. Jegantha, the Wellspring). */
+  readonly cantPayGeneric?: boolean;
+  /** If set, spells cast with this mana must have at least one of these CardTypes. */
+  readonly allowedSpellCardTypes?: readonly CardType[];
+  /** If set, spells cast with this mana must have at least one of these Supertypes (e.g. Legendary). */
+  readonly allowedSpellSupertypes?: readonly Supertype[];
+  /** If set, spells cast with this mana must have at least one of these Subtypes (e.g. Eldrazi, Dragon). */
+  readonly allowedSpellSubtypes?: readonly string[];
+  /** If true, spell must be multicolored (2+ colors). */
+  readonly requireMulticoloredSpell?: boolean;
+  /** If true, spell must be colorless (0 colors). */
+  readonly requireColorlessSpell?: boolean;
+  /** If true, spell must be historic (Artifact, Legendary, or Saga). */
+  readonly requireHistoricSpell?: boolean;
+  /** If true, spell must be the player's commander (e.g. Jeweled Lotus). */
+  readonly requireCommanderSpell?: boolean;
+  /**
+   * Negative spell filter (CR 106.6, e.g. Powerstone: "This mana can't be spent to cast a nonartifact spell").
+   * Forbids casting a spell that lacks this CardType while keeping abilities & other costs allowed.
+   */
+  readonly forbidSpellWithoutCardType?: CardType;
+  /** When `allowAbilities` is true, optional card-type filter on the ability source (e.g. "of artifacts"). */
+  readonly allowedAbilitySourceCardTypes?: readonly CardType[];
+  /** When `allowAbilities` is true, optional subtype filter on the ability source (e.g. "of Eldrazi"). */
+  readonly allowedAbilitySourceSubtypes?: readonly string[];
+  /** When `allowAbilities` is true, require colorless ability source (e.g. Eldrazi Temple). */
+  readonly requireColorlessAbilitySource?: boolean;
+  /** Rider granted to spells paid with this mana (e.g. Cavern of Souls / Delighted Halfling). */
+  readonly cantBeCountered?: boolean;
+}
+
+export interface RestrictedManaUnit {
+  readonly type: ManaType;
+  readonly sourceName: string;
+  readonly restriction: ManaSpendRestriction;
+}
+
+export type ManaSpendContext =
+  | {
+      readonly kind: 'CAST_SPELL';
+      readonly cardTypes: readonly CardType[];
+      readonly supertypes: readonly Supertype[];
+      readonly subtypes: readonly string[];
+      readonly colors: readonly Color[];
+      readonly isCommander: boolean;
+    }
+  | {
+      readonly kind: 'ACTIVATE_ABILITY';
+      readonly sourceCardTypes: readonly CardType[];
+      readonly sourceSubtypes: readonly string[];
+      readonly sourceColors: readonly Color[];
+    }
+  | {
+      readonly kind: 'COST_PAYMENT';
+    };
+
 export interface ManaAbility extends BaseAbility {
   readonly kind: AbilityKind.Mana;
   readonly costs: readonly CostComponent[];
   readonly produces: Partial<Record<ManaType, number>>;
   /** Mana abilities do not use the stack (Rule 605.3). */
   readonly canProduceAnyColor?: boolean;
+  /** Number of mana produced when choosing a color (e.g. 3 for Black Lotus / Gilded Lotus). Defaults to 1. */
+  readonly anyColorAmount?: number;
+  /**
+   * Explicit allowed mana types when the ability requires a choice.
+   * When `canProduceAnyColor` is true and this is omitted, defaults strictly to W/U/B/R/G (CR 106.1a/b: colorless is NOT a color).
+   * Colorless (C) is only valid when explicitly included here (e.g., "mana of any type" or "Add {C} or {W}").
+   */
+  readonly allowedManaTypes?: readonly ManaType[];
+  /** Restricts any-color choices to the controller's commander color identity (CR 106.7, e.g. Command Tower / Arcane Signet). */
+  readonly restrictToCommanderIdentity?: boolean;
+  /** CR 106.6: Spending restriction parsed from Oracle text (e.g. Powerstone, Mishra's Workshop, Jeweled Lotus). */
+  readonly manaRestriction?: ManaSpendRestriction;
 }
 
 export interface TriggeredAbility extends BaseAbility {
@@ -970,6 +1047,8 @@ export interface StackItem {
   readonly paidCost?: CalculatedCost;
   readonly wasKicked?: boolean;
   readonly readAheadChapter?: number;
+  /** True when spell cannot be countered due to restricted mana rider (e.g. Cavern of Souls / Delighted Halfling). */
+  readonly cantBeCountered?: boolean;
   readonly isCopy: boolean;
   readonly castFromZone?: Zone;
   readonly interveningIf?: InterveningIfCondition;
@@ -1219,6 +1298,8 @@ export interface PlayerState {
   readonly commanderCastsFromCommandZone: Readonly<Record<CardInstanceKey, number>>;
   readonly commanderKeys: readonly CardInstanceKey[];
   readonly manaPool: ManaPool;
+  /** CR 106.6: Floating mana units carrying spending restrictions (empties alongside manaPool). */
+  readonly restrictedMana?: readonly RestrictedManaUnit[];
   readonly landsPlayedThisTurn: number;
   readonly maxLandsPerTurn: number;
   /** Null means no maximum hand size. */

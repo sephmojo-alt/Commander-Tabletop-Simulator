@@ -11,12 +11,14 @@ import {
   AbilityKind,
   ActionType,
   CardType,
+  Color,
   CostComponentKind,
   CostModifierKind,
   EngineErrorCode,
   EventType,
   Keyword,
   ManaType,
+  Supertype,
   Zone,
   type Action,
   type AlternativeCost,
@@ -31,8 +33,70 @@ import {
   type ManaAbility,
   type ManaCost,
   type ManaPool,
+  type ManaSpendContext,
+  type ManaSpendRestriction,
   type PlayerId,
+  type RestrictedManaUnit,
 } from './types';
+import { moveObjectToZone } from './zones';
+
+/** CR 106.1a: The five colors of mana. Colorless (C) is explicitly NOT a color (CR 106.1b). */
+export const FIVE_MANA_COLORS: readonly ManaType[] = [
+  ManaType.White,
+  ManaType.Blue,
+  ManaType.Black,
+  ManaType.Red,
+  ManaType.Green,
+];
+
+const COLOR_TO_MANA_TYPE: Readonly<Record<Color, ManaType>> = {
+  [Color.White]: ManaType.White,
+  [Color.Blue]: ManaType.Blue,
+  [Color.Black]: ManaType.Black,
+  [Color.Red]: ManaType.Red,
+  [Color.Green]: ManaType.Green,
+};
+
+/**
+ * Returns the legal mana choices for a choice/any-color mana ability,
+ * or `null` if the ability produces fixed mana with no choice required.
+ * Enforces CR 106.1a/b: "mana of any color" ONLY allows W/U/B/R/G (never Colorless).
+ */
+export function getAllowedManaTypesForAbility(
+  state: GameState,
+  playerId: PlayerId,
+  ability: ManaAbility,
+): readonly ManaType[] | null {
+  if (ability.restrictToCommanderIdentity) {
+    const player = state.players[playerId];
+    if (!player) return [];
+    const allowed = new Set<ManaType>();
+    for (const obj of Object.values(state.objects)) {
+      if (obj.ownerId !== playerId || !obj.isCommander) continue;
+      for (const c of obj.base.colorIdentity) {
+        const mt = COLOR_TO_MANA_TYPE[c];
+        if (mt) allowed.add(mt);
+      }
+      if (obj.backFace) {
+        for (const c of obj.backFace.colorIdentity) {
+          const mt = COLOR_TO_MANA_TYPE[c];
+          if (mt) allowed.add(mt);
+        }
+      }
+    }
+    return FIVE_MANA_COLORS.filter((mt) => allowed.has(mt));
+  }
+
+  if (ability.allowedManaTypes && ability.allowedManaTypes.length > 0) {
+    return ability.allowedManaTypes;
+  }
+
+  if (ability.canProduceAnyColor) {
+    return FIVE_MANA_COLORS;
+  }
+
+  return null;
+}
 
 export const ZERO_MANA_COST: ManaCost = {
   generic: 0,
@@ -163,7 +227,8 @@ export function emptyAllManaPools(state: GameState): {
 
   for (const playerId of state.turnOrder) {
     const player = current.players[playerId];
-    if (!player || !isPoolNonEmpty(player.manaPool)) {
+    const hasRestricted = (player?.restrictedMana?.length ?? 0) > 0;
+    if (!player || (!isPoolNonEmpty(player.manaPool) && !hasRestricted)) {
       continue;
     }
     current = {
@@ -173,6 +238,7 @@ export function emptyAllManaPools(state: GameState): {
         [playerId]: {
           ...player,
           manaPool: createEmptyManaPool(),
+          ...(hasRestricted ? { restrictedMana: [] } : {}),
         },
       },
     };
@@ -354,6 +420,207 @@ export function canPayManaCost(pool: ManaPool, cost: ManaCost): boolean {
   return payManaCost(pool, cost) !== null;
 }
 
+/**
+ * CR 106.6: Determines whether a single restricted mana unit is legal to spend in `context`.
+ */
+export function canRestrictedManaPayContext(
+  restriction: ManaSpendRestriction,
+  context: ManaSpendContext,
+): boolean {
+  if (context.kind === 'CAST_SPELL') {
+    if (restriction.allowSpells === false) return false;
+    if (
+      restriction.forbidSpellWithoutCardType !== undefined &&
+      !context.cardTypes.includes(restriction.forbidSpellWithoutCardType)
+    ) {
+      return false;
+    }
+    if (restriction.requireCommanderSpell && !context.isCommander) return false;
+    if (restriction.requireMulticoloredSpell && context.colors.length < 2) return false;
+    if (restriction.requireColorlessSpell && context.colors.length > 0) return false;
+    if (restriction.requireHistoricSpell) {
+      const isHistoric =
+        context.cardTypes.includes(CardType.Artifact) ||
+        context.supertypes.includes(Supertype.Legendary) ||
+        context.subtypes.some((s) => s.toLowerCase() === 'saga');
+      if (!isHistoric) return false;
+    }
+    if (
+      restriction.allowedSpellCardTypes &&
+      restriction.allowedSpellCardTypes.length > 0 &&
+      !restriction.allowedSpellCardTypes.some((t) => context.cardTypes.includes(t))
+    ) {
+      return false;
+    }
+    if (
+      restriction.allowedSpellSupertypes &&
+      restriction.allowedSpellSupertypes.length > 0 &&
+      !restriction.allowedSpellSupertypes.some((st) => context.supertypes.includes(st))
+    ) {
+      return false;
+    }
+    if (
+      restriction.allowedSpellSubtypes &&
+      restriction.allowedSpellSubtypes.length > 0 &&
+      !restriction.allowedSpellSubtypes.some((sub) =>
+        context.subtypes.some((cs) => cs.toLowerCase() === sub.toLowerCase()),
+      )
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  if (context.kind === 'ACTIVATE_ABILITY') {
+    if (restriction.allowAbilities === false) return false;
+    if (restriction.requireColorlessAbilitySource && context.sourceColors.length > 0) {
+      return false;
+    }
+    if (
+      restriction.allowedAbilitySourceCardTypes &&
+      restriction.allowedAbilitySourceCardTypes.length > 0 &&
+      !restriction.allowedAbilitySourceCardTypes.some((t) => context.sourceCardTypes.includes(t))
+    ) {
+      return false;
+    }
+    if (
+      restriction.allowedAbilitySourceSubtypes &&
+      restriction.allowedAbilitySourceSubtypes.length > 0 &&
+      !restriction.allowedAbilitySourceSubtypes.some((sub) =>
+        context.sourceSubtypes.some((cs) => cs.toLowerCase() === sub.toLowerCase()),
+      )
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  // COST_PAYMENT (triggers, Ward, taxes, etc.)
+  return restriction.allowOtherCosts !== false;
+}
+
+/**
+ * Pays `cost` using eligible `restrictedMana` (CR 106.6) FIRST, then unrestricted `pool`.
+ * Respects `cantPayGeneric` (restricted units with `cantPayGeneric: true` can only pay specific pips).
+ * Returns `null` if unpayable.
+ */
+export function payManaCostForContext(
+  pool: ManaPool,
+  restrictedMana: readonly RestrictedManaUnit[] | undefined,
+  cost: ManaCost,
+  context: ManaSpendContext,
+): {
+  readonly nextPool: ManaPool;
+  readonly nextRestrictedMana: readonly RestrictedManaUnit[];
+  readonly spentCantBeCountered: boolean;
+} | null {
+  const allRestricted = restrictedMana ?? [];
+  if (allRestricted.length === 0) {
+    const paid = payManaCost(pool, cost);
+    if (!paid) return null;
+    return { nextPool: paid, nextRestrictedMana: [], spentCantBeCountered: false };
+  }
+
+  const nextPool: Record<ManaType, number> = {
+    W: pool.W,
+    U: pool.U,
+    B: pool.B,
+    R: pool.R,
+    G: pool.G,
+    C: pool.C,
+  };
+
+  // Partition restricted units into usable vs untouched; prioritize cantPayGeneric units on specific pips
+  const untouched: RestrictedManaUnit[] = [];
+  const usable: RestrictedManaUnit[] = [];
+  for (const unit of allRestricted) {
+    if (canRestrictedManaPayContext(unit.restriction, context)) {
+      usable.push(unit);
+    } else {
+      untouched.push(unit);
+    }
+  }
+  usable.sort(
+    (a, b) => Number(Boolean(b.restriction.cantPayGeneric)) - Number(Boolean(a.restriction.cantPayGeneric)),
+  );
+
+  const consumed = new Array<boolean>(usable.length).fill(false);
+  let spentCantBeCountered = false;
+
+  // Step 1: Pay exact colored and explicit colorless pips
+  const exactPips: readonly [ManaType, number][] = [
+    [ManaType.White, cost.W],
+    [ManaType.Blue, cost.U],
+    [ManaType.Black, cost.B],
+    [ManaType.Red, cost.R],
+    [ManaType.Green, cost.G],
+    [ManaType.Colorless, cost.C],
+  ];
+
+  for (const [mt, required] of exactPips) {
+    let remaining = required;
+    for (let i = 0; i < usable.length && remaining > 0; i += 1) {
+      if (consumed[i] || usable[i]!.type !== mt) continue;
+      consumed[i] = true;
+      remaining -= 1;
+      if (usable[i]!.restriction.cantBeCountered) spentCantBeCountered = true;
+    }
+    if (remaining > 0) {
+      if (nextPool[mt] < remaining) {
+        return null;
+      }
+      nextPool[mt] -= remaining;
+    }
+  }
+
+  // Step 2: Pay generic cost using usable restricted mana (excluding cantPayGeneric) FIRST, then unrestricted pool
+  let remainingGeneric = cost.generic;
+  for (let i = 0; i < usable.length && remainingGeneric > 0; i += 1) {
+    if (consumed[i] || usable[i]!.restriction.cantPayGeneric) continue;
+    consumed[i] = true;
+    remainingGeneric -= 1;
+    if (usable[i]!.restriction.cantBeCountered) spentCantBeCountered = true;
+  }
+
+  for (const mt of GENERIC_SPEND_ORDER) {
+    if (remainingGeneric <= 0) break;
+    const take = Math.min(nextPool[mt], remainingGeneric);
+    nextPool[mt] -= take;
+    remainingGeneric -= take;
+  }
+
+  if (remainingGeneric > 0) {
+    return null;
+  }
+
+  const remainingRestricted: RestrictedManaUnit[] = [
+    ...untouched,
+    ...usable.filter((_, idx) => !consumed[idx]),
+  ];
+
+  return {
+    nextPool: {
+      W: nextPool.W,
+      U: nextPool.U,
+      B: nextPool.B,
+      R: nextPool.R,
+      G: nextPool.G,
+      C: nextPool.C,
+    },
+    nextRestrictedMana: remainingRestricted,
+    spentCantBeCountered,
+  };
+}
+
+export function canPayManaCostForContext(
+  pool: ManaPool,
+  restrictedMana: readonly RestrictedManaUnit[] | undefined,
+  cost: ManaCost,
+  context: ManaSpendContext,
+): boolean {
+  return payManaCostForContext(pool, restrictedMana, cost, context) !== null;
+}
+
 export function activateManaAbility(
   state: GameState,
   action: Extract<Action, { type: ActionType.ActivateManaAbility }>,
@@ -410,28 +677,82 @@ export function activateManaAbility(
   }
 
   let updatedPool = player.manaPool;
+  let updatedRestricted: readonly RestrictedManaUnit[] = player.restrictedMana ?? [];
   let updatedLife = player.life;
+  let requiresSacSelf = false;
+  const activationSpendCtx: ManaSpendContext = {
+    kind: 'ACTIVATE_ABILITY',
+    sourceCardTypes: effective.cardTypes,
+    sourceSubtypes: effective.subtypes,
+    sourceColors: effective.colors,
+  };
 
   for (const cost of ability.costs) {
     if (cost.kind === CostComponentKind.Mana && cost.mana) {
-      const paid = payManaCost(updatedPool, cost.mana);
+      const paid = payManaCostForContext(updatedPool, updatedRestricted, cost.mana, activationSpendCtx);
       if (!paid) {
         return errorResult(state, EngineErrorCode.InsufficientMana, 'Insufficient mana for ability');
       }
-      updatedPool = paid;
+      updatedPool = paid.nextPool;
+      updatedRestricted = paid.nextRestrictedMana;
     } else if (cost.kind === CostComponentKind.PayLife && cost.amount !== undefined) {
       if (updatedLife < cost.amount) {
         return errorResult(state, EngineErrorCode.InvalidAction, 'Insufficient life for ability');
       }
       updatedLife -= cost.amount;
+    } else if (cost.kind === CostComponentKind.Sacrifice && cost.selfOnly) {
+      requiresSacSelf = true;
     }
   }
 
-  const producedMana: Partial<Record<ManaType, number>> = ability.canProduceAnyColor
-    ? { [action.chosenManaType ?? ManaType.Colorless]: 1 }
-    : ability.produces;
+  // CR 106.1a / 106.1b / 605.3: Any-color / choice mana abilities MUST specify a legal color choice
+  // and NEVER default to or allow Colorless unless explicitly permitted (e.g. "mana of any type" / "{C}").
+  const allowedManaTypes = getAllowedManaTypesForAbility(state, action.playerId, ability);
+  let producedMana: Partial<Record<ManaType, number>>;
+  if (allowedManaTypes !== null) {
+    if (allowedManaTypes.length === 0) {
+      return errorResult(
+        state,
+        EngineErrorCode.InvalidAction,
+        `"${effective.name}" cannot produce mana (no allowed colors in color identity)`,
+      );
+    }
+    if (action.chosenManaType === undefined) {
+      return errorResult(
+        state,
+        EngineErrorCode.InvalidAction,
+        `Must choose a mana color (${allowedManaTypes.join(', ')}) when activating "${effective.name}"`,
+      );
+    }
+    if (!allowedManaTypes.includes(action.chosenManaType)) {
+      return errorResult(
+        state,
+        EngineErrorCode.InvalidAction,
+        `Illegal mana choice "${action.chosenManaType}" for "${effective.name}"; legal choices are ${allowedManaTypes.join(', ')} (CR 106.1a/b: colorless is not a color)`,
+      );
+    }
+    producedMana = { [action.chosenManaType]: ability.anyColorAmount ?? 1 };
+  } else {
+    producedMana = ability.produces;
+  }
 
-  updatedPool = addManaToPool(updatedPool, producedMana);
+  // CR 106.6: Deposit restricted mana into `player.restrictedMana` so it can never bypass spend restrictions
+  if (ability.manaRestriction) {
+    const addedUnits: RestrictedManaUnit[] = [];
+    for (const [mtKey, qty] of Object.entries(producedMana)) {
+      const count = qty ?? 0;
+      for (let i = 0; i < count; i += 1) {
+        addedUnits.push({
+          type: mtKey as ManaType,
+          sourceName: effective.name,
+          restriction: ability.manaRestriction,
+        });
+      }
+    }
+    updatedRestricted = [...updatedRestricted, ...addedUnits];
+  } else {
+    updatedPool = addManaToPool(updatedPool, producedMana);
+  }
 
   let current: GameState = {
     ...state,
@@ -450,6 +771,9 @@ export function activateManaAbility(
         ...player,
         life: updatedLife,
         manaPool: updatedPool,
+        ...(updatedRestricted.length > 0 || player.restrictedMana !== undefined
+          ? { restrictedMana: updatedRestricted }
+          : {}),
       },
     },
   };
@@ -466,11 +790,21 @@ export function activateManaAbility(
     emitted.push(tappedEvt.event);
   }
 
+  if (requiresSacSelf && current.objects[obj.id]) {
+    const sacrificed = moveObjectToZone(current, obj.id, Zone.Graveyard, { position: 'TOP' });
+    current = sacrificed.nextState;
+    emitted.push(...sacrificed.events);
+  }
+
   const activatedEvt = appendEvent(current, {
     type: EventType.ManaAbilityActivated,
     playerId: action.playerId,
     sourceId: obj.id,
-    details: { abilityId: ability.id },
+    details: {
+      abilityId: ability.id,
+      sourceName: effective.name,
+      ...(action.chosenManaType !== undefined ? { chosenManaType: action.chosenManaType } : {}),
+    },
   });
   current = activatedEvt.nextState;
   emitted.push(activatedEvt.event);
@@ -479,7 +813,13 @@ export function activateManaAbility(
     type: EventType.ManaAdded,
     playerId: action.playerId,
     sourceId: obj.id,
-    details: { mana: producedMana },
+    details: {
+      mana: producedMana,
+      sourceName: effective.name,
+      oracleText: effective.oracleText,
+      abilityText: ability.text,
+      ...(ability.manaRestriction !== undefined ? { restriction: ability.manaRestriction } : {}),
+    },
   });
   current = manaEvt.nextState;
   emitted.push(manaEvt.event);

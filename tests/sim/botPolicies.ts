@@ -46,7 +46,7 @@ export function getBotActionKey(action: Action): string {
     case ActionType.ActivateAbility:
       return `ACTIVATE_ABILITY:${action.playerId}:${action.sourceId}:${action.abilityId}:${(action.targets ?? []).map((t) => t.id).join(',')}`;
     case ActionType.ActivateManaAbility:
-      return `ACTIVATE_MANA:${action.playerId}:${action.sourceId}:${action.abilityId}`;
+      return `ACTIVATE_MANA:${action.playerId}:${action.sourceId}:${action.abilityId}:${action.chosenManaType ?? ''}`;
     case ActionType.PlayLand:
       return `PLAY_LAND:${action.playerId}:${action.objectId}`;
     case ActionType.PassPriority:
@@ -233,7 +233,20 @@ function scoreHeuristicAction(state: GameState, playerId: PlayerId, item: LegalA
   }
 
   if (category === 'MANA') {
-    return hasAffordableOrPlayableSpellSoon(state, playerId) ? 700 : 5;
+    if (!hasAffordableOrPlayableSpellSoon(state, playerId)) return 5;
+    if (action.type === ActionType.ActivateManaAbility && action.chosenManaType) {
+      const player = state.players[playerId];
+      if (player) {
+        const chosen = action.chosenManaType;
+        const neededByHand = player.hand.some((cid) => {
+          const obj = state.objects[cid];
+          const mc = obj ? getActiveCardCharacteristics(obj).manaCost : null;
+          return mc !== null && mc[chosen] > player.manaPool[chosen];
+        });
+        if (neededByHand) return 715;
+      }
+    }
+    return 700;
   }
 
   if (category === 'COMBAT') {
