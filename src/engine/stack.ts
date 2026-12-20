@@ -1258,17 +1258,21 @@ export function executeEffectPrimitive(
       const tsAlloc = allocateTimestamp(current);
       current = tsAlloc.nextState;
 
+      const effectTemplate = (effect as unknown as { effectTemplate?: Partial<ContinuousEffect> & { filter?: Record<string, unknown> } }).effectTemplate ?? {};
+      const baseFilter = effectTemplate.filter ?? {};
+      const baseObjectIds = Array.isArray(baseFilter.objectIds) ? baseFilter.objectIds : undefined;
       const boundTargetId =
         context.targets[0]?.kind === 'OBJECT' ? context.targets[0].id : undefined;
-      const resolvedFilter =
-        effect.effectTemplate.filter.objectIds !== undefined &&
-        effect.effectTemplate.filter.objectIds.length === 0 &&
+      const resolvedFilter = (
+        baseObjectIds !== undefined &&
+        baseObjectIds.length === 0 &&
         boundTargetId !== undefined
-          ? { ...effect.effectTemplate.filter, objectIds: [boundTargetId] }
-          : effect.effectTemplate.filter;
+          ? { ...baseFilter, objectIds: [boundTargetId] }
+          : baseFilter
+      ) as ContinuousEffect['filter'];
 
       const newEffect: ContinuousEffect = {
-        ...effect.effectTemplate,
+        ...(effectTemplate as Omit<ContinuousEffect, 'id' | 'sourceId' | 'controllerId' | 'timestamp' | 'filter'>),
         filter: resolvedFilter,
         id: effAlloc.id,
         sourceId: context.sourceId,
