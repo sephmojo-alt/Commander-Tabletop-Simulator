@@ -1481,12 +1481,16 @@ export function evaluateStep(
           String(entry.payload.abilityId ?? '').startsWith('delayed_') &&
           /\breturn\s+that\s+card\s+to\s+the\s+battlefield\b/i.test(oracleText) &&
           state.exile.length === 0;
+        const isFizzledOrCounteredNoOp =
+          !isHandActivated &&
+          Boolean(entry.stateDiff?.eventTypes?.some((t) => /COUNTER|FIZZLE|EXILE_FROM_STACK/i.test(String(t))));
         const isOptionalOrLookOnly =
           /\byou may\b/i.test(oracleText) ||
           /\blook at the top\b/i.test(oracleText) ||
           chosenZeroUpToTargets ||
           targetAlreadyInDesiredTapState ||
           isDelayedReturnMissingExile ||
+          isFizzledOrCounteredNoOp ||
           entry.payload.optional === true;
         if (isZeroDelta(deltaSummary) && !isOptionalOrLookOnly) {
           oracle.violations.push({
