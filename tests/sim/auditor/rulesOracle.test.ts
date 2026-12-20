@@ -283,4 +283,127 @@ describe('Independent Board-State Rules Oracle (rulesOracle.ts)', () => {
     expect(res.violations.some((v) => v.cardNameOrRule.includes('Missing Cast Target'))).toBe(true);
     expect(res.violations.some((v) => v.cardNameOrRule.includes('Missing Card Draw'))).toBe(true);
   });
+
+  it('enforces CR 117.3 / 608.1 priority pass before a targeted spell/ability resolves', () => {
+    const base = makeBaseState();
+    const bolt = createCardObject({
+      id: 'bolt_3',
+      cardInstanceKey: 'bolt_3',
+      cardDefId: 'bolt',
+      ownerId: 'p1',
+      zone: Zone.Stack,
+      base: makeCard('Lightning Bolt', {
+        cardTypes: [CardType.Instant],
+        oracleText: 'Lightning Bolt deals 3 damage to any target.',
+        power: null,
+        toughness: null,
+      }),
+      timestamp: 10,
+    });
+    const state: GameState = {
+      ...base,
+      objects: { ...base.objects, bolt_3: bolt },
+    };
+
+    // Case 1: Targeted spell resolves without p2 ever receiving/passing priority -> VIOLATION!
+    const badLedger = createAuditLedger();
+    badLedger.recordEvents(state, [
+      {
+        id: 'e1',
+        type: EventType.StackItemPushed,
+        playerId: 'p1',
+        sourceId: 'bolt_3',
+        stackItemId: 'stk_bad',
+        turnNumber: 1,
+        step: TurnStep.Main1,
+        timestamp: 11,
+        details: { sourceName: 'Lightning Bolt', targetIds: ['p2'], targetKinds: ['PLAYER'] },
+      },
+      {
+        id: 'e2',
+        type: EventType.PriorityPassed,
+        playerId: 'p1',
+        turnNumber: 1,
+        step: TurnStep.Main1,
+        timestamp: 12,
+      },
+      {
+        id: 'e3',
+        type: EventType.StackItemResolved,
+        playerId: 'p1',
+        sourceId: 'bolt_3',
+        stackItemId: 'stk_bad',
+        turnNumber: 1,
+        step: TurnStep.Main1,
+        timestamp: 13,
+        details: { sourceName: 'Lightning Bolt' },
+      },
+    ]);
+    const badRes = auditWithRulesOracle(badLedger, 6);
+    expect(
+      badRes.violations.some(
+        (v) =>
+          v.category === 'priority' &&
+          v.cardNameOrRule.includes('CR 117.3 / 608.1') &&
+          v.summary.includes('p2'),
+      ),
+    ).toBe(true);
+
+    // Case 2: Both p1 and p2 pass priority after targeted push -> ZERO CR 117.3/608.1 priority violations!
+    const goodLedger = createAuditLedger();
+    goodLedger.recordEvents(state, [
+      {
+        id: 'e1',
+        type: EventType.StackItemPushed,
+        playerId: 'p1',
+        sourceId: 'bolt_3',
+        stackItemId: 'stk_good',
+        turnNumber: 1,
+        step: TurnStep.Main1,
+        timestamp: 11,
+        details: { sourceName: 'Lightning Bolt', targetIds: ['p2'], targetKinds: ['PLAYER'] },
+      },
+      {
+        id: 'e2',
+        type: EventType.PriorityPassed,
+        playerId: 'p1',
+        turnNumber: 1,
+        step: TurnStep.Main1,
+        timestamp: 12,
+      },
+      {
+        id: 'e3',
+        type: EventType.PriorityPassed,
+        playerId: 'p2',
+        turnNumber: 1,
+        step: TurnStep.Main1,
+        timestamp: 13,
+      },
+      {
+        id: 'e4',
+        type: EventType.DamageDealt,
+        sourceId: 'bolt_3',
+        playerId: 'p2',
+        amount: 3,
+        turnNumber: 1,
+        step: TurnStep.Main1,
+        timestamp: 14,
+      },
+      {
+        id: 'e5',
+        type: EventType.StackItemResolved,
+        playerId: 'p1',
+        sourceId: 'bolt_3',
+        stackItemId: 'stk_good',
+        turnNumber: 1,
+        step: TurnStep.Main1,
+        timestamp: 15,
+        details: { sourceName: 'Lightning Bolt' },
+      },
+    ]);
+    const goodRes = auditWithRulesOracle(goodLedger, 7);
+    expect(
+      goodRes.violations.some((v) => v.cardNameOrRule.includes('CR 117.3 / 608.1')),
+    ).toBe(false);
+  });
 });

@@ -70,6 +70,8 @@ export interface RulesOracleState {
   eventsAudited: number;
   clausesEvaluated: number;
   passedPriorityInStep: Set<PlayerId>;
+  passedPriorityForStackItem: Set<PlayerId>;
+  pushedTargetedStackItems: Map<string, { readonly sourceName: string; readonly targetIds: readonly string[] }>;
   triggerWatcher: OracleWatcherState;
   violations: RulesOracleViolation[];
 }
@@ -122,6 +124,8 @@ export function createRulesOracleState(): RulesOracleState {
     eventsAudited: 0,
     clausesEvaluated: 0,
     passedPriorityInStep: new Set<PlayerId>(),
+    passedPriorityForStackItem: new Set<PlayerId>(),
+    pushedTargetedStackItems: new Map(),
     triggerWatcher: createOracleWatcherState(),
     violations: [],
   };
@@ -200,9 +204,72 @@ export function evaluateStep(
 
   if (!state) return;
 
-  // Track PriorityPassed in current step
+  // Track PriorityPassed in current step & for current top-of-stack item (CR 117.3 / 608.1)
   if (entry.kind === 'EVENT' && entry.event?.type === EventType.PriorityPassed && entry.event.playerId) {
     oracle.passedPriorityInStep.add(entry.event.playerId);
+    oracle.passedPriorityForStackItem.add(entry.event.playerId);
+  }
+
+  // 2a. Targeted Stack Item Priority Gate (CR 117.3 / 608.1):
+  // When any spell, activated ability, or triggered/reflexive ability targets something and goes on
+  // the stack, every active player must receive and pass priority before it resolves.
+  if (entry.kind === 'STACK_PUSH') {
+    oracle.passedPriorityForStackItem.clear();
+    const stkId =
+      entry.targetSelection?.stackItemId ??
+      entry.event?.stackItemId ??
+      (typeof entry.payload.stackItemId === 'string' ? entry.payload.stackItemId : undefined);
+    const rawTargetIds =
+      entry.targetSelection?.targetIds ??
+      (Array.isArray(entry.event?.details?.targetIds)
+        ? (entry.event.details.targetIds as string[])
+        : Array.isArray(entry.payload.targetIds)
+          ? (entry.payload.targetIds as string[])
+          : []);
+    if (stkId && rawTargetIds.length > 0) {
+      const srcName =
+        entry.targetSelection?.sourceName ??
+        (typeof entry.event?.details?.sourceName === 'string'
+          ? entry.event.details.sourceName
+          : typeof entry.payload.sourceName === 'string'
+            ? entry.payload.sourceName
+            : entry.event?.sourceId && state.objects[entry.event.sourceId]
+              ? state.objects[entry.event.sourceId]!.base.name
+              : stkId);
+      oracle.pushedTargetedStackItems.set(stkId, {
+        sourceName: srcName,
+        targetIds: [...rawTargetIds],
+      });
+    }
+  } else if (entry.kind === 'STACK_RESOLVE') {
+    const stkId =
+      entry.targetSelection?.stackItemId ??
+      entry.event?.stackItemId ??
+      (typeof entry.payload.stackItemId === 'string' ? entry.payload.stackItemId : undefined);
+    const pushedInfo = stkId ? oracle.pushedTargetedStackItems.get(stkId) : undefined;
+    if (stkId && pushedInfo) {
+      const missingPlayers = state.turnOrder.filter((pid) => {
+        const p = state.players[pid];
+        return p && !p.hasLost && !oracle.passedPriorityForStackItem.has(pid);
+      });
+      if (missingPlayers.length > 0) {
+        oracle.violations.push({
+          category: 'priority',
+          checkName: 'apnap',
+          cardNameOrRule: `CR 117.3 / 608.1 (Priority Before Targeted Resolution :: ${pushedInfo.sourceName})`,
+          oracleClause: `Targeted stack item (${pushedInfo.sourceName} -> ${pushedInfo.targetIds.join(', ')})`,
+          summary: `Targeted item "${pushedInfo.sourceName}" resolved before priority was passed by: ${missingPlayers.join(', ')}`,
+          seed,
+          seq: entry.seq,
+          turn: entry.turn,
+          step: entry.step,
+          expected: `PriorityPassed by all active players (${state.turnOrder.join(', ')}) before resolution`,
+          actual: `missing PriorityPassed from ${missingPlayers.join(', ')}`,
+        });
+      }
+      oracle.pushedTargetedStackItems.delete(stkId);
+    }
+    oracle.passedPriorityForStackItem.clear();
   }
 
   // 2. Priority & Turn Structure (CR 500.2 / 117.3):
