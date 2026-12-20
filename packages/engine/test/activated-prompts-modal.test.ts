@@ -533,10 +533,23 @@ describe('Upgrade 1: Activated Abilities, Planeswalkers, Fetchlands, Modal Spell
     const clueId = state.players[0].zones.battlefield.find(id => state.cards[id].name === 'Clue')!;
     const foodId = state.players[0].zones.battlefield.find(id => state.cards[id].name === 'Food')!;
 
-    // Treasure -> +1 mana immediately (mana ability!)
+    // Treasure -> opens CHOOSE_MANA_COLOR prompt (strictly W/U/B/R/G, NEVER Colorless!), then sacrifices & adds chosen color
     const tAb = getActivatableAbilities(state, 0, treasureId).find(a => a.ability.kind === 'SAC_MANA')!;
     state = apply(state, { type: 'ACTIVATE_ABILITY', seatIdx: 0, cardId: treasureId, abilityIdx: tAb.ability.actIdx }).state;
-    expect(state.players[0].manaPool.C).toBe(1);
+    const manaPrompt = state.prompts.find(p => p.kind === 'CHOOSE_MANA_COLOR');
+    expect(manaPrompt).toBeDefined();
+    expect(manaPrompt && manaPrompt.kind === 'CHOOSE_MANA_COLOR' ? manaPrompt.allowedColors : []).toEqual(['W', 'U', 'B', 'R', 'G']);
+    expect(state.players[0].zones.battlefield.includes(treasureId)).toBe(true); // Not sacrificed until color chosen!
+
+    // Attempting to choose Colorless ('C') for Treasure is REJECTED (CR 106.1a/b)
+    const badColorlessRes = apply(state, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: manaPrompt!.id, choice: 'C' });
+    expect(badColorlessRes.warnings.length).toBeGreaterThan(0);
+    expect(badColorlessRes.state.players[0].manaPool.C).toBe(0);
+
+    // Choosing Red ('R') sacrifices Treasure and adds {R}
+    state = apply(state, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: manaPrompt!.id, choice: 'R' }).state;
+    expect(state.players[0].manaPool.R).toBe(1);
+    expect(state.players[0].manaPool.C).toBe(0);
     expect(state.players[0].zones.battlefield.includes(treasureId)).toBe(false);
 
     // Clue -> pays {2}, sacs, resolves to draw 1 card
@@ -550,6 +563,106 @@ describe('Upgrade 1: Activated Abilities, Planeswalkers, Fetchlands, Modal Spell
     state = apply(state, { type: 'ACTIVATE_ABILITY', seatIdx: 0, cardId: foodId, abilityIdx: fAb.ability.actIdx, autoTap: true }).state;
     state = apply(state, { type: 'RESOLVE_TOP_STACK', seatIdx: 0 }).state;
     expect(state.players[0].life).toBe(43);
+  });
+
+  it('Gold token, Birds of Paradise, Black Lotus, and dual lands require mana color choice, forbid Colorless unless printed, and support Cancel', () => {
+    let state = createInitialGameState({
+      format: 'MODERN',
+      players: [{ name: 'Alice' }, { name: 'Bob' }],
+      seed: 609
+    });
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'battlefield',
+      card: makeCard({ name: 'Gold', typeLine: 'Token Artifact — Gold', isToken: true })
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'battlefield',
+      card: makeCard({
+        name: 'Birds of Paradise',
+        typeLine: 'Creature — Bird',
+        oracleText: 'Flying\n{T}: Add one mana of any color.'
+      })
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'battlefield',
+      card: makeCard({
+        name: 'Black Lotus',
+        typeLine: 'Artifact',
+        oracleText: '{T}, Sacrifice Black Lotus: Add three mana of any one color.'
+      })
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD',
+      seatIdx: 0,
+      targetSeat: 0,
+      zone: 'battlefield',
+      card: makeCard({
+        name: 'Sol Ring',
+        typeLine: 'Artifact',
+        oracleText: '{T}: Add {C}{C}.'
+      })
+    }).state;
+
+    const goldId = state.players[0].zones.battlefield.find(id => state.cards[id].name === 'Gold')!;
+    const birdsId = state.players[0].zones.battlefield.find(id => state.cards[id].name === 'Birds of Paradise')!;
+    const lotusId = state.players[0].zones.battlefield.find(id => state.cards[id].name === 'Black Lotus')!;
+    const solId = state.players[0].zones.battlefield.find(id => state.cards[id].name === 'Sol Ring')!;
+
+    // 1. Gold token works even while tapped (CR 111.10b: no {T} cost), requires W/U/B/R/G choice, rejects 'C'
+    state = apply(state, { type: 'TAP_CARD', seatIdx: 0, cardId: goldId, tapped: true }).state;
+    const goldAb = getActivatableAbilities(state, 0, goldId).find(a => a.ability.kind === 'SAC_MANA')!;
+    expect(goldAb.canActivate).toBe(true);
+    const badDirectGold = apply(state, { type: 'ACTIVATE_ABILITY', seatIdx: 0, cardId: goldId, abilityIdx: goldAb.ability.actIdx, manaType: 'C' });
+    expect(badDirectGold.warnings.length).toBeGreaterThan(0);
+    expect(badDirectGold.state.players[0].zones.battlefield.includes(goldId)).toBe(true);
+
+    state = apply(state, { type: 'ACTIVATE_ABILITY', seatIdx: 0, cardId: goldId, abilityIdx: goldAb.ability.actIdx }).state;
+    const goldPrompt = state.prompts.find(p => p.kind === 'CHOOSE_MANA_COLOR')!;
+    expect(goldPrompt.kind === 'CHOOSE_MANA_COLOR' ? goldPrompt.allowedColors : []).toEqual(['W', 'U', 'B', 'R', 'G']);
+    // Cancel leaves Gold untouched on battlefield
+    state = apply(state, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: goldPrompt.id, choice: 'CANCEL' }).state;
+    expect(state.players[0].zones.battlefield.includes(goldId)).toBe(true);
+    // Re-activate and pick Blue ('U')
+    state = apply(state, { type: 'ACTIVATE_ABILITY', seatIdx: 0, cardId: goldId, abilityIdx: goldAb.ability.actIdx }).state;
+    const goldPrompt2 = state.prompts.find(p => p.kind === 'CHOOSE_MANA_COLOR')!;
+    state = apply(state, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: goldPrompt2.id, choice: 'U' }).state;
+    expect(state.players[0].manaPool.U).toBe(1);
+    expect(state.players[0].manaPool.C).toBe(0);
+    expect(state.players[0].zones.battlefield.includes(goldId)).toBe(false);
+
+    // 2. Birds of Paradise opens CHOOSE_MANA_COLOR (no 'C'), rejects direct 'C', adds chosen 'G'
+    const badBirds = apply(state, { type: 'ACTIVATE_MANA_ABILITY', seatIdx: 0, cardId: birdsId, manaType: 'C' });
+    expect(badBirds.warnings.length).toBeGreaterThan(0);
+    expect(badBirds.state.cards[birdsId].tapped).toBe(false);
+    state = apply(state, { type: 'ACTIVATE_MANA_ABILITY', seatIdx: 0, cardId: birdsId }).state;
+    const birdsPrompt = state.prompts.find(p => p.kind === 'CHOOSE_MANA_COLOR')!;
+    expect(birdsPrompt.kind === 'CHOOSE_MANA_COLOR' ? birdsPrompt.allowedColors : []).toEqual(['W', 'U', 'B', 'R', 'G']);
+    state = apply(state, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: birdsPrompt.id, choice: 'G' }).state;
+    expect(state.cards[birdsId].tapped).toBe(true);
+    expect(state.players[0].manaPool.G).toBe(1);
+
+    // 3. Black Lotus prompts for 3 mana of any one color (never 'C') -> adds 3 Black
+    state = apply(state, { type: 'ACTIVATE_MANA_ABILITY', seatIdx: 0, cardId: lotusId }).state;
+    const lotusPrompt = state.prompts.find(p => p.kind === 'CHOOSE_MANA_COLOR')!;
+    expect(lotusPrompt.kind === 'CHOOSE_MANA_COLOR' ? lotusPrompt.amount : 0).toBe(3);
+    expect(lotusPrompt.kind === 'CHOOSE_MANA_COLOR' ? lotusPrompt.allowedColors : []).toEqual(['W', 'U', 'B', 'R', 'G']);
+    state = apply(state, { type: 'RESOLVE_PROMPT', seatIdx: 0, promptId: lotusPrompt.id, choice: 'B' }).state;
+    expect(state.players[0].manaPool.B).toBe(3);
+    expect(state.players[0].zones.battlefield.includes(lotusId)).toBe(false);
+
+    // 4. Sol Ring explicitly prints "{T}: Add {C}{C}." -> STILL adds {C}{C} immediately with no prompt!
+    state = apply(state, { type: 'ACTIVATE_MANA_ABILITY', seatIdx: 0, cardId: solId }).state;
+    expect(state.prompts.length).toBe(0);
+    expect(state.players[0].manaPool.C).toBe(2);
   });
 
   it('Jace +2 (Fateseal) looks at opponent top card securely, and Faithless Looting enforces Draw 2 + Discard 2', () => {

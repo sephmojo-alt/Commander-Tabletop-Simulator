@@ -37,7 +37,19 @@ function getPotentialManaPool(state: GameState, seatIdx: number): { pool: ManaPo
     }
 
     const dsl = compileCardDSL(card);
-    const manaAb = dsl.activatedAbilities.find(a => a.isManaAbility && a.producesMana?.length);
+    const manaAbs = dsl.activatedAbilities.filter(a => a.isManaAbility && !a.sacSelf);
+    const anyAb = manaAbs.find(a => a.anyColor || a.producesCommanderIdentity || a.allowedManaTypes?.length);
+    if (anyAb) {
+      const cols: import('../types/index.js').ManaType[] = anyAb.allowedManaTypes?.length
+        ? anyAb.allowedManaTypes
+        : ['W', 'U', 'B', 'R', 'G'];
+      const amt = anyAb.manaAmount || 1;
+      // Count 1 (or amt) generic/colored contribution using the first legal color (never 'C' unless explicitly allowed)
+      for (let k = 0; k < amt; k++) pool[cols[0]] += 1;
+      untappedSources.push({ cardId: cid, produces: cols });
+      continue;
+    }
+    const manaAb = manaAbs.find(a => a.producesMana?.length);
     if (manaAb && manaAb.producesMana) {
       for (const m of manaAb.producesMana) pool[m] += 1;
       untappedSources.push({ cardId: cid, produces: manaAb.producesMana });
@@ -82,6 +94,7 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
     (p.kind === 'COMMANDER_ZONE_CHOICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'SHOCKLAND_CHOICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'READ_AHEAD_CHOICE' && p.seatIdx === seatIdx) ||
+    (p.kind === 'CHOOSE_MANA_COLOR' && p.seatIdx === seatIdx) ||
     (p.kind === 'WARD_PAYMENT' && p.seatIdx === seatIdx) ||
     (p.kind === 'PAY_OR_SACRIFICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'PAY_ENERGY_CHOICE' && p.seatIdx === seatIdx) ||
@@ -105,6 +118,21 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
     }
     if (myPrompt.kind === 'READ_AHEAD_CHOICE') {
       return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice: '1' };
+    }
+    if (myPrompt.kind === 'CHOOSE_MANA_COLOR') {
+      // Pick the first legal color in allowedColors needed by a spell in hand (never 'C' unless explicitly allowed!)
+      let bestColor = myPrompt.allowedColors[0] || 'W';
+      for (const cid of player.zones.hand) {
+        const c = state.cards[cid];
+        if (!c?.manaCost) continue;
+        const parsed = parseManaCost(c.manaCost);
+        const needed = myPrompt.allowedColors.find(col => player.manaPool[col] < parsed[col]);
+        if (needed) {
+          bestColor = needed;
+          break;
+        }
+      }
+      return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice: bestColor };
     }
     if (myPrompt.kind === 'WARD_PAYMENT') {
       return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice: 'PAY' };
@@ -481,7 +509,9 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
         const bestSrc =
           (neededColor && untappedSources.find(s => s.produces.includes(neededColor))) ||
           untappedSources[0];
-        return { type: 'ACTIVATE_MANA_ABILITY', seatIdx, cardId: bestSrc.cardId };
+        const chosenManaType =
+          neededColor && bestSrc.produces.includes(neededColor) ? neededColor : bestSrc.produces[0];
+        return { type: 'ACTIVATE_MANA_ABILITY', seatIdx, cardId: bestSrc.cardId, manaType: chosenManaType };
       }
     }
   }

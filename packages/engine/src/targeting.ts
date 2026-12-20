@@ -84,17 +84,37 @@ export function getUntappedManaSources(state: GameState, seatIdx: number): ManaS
 
     const cmdIdAb = manaAbs.find(a => a.producesCommanderIdentity);
     if (cmdIdAb) {
-      const idCols = getCommanderColorIdentity(state, seatIdx);
+      const idCols = getCommanderColorIdentity(state, seatIdx).filter(c => c !== 'C');
       if (idCols.length > 0) {
+        const amt = cmdIdAb.manaAmount || 1;
         out.push({
           cardId: cid,
-          produces: [idCols[0]],
+          produces: Array(amt).fill(idCols[0]),
           choiceColors: idCols,
           isBasicLand: false,
           selfDamage: cmdIdAb.selfDamage,
           lifeCost: cmdIdAb.lifeCost
         });
       }
+      continue;
+    }
+
+    // Any-color mana sources (Birds of Paradise, City of Brass, Mana Confluence, Gilded Lotus, etc.)
+    // CR 106.1a/b: Strictly W/U/B/R/G unless allowedManaTypes explicitly includes 'C' ("mana of any type")
+    const anyColorAb = manaAbs.find(a => a.anyColor || (a.allowedManaTypes && a.allowedManaTypes.length > 1));
+    if (anyColorAb) {
+      const cols: ManaType[] = anyColorAb.allowedManaTypes?.length
+        ? [...anyColorAb.allowedManaTypes]
+        : ['W', 'U', 'B', 'R', 'G'];
+      const amt = anyColorAb.manaAmount || 1;
+      out.push({
+        cardId: cid,
+        produces: Array(amt).fill(cols[0]),
+        choiceColors: cols,
+        isBasicLand: false,
+        selfDamage: anyColorAb.selfDamage,
+        lifeCost: anyColorAb.lifeCost
+      });
       continue;
     }
 

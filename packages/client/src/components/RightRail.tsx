@@ -426,6 +426,34 @@ export const RightRail: React.FC<RightRailProps> = ({
                     )}
                   </>
                 )}
+                {pr.kind === 'CHOOSE_MANA_COLOR' && (
+                  <>
+                    <strong>💎 Choose Mana Color ({pr.cardName})</strong>
+                    <div className="stack-oracle">
+                      Add {pr.amount} mana{pr.sacSelf ? ' (sacrifices permanent)' : ''}:
+                    </div>
+                    {pr.seatIdx === activeControlSeat && (
+                      <div className="row-actions" style={{ flexWrap: 'wrap', gap: 4 }}>
+                        {pr.allowedColors.map(col => (
+                          <button
+                            key={col}
+                            type="button"
+                            className="primary"
+                            onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: pr.seatIdx, promptId: pr.id, choice: col })}
+                          >
+                            {`{${col}}`}{pr.amount > 1 ? `×${pr.amount}` : ''}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => onDispatch({ type: 'RESOLVE_PROMPT', seatIdx: pr.seatIdx, promptId: pr.id, choice: 'CANCEL' })}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
                 {(pr.kind === 'CHOOSE_TARGET_DAMAGE' || pr.kind === 'KEEP_PER_TYPE_CHOICE' || pr.kind === 'PAY_ENERGY_CHOICE' || pr.kind === 'BOUNCE_OWN_CHOICE' || pr.kind === 'READ_AHEAD_CHOICE') && (
                   <>
                     <strong>

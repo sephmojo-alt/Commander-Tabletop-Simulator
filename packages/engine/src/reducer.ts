@@ -45,16 +45,41 @@ import {
 } from './state.js';
 import {
   TURN_STEPS,
+  type ActivatedAbilitySpec,
   type CardObject,
   type CardTemplate,
   type GameAction,
   type GameState,
+  type ManaType,
   type QueuedTrigger,
   type ReduceResult,
   type StepId,
   type TriggerEventType,
   type ZoneId
 } from './types/index.js';
+
+/** CR 106.1a: The five colors of mana. Colorless ('C') is NOT a color (CR 106.1b). */
+const FIVE_MANA_COLORS: ManaType[] = ['W', 'U', 'B', 'R', 'G'];
+
+function getAllowedColorsForManaAbility(
+  state: GameState,
+  seatIdx: number,
+  ab: ActivatedAbilitySpec
+): ManaType[] {
+  if (ab.producesCommanderIdentity) {
+    return getCommanderColorIdentity(state, seatIdx).filter(c => c !== 'C');
+  }
+  if (ab.allowedManaTypes?.length) {
+    return [...ab.allowedManaTypes];
+  }
+  if (ab.anyColor) {
+    return [...FIVE_MANA_COLORS];
+  }
+  if (ab.producesMana?.length) {
+    return Array.from(new Set(ab.producesMana));
+  }
+  return [];
+}
 
 function appendLog(
   state: GameState,
@@ -3208,40 +3233,178 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       }
 
       const dsl = compileCardDSL(card);
-      const manaAb = dsl.activatedAbilities.find(a => a.isManaAbility && !a.sacSelf);
-      if (manaAb && (!manaAb.tapCost || !card.tapped)) {
-        let produced: import('./types/index.js').ManaType[];
-        if (manaAb.producesCommanderIdentity) {
-          const idCols = getCommanderColorIdentity(state, action.seatIdx);
-          if (!idCols.length) {
-            warnings.push(`${card.name} produces no mana (your commander has no color identity).`);
+      const activeFaceName = card.faces?.[card.activeFaceIndex || 0]?.name || card.name;
+      const manaAbs = dsl.activatedAbilities.filter(a => a.isManaAbility && !a.sacSelf);
+
+      // If card has no non-sacrifice mana ability but has a SAC_MANA ability (Treasure / Gold / Black Lotus),
+      // enforce color choice and never add Colorless!
+      if (manaAbs.length === 0) {
+        const sacManaAb = dsl.activatedAbilities.find(a => a.kind === 'SAC_MANA');
+        if (sacManaAb && (!sacManaAb.tapCost || !card.tapped)) {
+          const allowedColors = getAllowedColorsForManaAbility(state, action.seatIdx, sacManaAb);
+          const amount = sacManaAb.manaAmount || sacManaAb.producesMana?.length || 1;
+          if (allowedColors.length === 0) {
+            warnings.push(`${activeFaceName} cannot produce any legal mana colors.`);
             return { state: prevState, events, warnings };
           }
-          const chosen = action.manaType && idCols.includes(action.manaType) ? action.manaType : idCols[0];
-          produced = [chosen];
-        } else {
-          produced = action.manaType ? [action.manaType] : (manaAb.producesMana || ['C']);
+          if (action.manaType) {
+            if (!allowedColors.includes(action.manaType)) {
+              warnings.push(
+                `Cannot choose {${action.manaType}} for ${activeFaceName}; legal choices are ${allowedColors.map(c => `{${c}}`).join(', ')} (Colorless is not a color).`
+              );
+              return { state: prevState, events, warnings };
+            }
+            if (sacManaAb.tapCost) card.tapped = true;
+            if (sacManaAb.lifeCost && sacManaAb.lifeCost > 0) {
+              player.life -= sacManaAb.lifeCost;
+              enqueueTriggersForEvent(state, 'LIFE_LOST', action.seatIdx, undefined, sacManaAb.lifeCost);
+            }
+            if (sacManaAb.sacSelf) {
+              executeMoveCardWithReplacement(state, card, 'graveyard', events);
+            }
+            player.manaPool[action.manaType] += amount;
+            appendLog(
+              state,
+              action.seatIdx,
+              'action',
+              `${player.name} sacrificed ${activeFaceName} for ${Array(amount).fill(`{${action.manaType}}`).join('')}.`
+            );
+            break;
+          }
+          if (allowedColors.length > 1) {
+            state.prompts.push({
+              id: `mana_color_${state.seq}_${card.id}_${state.nextTimestamp++}`,
+              kind: 'CHOOSE_MANA_COLOR',
+              seatIdx: action.seatIdx,
+              cardId: card.id,
+              cardName: activeFaceName,
+              abilityIdx: sacManaAb.actIdx,
+              allowedColors,
+              amount,
+              tapCost: sacManaAb.tapCost,
+              sacSelf: sacManaAb.sacSelf,
+              lifeCost: sacManaAb.lifeCost,
+              selfDamage: sacManaAb.selfDamage
+            });
+            break;
+          }
+          const singleColor = allowedColors[0];
+          if (sacManaAb.tapCost) card.tapped = true;
+          if (sacManaAb.sacSelf) {
+            executeMoveCardWithReplacement(state, card, 'graveyard', events);
+          }
+          player.manaPool[singleColor] += amount;
+          appendLog(
+            state,
+            action.seatIdx,
+            'action',
+            `${player.name} sacrificed ${activeFaceName} for ${Array(amount).fill(`{${singleColor}}`).join('')}.`
+          );
+          break;
         }
-        if (manaAb.tapCost) card.tapped = true;
-        for (const m of produced) {
-          player.manaPool[m] += 1;
+        warnings.push(`${activeFaceName} cannot be tapped for mana right now.`);
+        break;
+      }
+
+      const availableManaAbs = manaAbs.filter(a => !a.tapCost || !card.tapped);
+      if (availableManaAbs.length === 0) {
+        warnings.push(`${activeFaceName} cannot be tapped for mana right now.`);
+        break;
+      }
+
+      // Compute ordered union of legal mana choices across available mana abilities on this permanent
+      const allowedColors: ManaType[] = [];
+      for (const ab of availableManaAbs) {
+        for (const col of getAllowedColorsForManaAbility(state, action.seatIdx, ab)) {
+          if (!allowedColors.includes(col)) allowedColors.push(col);
         }
-        if (manaAb.lifeCost && manaAb.lifeCost > 0) {
-          player.life -= manaAb.lifeCost;
-          enqueueTriggersForEvent(state, 'LIFE_LOST', action.seatIdx, undefined, manaAb.lifeCost);
+      }
+      if (allowedColors.length === 0) {
+        warnings.push(`${activeFaceName} produces no mana (your commander has no color identity).`);
+        return { state: prevState, events, warnings };
+      }
+
+      const isSingleDeterministicBundle =
+        availableManaAbs.length === 1 &&
+        !availableManaAbs[0].anyColor &&
+        !availableManaAbs[0].producesCommanderIdentity &&
+        !(availableManaAbs[0].allowedManaTypes && availableManaAbs[0].allowedManaTypes.length > 1);
+      const requiresChoice = !isSingleDeterministicBundle && allowedColors.length > 1;
+
+      if (action.manaType) {
+        if (!allowedColors.includes(action.manaType)) {
+          warnings.push(
+            `Cannot choose {${action.manaType}} for ${activeFaceName}; legal choices are ${allowedColors.map(c => `{${c}}`).join(', ')} (Colorless is not a color).`
+          );
+          return { state: prevState, events, warnings };
         }
-        if (manaAb.selfDamage && manaAb.selfDamage > 0) {
-          applyNonCombatDamageInternal(state, action.seatIdx, 'player', action.seatIdx, undefined, manaAb.selfDamage, events, card);
+        const chosenAb =
+          availableManaAbs.find(a => getAllowedColorsForManaAbility(state, action.seatIdx, a).includes(action.manaType!)) ||
+          availableManaAbs[0];
+        const amt = chosenAb.manaAmount || (!chosenAb.anyColor && !chosenAb.producesCommanderIdentity && chosenAb.producesMana?.length ? chosenAb.producesMana.length : 1);
+        const produced: ManaType[] =
+          !chosenAb.anyColor && !chosenAb.producesCommanderIdentity && chosenAb.producesMana && chosenAb.producesMana.length > 1
+            ? [...chosenAb.producesMana]
+            : Array(amt).fill(action.manaType);
+        if (chosenAb.tapCost) card.tapped = true;
+        for (const m of produced) player.manaPool[m] += 1;
+        if (chosenAb.lifeCost && chosenAb.lifeCost > 0) {
+          player.life -= chosenAb.lifeCost;
+          enqueueTriggersForEvent(state, 'LIFE_LOST', action.seatIdx, undefined, chosenAb.lifeCost);
+        }
+        if (chosenAb.selfDamage && chosenAb.selfDamage > 0) {
+          applyNonCombatDamageInternal(state, action.seatIdx, 'player', action.seatIdx, undefined, chosenAb.selfDamage, events, card);
         }
         appendLog(
           state,
           action.seatIdx,
           'action',
-          `${player.name} tapped ${card.name} for ${produced.map(m => `{${m}}`).join('')}${manaAb.lifeCost ? ` (paid ${manaAb.lifeCost} life -> ${player.life})` : ''}.`
+          `${player.name} tapped ${activeFaceName} for ${produced.map(m => `{${m}}`).join('')}${chosenAb.lifeCost ? ` (paid ${chosenAb.lifeCost} life -> ${player.life})` : ''}.`
         );
-      } else {
-        warnings.push(`${card.name} cannot be tapped for mana right now.`);
+        break;
       }
+
+      if (requiresChoice) {
+        const primaryAb = availableManaAbs[0];
+        state.prompts.push({
+          id: `mana_color_${state.seq}_${card.id}_${state.nextTimestamp++}`,
+          kind: 'CHOOSE_MANA_COLOR',
+          seatIdx: action.seatIdx,
+          cardId: card.id,
+          cardName: activeFaceName,
+          allowedColors,
+          amount: primaryAb.manaAmount || 1,
+          tapCost: primaryAb.tapCost,
+          sacSelf: false,
+          lifeCost: primaryAb.lifeCost,
+          selfDamage: primaryAb.selfDamage
+        });
+        break;
+      }
+
+      // Single deterministic mana option (e.g., Mountain -> {R}, Sol Ring -> {C}{C}, mono-color Arcane Signet -> {U})
+      const detAb = availableManaAbs[0];
+      const detProduced: ManaType[] =
+        detAb.anyColor || detAb.producesCommanderIdentity || detAb.allowedManaTypes?.length
+          ? Array(detAb.manaAmount || 1).fill(allowedColors[0])
+          : (detAb.producesMana?.length ? [...detAb.producesMana] : [allowedColors[0]]);
+      if (detAb.tapCost) card.tapped = true;
+      for (const m of detProduced) {
+        player.manaPool[m] += 1;
+      }
+      if (detAb.lifeCost && detAb.lifeCost > 0) {
+        player.life -= detAb.lifeCost;
+        enqueueTriggersForEvent(state, 'LIFE_LOST', action.seatIdx, undefined, detAb.lifeCost);
+      }
+      if (detAb.selfDamage && detAb.selfDamage > 0) {
+        applyNonCombatDamageInternal(state, action.seatIdx, 'player', action.seatIdx, undefined, detAb.selfDamage, events, card);
+      }
+      appendLog(
+        state,
+        action.seatIdx,
+        'action',
+        `${player.name} tapped ${activeFaceName} for ${detProduced.map(m => `{${m}}`).join('')}${detAb.lifeCost ? ` (paid ${detAb.lifeCost} life -> ${player.life})` : ''}.`
+      );
       break;
     }
 
@@ -3316,6 +3479,47 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         break;
       }
 
+      // CR 106.1a / 106.1b: Sacrifice mana abilities (Treasure / Gold / Black Lotus) MUST require a color choice
+      // (W/U/B/R/G) and NEVER default to or allow Colorless unless explicitly permitted ("any type" / "{C}")!
+      let resolvedSacManaColor: ManaType | undefined;
+      if (ab.kind === 'SAC_MANA') {
+        const sacAllowedColors = getAllowedColorsForManaAbility(state, action.seatIdx, ab);
+        const sacAmt = ab.manaAmount || ab.producesMana?.length || 1;
+        const sacName = card.faces?.[card.activeFaceIndex || 0]?.name || card.name;
+        if (sacAllowedColors.length === 0) {
+          warnings.push(`${sacName} cannot produce any legal mana colors.`);
+          return { state: prevState, events, warnings };
+        }
+        if (action.manaType) {
+          if (!sacAllowedColors.includes(action.manaType)) {
+            warnings.push(
+              `Cannot choose {${action.manaType}} for ${sacName}; legal choices are ${sacAllowedColors.map(c => `{${c}}`).join(', ')} (Colorless is not a color).`
+            );
+            return { state: prevState, events, warnings };
+          }
+          resolvedSacManaColor = action.manaType;
+        } else if (sacAllowedColors.length > 1) {
+          // Prompt before paying tap/sacrifice costs so player chooses a color (or cancels safely)
+          state.prompts.push({
+            id: `mana_color_${state.seq}_${card.id}_${state.nextTimestamp++}`,
+            kind: 'CHOOSE_MANA_COLOR',
+            seatIdx: action.seatIdx,
+            cardId: card.id,
+            cardName: sacName,
+            abilityIdx: ab.actIdx,
+            allowedColors: sacAllowedColors,
+            amount: sacAmt,
+            tapCost: ab.tapCost,
+            sacSelf: ab.sacSelf,
+            lifeCost: ab.lifeCost,
+            selfDamage: ab.selfDamage
+          });
+          break;
+        } else {
+          resolvedSacManaColor = sacAllowedColors[0];
+        }
+      }
+
       // Check Planeswalker 1/turn loyalty rules (CR 606.3)
       if (ab.kind === 'LOYALTY') {
         if (card.loyaltyUsedThisTurn) {
@@ -3388,8 +3592,15 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       const activeCardName = activeFace?.name || card.name;
       const activeCardImg = activeFace?.img || card.img;
       if (ab.kind === 'SAC_MANA') {
-        player.manaPool.C += 1;
-        appendLog(state, action.seatIdx, 'action', `${player.name} sacrificed ${activeCardName} for mana.`);
+        const chosenColor = resolvedSacManaColor || 'W';
+        const amt = ab.manaAmount || ab.producesMana?.length || 1;
+        player.manaPool[chosenColor] += amt;
+        appendLog(
+          state,
+          action.seatIdx,
+          'action',
+          `${player.name} sacrificed ${activeCardName} for ${Array(amt).fill(`{${chosenColor}}`).join('')}.`
+        );
       } else if (ab.kind === 'EQUIP') {
         const tgt = action.targets![0];
         const hostName = (tgt.id && state.cards[tgt.id]?.name) || 'creature';
@@ -4753,6 +4964,60 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           sacrificed.length > 0
             ? `${p?.name || 'Player'} kept ${keepSet.size} nonland permanent(s) and sacrificed ${sacrificed.join(', ')} (${prompt.sourceName}).`
             : `${p?.name || 'Player'} kept ${keepSet.size} nonland permanent(s) (${prompt.sourceName}).`
+        );
+      } else if (prompt.kind === 'CHOOSE_MANA_COLOR') {
+        if (action.choice === 'CANCEL') {
+          break;
+        }
+        const chosen = action.choice as ManaType;
+        if (!prompt.allowedColors.includes(chosen)) {
+          warnings.push(
+            `Illegal mana choice {${action.choice}} for ${prompt.cardName}; legal choices are ${prompt.allowedColors.map(c => `{${c}}`).join(', ')} (Colorless is not a color).`
+          );
+          return { state: prevState, events, warnings };
+        }
+        const player = state.players[prompt.seatIdx];
+        const card = state.cards[prompt.cardId];
+        if (!player || !card || card.zone !== 'battlefield' || card.controllerSeat !== prompt.seatIdx) {
+          warnings.push(`${prompt.cardName} is no longer on the battlefield under your control.`);
+          break;
+        }
+        const dsl = compileCardDSL(card);
+        const matchedAb =
+          prompt.abilityIdx !== undefined
+            ? dsl.activatedAbilities.find(a => a.actIdx === prompt.abilityIdx)
+            : dsl.activatedAbilities.find(
+                a =>
+                  a.isManaAbility &&
+                  !a.sacSelf &&
+                  getAllowedColorsForManaAbility(state, prompt.seatIdx, a).includes(chosen)
+              );
+        const tapCost = matchedAb ? matchedAb.tapCost : Boolean(prompt.tapCost);
+        const sacSelf = matchedAb ? matchedAb.sacSelf : Boolean(prompt.sacSelf);
+        const lifeCost = matchedAb ? (matchedAb.lifeCost || 0) : (prompt.lifeCost || 0);
+        const selfDamage = matchedAb ? (matchedAb.selfDamage || 0) : (prompt.selfDamage || 0);
+        const amount = matchedAb?.manaAmount || prompt.amount || 1;
+        if (tapCost && card.tapped) {
+          warnings.push(`${prompt.cardName} is already tapped.`);
+          break;
+        }
+        if (tapCost) card.tapped = true;
+        if (lifeCost > 0) {
+          player.life -= lifeCost;
+          enqueueTriggersForEvent(state, 'LIFE_LOST', prompt.seatIdx, undefined, lifeCost);
+        }
+        if (selfDamage > 0) {
+          applyNonCombatDamageInternal(state, prompt.seatIdx, 'player', prompt.seatIdx, undefined, selfDamage, events, card);
+        }
+        if (sacSelf) {
+          executeMoveCardWithReplacement(state, card, 'graveyard', events);
+        }
+        player.manaPool[chosen] += amount;
+        appendLog(
+          state,
+          prompt.seatIdx,
+          'action',
+          `${player.name} ${sacSelf ? 'sacrificed' : 'tapped'} ${prompt.cardName} for ${Array(amount).fill(`{${chosen}}`).join('')}${lifeCost ? ` (paid ${lifeCost} life -> ${player.life})` : ''}.`
         );
       }
       break;

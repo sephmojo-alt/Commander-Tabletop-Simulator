@@ -992,6 +992,7 @@ interface QuickTokenPreset {
 
 const COMMON_TOKEN_PRESETS: QuickTokenPreset[] = [
   { name: 'Treasure', typeLine: 'Token Artifact — Treasure', oracleText: '{T}, Sacrifice this artifact: Add one mana of any color.' },
+  { name: 'Gold', typeLine: 'Token Artifact — Gold', oracleText: 'Sacrifice this artifact: Add one mana of any color.' },
   { name: 'Clue', typeLine: 'Token Artifact — Clue', oracleText: '{2}, Sacrifice this artifact: Draw a card.' },
   { name: 'Food', typeLine: 'Token Artifact — Food', oracleText: '{2}, {T}, Sacrifice this artifact: You gain 3 life.' },
   { name: 'Soldier', typeLine: 'Token Creature — Soldier', power: '1', toughness: '1', colors: ['W'] },
@@ -1619,11 +1620,88 @@ const KeepPerTypeModal: React.FC<{
 
 export const ChoicePromptModal: React.FC<{
   state: GameState;
-  prompt: Extract<EnginePrompt, { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'READ_AHEAD_CHOICE' | 'WARD_PAYMENT' | 'PAY_OR_SACRIFICE' | 'PAY_ENERGY_CHOICE' | 'BOUNCE_OWN_CHOICE' | 'CHOOSE_TARGET_DAMAGE' | 'KEEP_PER_TYPE_CHOICE' }>;
+  prompt: Extract<EnginePrompt, { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'READ_AHEAD_CHOICE' | 'CHOOSE_MANA_COLOR' | 'WARD_PAYMENT' | 'PAY_OR_SACRIFICE' | 'PAY_ENERGY_CHOICE' | 'BOUNCE_OWN_CHOICE' | 'CHOOSE_TARGET_DAMAGE' | 'KEEP_PER_TYPE_CHOICE' }>;
   onDispatch: (a: GameAction) => void;
   onClose: () => void;
 }> = ({ state, prompt, onDispatch, onClose }) => {
   const player = state.players[prompt.seatIdx];
+
+  if (prompt.kind === 'CHOOSE_MANA_COLOR') {
+    const manaMeta: Record<string, { label: string; bg: string; fg: string; border: string }> = {
+      W: { label: '☀️ White {W}', bg: '#f8fafc', fg: '#0f172a', border: '#cbd5e1' },
+      U: { label: '💧 Blue {U}', bg: '#1d4ed8', fg: '#eff6ff', border: '#60a5fa' },
+      B: { label: '💀 Black {B}', bg: '#1e1b2e', fg: '#e9d5ff', border: '#a855f7' },
+      R: { label: '🔥 Red {R}', bg: '#b91c1c', fg: '#fef2f2', border: '#f87171' },
+      G: { label: '🌲 Green {G}', bg: '#15803d', fg: '#f0fdf4', border: '#4ade80' },
+      C: { label: '◇ Colorless {C}', bg: '#475569', fg: '#f8fafc', border: '#94a3b8' }
+    };
+    return (
+      <div className="modal-backdrop">
+        <div className="modal-card" style={{ maxWidth: 500 }} onClick={e => e.stopPropagation()}>
+          <div className="modal-head">
+            <h3>💎 Choose Mana Color &mdash; {prompt.cardName}</h3>
+            <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
+          </div>
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ fontSize: 13, color: '#e2e8f0', lineHeight: 1.5 }}>
+              Choose {prompt.amount > 1 ? `which color for ${prompt.amount} mana` : 'a color of mana'} to add from{' '}
+              <strong>{prompt.cardName}</strong>
+              {prompt.sacSelf ? ' (will sacrifice)' : ''}.
+              {!prompt.allowedColors.includes('C') && (
+                <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 4 }}>
+                  CR 106.1a/b: Colorless is not a color — choose one of the legal colors below.
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {prompt.allowedColors.map(col => {
+                const m = manaMeta[col] || { label: `{${col}}`, bg: '#334155', fg: '#fff', border: '#64748b' };
+                return (
+                  <button
+                    key={col}
+                    type="button"
+                    style={{
+                      flex: '1 1 130px',
+                      padding: '10px 12px',
+                      fontWeight: 700,
+                      background: m.bg,
+                      color: m.fg,
+                      border: `1px solid ${m.border}`
+                    }}
+                    onClick={() =>
+                      onDispatch({
+                        type: 'RESOLVE_PROMPT',
+                        seatIdx: prompt.seatIdx,
+                        promptId: prompt.id,
+                        choice: col
+                      })
+                    }
+                  >
+                    {m.label}{prompt.amount > 1 ? ` ×${prompt.amount}` : ''}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="modal-foot">
+            <button
+              type="button"
+              onClick={() =>
+                onDispatch({
+                  type: 'RESOLVE_PROMPT',
+                  seatIdx: prompt.seatIdx,
+                  promptId: prompt.id,
+                  choice: 'CANCEL'
+                })
+              }
+            >
+              ✕ Cancel
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (prompt.kind === 'READ_AHEAD_CHOICE') {
     const romans = ['', 'I', 'II', 'III', 'IV', 'V', 'VI'];

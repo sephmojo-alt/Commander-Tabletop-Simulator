@@ -158,7 +158,7 @@ function extractQuickEffects(effectClause: string): QuickEffectSpec[] {
     actions.push({ type: 'draw', count, label: `Draw ${count}` });
   }
 
-  const tokArtifactMatch = txt.match(/\bcreate\s+(a|an|one|two|three|four|five|\d+)\s+(?:tapped\s+)?(Treasure|Food|Clue|Blood|Map|Powerstone)\s+tokens?\b/i);
+  const tokArtifactMatch = txt.match(/\bcreate\s+(a|an|one|two|three|four|five|\d+)\s+(?:tapped\s+)?(Treasure|Gold|Food|Clue|Blood|Map|Powerstone)\s+tokens?\b/i);
   if (tokArtifactMatch) {
     const count = parseWordOrInt(tokArtifactMatch[1], 1);
     const tName = tokArtifactMatch[2].charAt(0).toUpperCase() + tokArtifactMatch[2].slice(1).toLowerCase();
@@ -1247,6 +1247,7 @@ function parseSingleSentenceEffects(
   // 8d. Universal Token Creation (Creature tokens of ANY subtype, Predefined Artifact tokens, Investigate, Named Land tokens!)
   const PREDEFINED_TOKEN_ORACLE: Record<string, string> = {
     Treasure: '{T}, Sacrifice this artifact: Add one mana of any color.',
+    Gold: 'Sacrifice this artifact: Add one mana of any color.',
     Clue: '{2}, Sacrifice this artifact: Draw a card.',
     Food: '{2}, {T}, Sacrifice this artifact: You gain 3 life.',
     Blood: '{1}, {T}, Discard a card, Sacrifice this artifact: Draw a card.',
@@ -1558,18 +1559,35 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
       return;
     }
 
-    // 4. Treasure / Black Lotus / Any-Color Sacrifice Mana ("{T}, Sacrifice this artifact: Add one/three mana of any color")
-    if (sacSelf && /add (?:one|three) mana of any(?: one)? color/i.test(effectText)) {
-      const isThree = /add three mana/i.test(effectText);
+    // 4. Treasure / Gold / Black Lotus / Any-Color Sacrifice Mana (CR 106.1a/b: W/U/B/R/G ONLY, never Colorless unless "any type")
+    const sacAnyColorMatch = sacSelf
+      ? effectText.match(/add\s+(one|two|three|four|\d+)\s+mana\s+of\s+any(?:\s+one)?\s+(color|type)\b/i)
+      : null;
+    if (sacAnyColorMatch) {
+      const qtyWord = sacAnyColorMatch[1].toLowerCase();
+      const manaAmount =
+        qtyWord === 'four' ? 4 :
+        qtyWord === 'three' ? 3 :
+        qtyWord === 'two' ? 2 :
+        qtyWord === 'one' ? 1 :
+        Math.max(1, parseInt(qtyWord, 10) || 1);
+      const allowsColorless = sacAnyColorMatch[2].toLowerCase() === 'type';
+      const allowedManaTypes: ManaType[] = allowsColorless
+        ? ['W', 'U', 'B', 'R', 'G', 'C']
+        : ['W', 'U', 'B', 'R', 'G'];
       abilities.push({
         actIdx: idx,
         kind: 'SAC_MANA',
-        label: isThree ? 'Sacrifice for 3 Mana' : 'Sacrifice for Any Mana',
+        label: manaAmount > 1 ? `Sacrifice for ${manaAmount} Mana of Any Color` : 'Sacrifice for Any Color Mana',
         costText,
+        manaCost: manaCostSyms || undefined,
         tapCost,
         sacSelf: true,
+        lifeCost,
         isManaAbility: true,
-        producesMana: isThree ? ['C', 'C', 'C'] : ['C'],
+        anyColor: true,
+        manaAmount,
+        allowedManaTypes,
         effectText
       });
       return;
@@ -1612,7 +1630,17 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
     const selfDmgMatch = effectText.match(/deals\s+(\d+)\s+damage\s+to\s+you\b/i);
     const selfDamage = selfDmgMatch ? parseInt(selfDmgMatch[1], 10) : undefined;
 
-    if (/^add\s+one\s+mana\s+of\s+any\s+color\s+in\s+your\s+commander'?s\s+color\s+identity\b/i.test(effectText)) {
+    const cmdIdManaMatch = effectText.match(
+      /^add\s+(one|two|three|four|\d+)\s+mana\s+of\s+any(?:\s+one)?\s+color\s+in\s+your\s+commander'?s\s+color\s+identity\b/i
+    );
+    if (cmdIdManaMatch) {
+      const qtyWord = cmdIdManaMatch[1].toLowerCase();
+      const manaAmount =
+        qtyWord === 'four' ? 4 :
+        qtyWord === 'three' ? 3 :
+        qtyWord === 'two' ? 2 :
+        qtyWord === 'one' ? 1 :
+        Math.max(1, parseInt(qtyWord, 10) || 1);
       abilities.push({
         actIdx: idx,
         kind: 'MANA',
@@ -1624,30 +1652,45 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
         lifeCost,
         selfDamage,
         isManaAbility: true,
+        anyColor: true,
+        manaAmount,
         producesCommanderIdentity: true,
         effectText
       });
       return;
     }
 
-    const anyColorMana = /^add\s+one\s+mana\s+of\s+any\s+color\b/i.test(effectText);
+    const anyColorManaMatch = effectText.match(
+      /^add\s+(one|two|three|four|\d+)\s+mana\s+of\s+any(?:\s+one)?\s+(color|type)\b/i
+    );
     const choiceManaMatch = effectText.match(/^add\s+(\{[WUBRGC]\}(?:(?:,\s*|\s+or\s+|\s*,\s*or\s+)\{[WUBRGC]\})+)/i);
-    if (anyColorMana && !/target/i.test(effectText)) {
-      (['W', 'U', 'B', 'R', 'G'] as ManaType[]).forEach((ch, mIdx) => {
-        abilities.push({
-          actIdx: idx * 10 + mIdx,
-          kind: 'MANA',
-          label: `Add {${ch}}`,
-          costText,
-          manaCost: manaCostSyms || undefined,
-          tapCost,
-          sacSelf,
-          lifeCost,
-          selfDamage,
-          isManaAbility: true,
-          producesMana: [ch],
-          effectText
-        });
+    if (anyColorManaMatch && !/target/i.test(effectText)) {
+      const qtyWord = anyColorManaMatch[1].toLowerCase();
+      const manaAmount =
+        qtyWord === 'four' ? 4 :
+        qtyWord === 'three' ? 3 :
+        qtyWord === 'two' ? 2 :
+        qtyWord === 'one' ? 1 :
+        Math.max(1, parseInt(qtyWord, 10) || 1);
+      const allowsColorless = anyColorManaMatch[2].toLowerCase() === 'type';
+      const allowedManaTypes: ManaType[] = allowsColorless
+        ? ['W', 'U', 'B', 'R', 'G', 'C']
+        : ['W', 'U', 'B', 'R', 'G'];
+      abilities.push({
+        actIdx: idx,
+        kind: 'MANA',
+        label: manaAmount > 1 ? `Add ${manaAmount} Mana of Any Color` : 'Add Any Color Mana',
+        costText,
+        manaCost: manaCostSyms || undefined,
+        tapCost,
+        sacSelf,
+        lifeCost,
+        selfDamage,
+        isManaAbility: true,
+        anyColor: true,
+        manaAmount,
+        allowedManaTypes,
+        effectText
       });
       return;
     }
@@ -1702,13 +1745,22 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
     });
   });
 
-  // Implicit Treasure / Clue / Food token abilities when oracleText is empty
+  // Implicit Treasure / Gold / Clue / Food token abilities when oracleText is empty
   const lowName = String(cardName || '').trim().toLowerCase();
   if (!abilities.length) {
     if (lowName === 'treasure') {
       abilities.push({
-        actIdx: 120, kind: 'SAC_MANA', label: 'Sacrifice Treasure (+1 Mana)',
-        costText: '{T}, Sacrifice Treasure', tapCost: true, sacSelf: true, isManaAbility: true, producesMana: ['C'], effectText: 'Add one mana of any color.'
+        actIdx: 120, kind: 'SAC_MANA', label: 'Sacrifice Treasure (+1 Mana of Any Color)',
+        costText: '{T}, Sacrifice Treasure', tapCost: true, sacSelf: true, isManaAbility: true,
+        anyColor: true, manaAmount: 1, allowedManaTypes: ['W', 'U', 'B', 'R', 'G'],
+        effectText: 'Add one mana of any color.'
+      });
+    } else if (lowName === 'gold') {
+      abilities.push({
+        actIdx: 123, kind: 'SAC_MANA', label: 'Sacrifice Gold (+1 Mana of Any Color)',
+        costText: 'Sacrifice Gold', tapCost: false, sacSelf: true, isManaAbility: true,
+        anyColor: true, manaAmount: 1, allowedManaTypes: ['W', 'U', 'B', 'R', 'G'],
+        effectText: 'Add one mana of any color.'
       });
     } else if (lowName === 'clue') {
       abilities.push({

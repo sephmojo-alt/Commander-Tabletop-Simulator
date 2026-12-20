@@ -861,8 +861,8 @@ export const App: React.FC = () => {
       p.kind === 'TUTOR_LIBRARY' && p.seatIdx === ctrl.activeControlSeat && !dismissedPromptIds.has(p.id)
   );
   const activeChoicePrompt = state.prompts.find(
-    (p): p is Extract<typeof state.prompts[number], { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'READ_AHEAD_CHOICE' | 'WARD_PAYMENT' | 'PAY_OR_SACRIFICE' | 'PAY_ENERGY_CHOICE' | 'BOUNCE_OWN_CHOICE' | 'CHOOSE_TARGET_DAMAGE' | 'KEEP_PER_TYPE_CHOICE' }> =>
-      (p.kind === 'MAY_TRIGGER' || p.kind === 'COMMANDER_ZONE_CHOICE' || p.kind === 'SHOCKLAND_CHOICE' || p.kind === 'READ_AHEAD_CHOICE' || p.kind === 'WARD_PAYMENT' || p.kind === 'PAY_OR_SACRIFICE' || p.kind === 'PAY_ENERGY_CHOICE' || p.kind === 'BOUNCE_OWN_CHOICE' || p.kind === 'CHOOSE_TARGET_DAMAGE' || p.kind === 'KEEP_PER_TYPE_CHOICE') &&
+    (p): p is Extract<typeof state.prompts[number], { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'READ_AHEAD_CHOICE' | 'CHOOSE_MANA_COLOR' | 'WARD_PAYMENT' | 'PAY_OR_SACRIFICE' | 'PAY_ENERGY_CHOICE' | 'BOUNCE_OWN_CHOICE' | 'CHOOSE_TARGET_DAMAGE' | 'KEEP_PER_TYPE_CHOICE' }> =>
+      (p.kind === 'MAY_TRIGGER' || p.kind === 'COMMANDER_ZONE_CHOICE' || p.kind === 'SHOCKLAND_CHOICE' || p.kind === 'READ_AHEAD_CHOICE' || p.kind === 'CHOOSE_MANA_COLOR' || p.kind === 'WARD_PAYMENT' || p.kind === 'PAY_OR_SACRIFICE' || p.kind === 'PAY_ENERGY_CHOICE' || p.kind === 'BOUNCE_OWN_CHOICE' || p.kind === 'CHOOSE_TARGET_DAMAGE' || p.kind === 'KEEP_PER_TYPE_CHOICE') &&
       p.seatIdx === ctrl.activeControlSeat &&
       !dismissedPromptIds.has(p.id)
   );
@@ -919,11 +919,17 @@ export const App: React.FC = () => {
       setInspectedCard(card);
       return;
     }
+    const dsl = compileCardDSL(card);
     const hasManaAbility =
       (liveDerived ? liveDerived.isLand : /\bland\b/i.test(activeType)) ||
-      compileCardDSL(card).activatedAbilities.some(a => a.isManaAbility && !a.sacSelf);
+      dsl.activatedAbilities.some(a => a.isManaAbility && !a.sacSelf);
+    const sacManaAb = !hasManaAbility
+      ? dsl.activatedAbilities.find(a => a.kind === 'SAC_MANA' && (!a.tapCost || !card.tapped))
+      : undefined;
     if (hasManaAbility && !card.tapped) {
       ctrl.dispatch({ type: 'ACTIVATE_MANA_ABILITY', seatIdx: sIdx, cardId: card.id });
+    } else if (sacManaAb) {
+      ctrl.dispatch({ type: 'ACTIVATE_ABILITY', seatIdx: sIdx, cardId: card.id, abilityIdx: sacManaAb.actIdx });
     } else {
       ctrl.dispatch({ type: 'TAP_CARD', seatIdx: sIdx, cardId: card.id });
     }
@@ -2187,8 +2193,11 @@ export const App: React.FC = () => {
               <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: targetSeat, name: 'Soldier', typeLine: 'Token Creature — Soldier', power: '1', toughness: '1', count: 1 }); setCtxMenu(null); }}>
                 🛡️ Quick 1/1 Soldier Token
               </button>
-              <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: targetSeat, name: 'Treasure', typeLine: 'Token Artifact — Treasure', count: 1 }); setCtxMenu(null); }}>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: targetSeat, name: 'Treasure', typeLine: 'Token Artifact — Treasure', oracleText: '{T}, Sacrifice this artifact: Add one mana of any color.', count: 1 }); setCtxMenu(null); }}>
                 💰 Create Treasure Token
+              </button>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: targetSeat, name: 'Gold', typeLine: 'Token Artifact — Gold', oracleText: 'Sacrifice this artifact: Add one mana of any color.', count: 1 }); setCtxMenu(null); }}>
+                🪙 Create Gold Token
               </button>
               <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: targetSeat, name: 'Clue', typeLine: 'Token Artifact — Clue', count: 1 }); setCtxMenu(null); }}>
                 🔍 Create Clue Token

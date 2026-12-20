@@ -429,6 +429,12 @@ export interface ActivatedAbilitySpec {
   isManaAbility: boolean;
   producesMana?: ManaType[];
   producesCommanderIdentity?: boolean;
+  /** True for "Add one/N mana of any [one] color" abilities (CR 106.1a/b: W/U/B/R/G only, never Colorless unless allowedManaTypes includes 'C'). */
+  anyColor?: boolean;
+  /** Number of mana produced when choosing a color (e.g., 3 for Black Lotus / Gilded Lotus). Defaults to 1. */
+  manaAmount?: number;
+  /** Explicit legal mana choices for this ability; Colorless ('C') is ONLY legal if explicitly listed here. */
+  allowedManaTypes?: ManaType[];
   fetchSubtypes?: string[];
   requiresTarget?: TargetRequirementKind;
   spellEffects?: SpellEffectSpec[];
@@ -830,6 +836,20 @@ export type EnginePrompt =
       cardName: string;
       maxChapter: number;
       chapterSummaries: Array<{ chapter: number; text: string }>;
+    }
+  | {
+      id: string;
+      kind: 'CHOOSE_MANA_COLOR';
+      seatIdx: number;
+      cardId: string;
+      cardName: string;
+      abilityIdx?: number;
+      allowedColors: ManaType[];
+      amount: number;
+      tapCost?: boolean;
+      sacSelf?: boolean;
+      lifeCost?: number;
+      selfDamage?: number;
     };
 
 export interface ReplaceableEvent {
@@ -942,7 +962,7 @@ export type GameAction =
   | { type: 'PLAY_LAND'; seatIdx: number; cardId: string }
   | { type: 'CAST_SPELL'; seatIdx: number; cardId: string; targets?: TargetRef[]; payMana?: boolean; autoTap?: boolean; chosenModeIdx?: number; holdPriority?: boolean }
   | { type: 'ACTIVATE_MANA_ABILITY'; seatIdx: number; cardId: string; manaType?: ManaType }
-  | { type: 'ACTIVATE_ABILITY'; seatIdx: number; cardId: string; abilityIdx: number; targets?: TargetRef[]; autoTap?: boolean; holdPriority?: boolean }
+  | { type: 'ACTIVATE_ABILITY'; seatIdx: number; cardId: string; abilityIdx: number; targets?: TargetRef[]; autoTap?: boolean; holdPriority?: boolean; manaType?: ManaType }
   | { type: 'RESOLVE_SCRY_SURVEIL'; seatIdx: number; promptId: string; topIds: string[]; bottomIds: string[]; graveyardIds: string[]; shuffleAfter?: boolean }
   | { type: 'RESOLVE_HAND_CHOICE'; seatIdx: number; promptId: string; cardIds: string[] }
   | { type: 'ADD_MANA'; seatIdx: number; manaType: ManaType; amount: number }
