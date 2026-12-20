@@ -1540,6 +1540,42 @@ export const App: React.FC = () => {
                     );
                   })}
                 </div>
+                {(activeSeatObj.restrictedMana?.length ?? 0) > 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 4,
+                      marginTop: 4,
+                      fontSize: 10.5
+                    }}
+                  >
+                    {Array.from(
+                      (activeSeatObj.restrictedMana || []).reduce((acc, u) => {
+                        const k = `${u.type}::${u.restriction.label}`;
+                        const existing = acc.get(k);
+                        if (existing) existing.count += 1;
+                        else acc.set(k, { type: u.type, label: u.restriction.label, source: u.sourceName, count: 1 });
+                        return acc;
+                      }, new Map<string, { type: string; label: string; source: string; count: number }>()).values()
+                    ).map(item => (
+                      <span
+                        key={`${item.type}::${item.label}`}
+                        title={`CR 106.6 Restricted Mana from ${item.source}: ${item.label}`}
+                        style={{
+                          padding: '2px 6px',
+                          borderRadius: 6,
+                          background: 'rgba(245, 158, 11, 0.16)',
+                          border: '1px solid rgba(245, 158, 11, 0.45)',
+                          color: '#fde68a',
+                          fontWeight: 600
+                        }}
+                      >
+                        🔒 {`{${item.type}}`}×{item.count} &middot; {item.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </aside>
             </div>
           </section>
@@ -2198,6 +2234,9 @@ export const App: React.FC = () => {
               </button>
               <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: targetSeat, name: 'Gold', typeLine: 'Token Artifact — Gold', oracleText: 'Sacrifice this artifact: Add one mana of any color.', count: 1 }); setCtxMenu(null); }}>
                 🪙 Create Gold Token
+              </button>
+              <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: targetSeat, name: 'Powerstone', typeLine: 'Token Artifact — Powerstone', oracleText: "{T}: Add {C}. This mana can't be spent to cast a nonartifact spell.", count: 1 }); setCtxMenu(null); }}>
+                💎 Create Powerstone Token
               </button>
               <button type="button" onClick={() => { ctrl.dispatch({ type: 'CREATE_TOKEN', seatIdx: targetSeat, name: 'Clue', typeLine: 'Token Artifact — Clue', count: 1 }); setCtxMenu(null); }}>
                 🔍 Create Clue Token

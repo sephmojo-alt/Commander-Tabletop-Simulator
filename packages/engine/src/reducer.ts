@@ -33,6 +33,8 @@ import {
 import { runReplacementPipeline } from './pipeline/replacement.js';
 import { runSbaLoop } from './pipeline/sba.js';
 import {
+  buildAbilitySpendContext,
+  buildSpellSpendContext,
   cloneGameState,
   createEmptyManaPool,
   createEmptyZones,
@@ -41,7 +43,7 @@ import {
   makeCardObject,
   nextRandom,
   parseManaCost,
-  payManaCostFromPool
+  payManaCostForContext
 } from './state.js';
 import {
   TURN_STEPS,
@@ -50,6 +52,7 @@ import {
   type CardTemplate,
   type GameAction,
   type GameState,
+  type ManaSpendRestriction,
   type ManaType,
   type QueuedTrigger,
   type ReduceResult,
@@ -60,6 +63,24 @@ import {
 
 /** CR 106.1a: The five colors of mana. Colorless ('C') is NOT a color (CR 106.1b). */
 const FIVE_MANA_COLORS: ManaType[] = ['W', 'U', 'B', 'R', 'G'];
+
+function depositProducedMana(
+  player: GameState['players'][number],
+  produced: ManaType[],
+  sourceName: string,
+  restriction?: ManaSpendRestriction
+): void {
+  if (restriction) {
+    if (!player.restrictedMana) player.restrictedMana = [];
+    for (const m of produced) {
+      player.restrictedMana.push({ type: m, sourceName, restriction });
+    }
+  } else {
+    for (const m of produced) {
+      player.manaPool[m] += 1;
+    }
+  }
+}
 
 function getAllowedColorsForManaAbility(
   state: GameState,
@@ -381,6 +402,7 @@ function startNextMatchGame(
     p.lost = false;
     p.lostReason = undefined;
     p.manaPool = createEmptyManaPool();
+    p.restrictedMana = [];
     p.counters = { poison: 0, energy: 0, experience: 0, rad: 0, storm: 0 };
     p.commanderTax = 0;
     p.commanderDamageTaken = {};
@@ -880,6 +902,7 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
   // Empty floating mana on every step transition (CR 500.4)
   for (const p of state.players) {
     p.manaPool = createEmptyManaPool();
+    p.restrictedMana = [];
   }
   state.step = nextStep;
   resetPriorityToActivePlayer(state);
@@ -1340,6 +1363,11 @@ function executeEffectListInternal(
         if (primaryTarget && primaryTarget.kind === 'stack' && primaryTarget.id) {
           const stIdx = state.stack.findIndex(s => s.id === primaryTarget.id);
           if (stIdx !== -1) {
+            const targetItem = state.stack[stIdx];
+            if (targetItem.cantBeCountered) {
+              appendLog(state, ctrlSeat, 'action', `${targetItem.name} can't be countered (${item.name} had no effect).`);
+              break;
+            }
             const [countered] = state.stack.splice(stIdx, 1);
             if (countered.kind === 'spell' && countered.cardId && state.cards[countered.cardId]) {
               executeMoveCardWithReplacement(state, state.cards[countered.cardId], 'graveyard', events);
@@ -3262,12 +3290,12 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
             if (sacManaAb.sacSelf) {
               executeMoveCardWithReplacement(state, card, 'graveyard', events);
             }
-            player.manaPool[action.manaType] += amount;
+            depositProducedMana(player, Array(amount).fill(action.manaType), activeFaceName, sacManaAb.manaRestriction);
             appendLog(
               state,
               action.seatIdx,
               'action',
-              `${player.name} sacrificed ${activeFaceName} for ${Array(amount).fill(`{${action.manaType}}`).join('')}.`
+              `${player.name} sacrificed ${activeFaceName} for ${Array(amount).fill(`{${action.manaType}}`).join('')}${sacManaAb.manaRestriction ? ` [${sacManaAb.manaRestriction.label}]` : ''}.`
             );
             break;
           }
@@ -3293,12 +3321,12 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           if (sacManaAb.sacSelf) {
             executeMoveCardWithReplacement(state, card, 'graveyard', events);
           }
-          player.manaPool[singleColor] += amount;
+          depositProducedMana(player, Array(amount).fill(singleColor), activeFaceName, sacManaAb.manaRestriction);
           appendLog(
             state,
             action.seatIdx,
             'action',
-            `${player.name} sacrificed ${activeFaceName} for ${Array(amount).fill(`{${singleColor}}`).join('')}.`
+            `${player.name} sacrificed ${activeFaceName} for ${Array(amount).fill(`{${singleColor}}`).join('')}${sacManaAb.manaRestriction ? ` [${sacManaAb.manaRestriction.label}]` : ''}.`
           );
           break;
         }
@@ -3347,7 +3375,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
             ? [...chosenAb.producesMana]
             : Array(amt).fill(action.manaType);
         if (chosenAb.tapCost) card.tapped = true;
-        for (const m of produced) player.manaPool[m] += 1;
+        depositProducedMana(player, produced, activeFaceName, chosenAb.manaRestriction);
         if (chosenAb.lifeCost && chosenAb.lifeCost > 0) {
           player.life -= chosenAb.lifeCost;
           enqueueTriggersForEvent(state, 'LIFE_LOST', action.seatIdx, undefined, chosenAb.lifeCost);
@@ -3359,7 +3387,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           state,
           action.seatIdx,
           'action',
-          `${player.name} tapped ${activeFaceName} for ${produced.map(m => `{${m}}`).join('')}${chosenAb.lifeCost ? ` (paid ${chosenAb.lifeCost} life -> ${player.life})` : ''}.`
+          `${player.name} tapped ${activeFaceName} for ${produced.map(m => `{${m}}`).join('')}${chosenAb.manaRestriction ? ` [${chosenAb.manaRestriction.label}]` : ''}${chosenAb.lifeCost ? ` (paid ${chosenAb.lifeCost} life -> ${player.life})` : ''}.`
         );
         break;
       }
@@ -3389,9 +3417,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           ? Array(detAb.manaAmount || 1).fill(allowedColors[0])
           : (detAb.producesMana?.length ? [...detAb.producesMana] : [allowedColors[0]]);
       if (detAb.tapCost) card.tapped = true;
-      for (const m of detProduced) {
-        player.manaPool[m] += 1;
-      }
+      depositProducedMana(player, detProduced, activeFaceName, detAb.manaRestriction);
       if (detAb.lifeCost && detAb.lifeCost > 0) {
         player.life -= detAb.lifeCost;
         enqueueTriggersForEvent(state, 'LIFE_LOST', action.seatIdx, undefined, detAb.lifeCost);
@@ -3403,7 +3429,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         state,
         action.seatIdx,
         'action',
-        `${player.name} tapped ${activeFaceName} for ${detProduced.map(m => `{${m}}`).join('')}${detAb.lifeCost ? ` (paid ${detAb.lifeCost} life -> ${player.life})` : ''}.`
+        `${player.name} tapped ${activeFaceName} for ${detProduced.map(m => `{${m}}`).join('')}${detAb.manaRestriction ? ` [${detAb.manaRestriction.label}]` : ''}${detAb.lifeCost ? ` (paid ${detAb.lifeCost} life -> ${player.life})` : ''}.`
       );
       break;
     }
@@ -3534,11 +3560,12 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         }
       }
 
-      // Pay mana cost (supports autoTap!)
+      // Pay mana cost (supports autoTap & CR 106.6 restricted mana!)
       if (ab.manaCost) {
         const parsedCost = parseManaCost(ab.manaCost);
+        const abSpendCtx = buildAbilitySpendContext(card, d);
         if (action.autoTap !== false) {
-          const tapChoices = computeAutoTapChoices(state, action.seatIdx, parsedCost);
+          const tapChoices = computeAutoTapChoices(state, action.seatIdx, parsedCost, abSpendCtx);
           if (tapChoices === null) {
             warnings.push(`Not enough mana to activate ${ab.label || ab.costText}.`);
             break;
@@ -3547,7 +3574,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
             const sc = state.cards[ch.cardId];
             if (sc) {
               sc.tapped = true;
-              for (const m of ch.produced) player.manaPool[m] += 1;
+              depositProducedMana(player, ch.produced, sc.name, ch.manaRestriction);
               if (ch.lifeCost && ch.lifeCost > 0) {
                 player.life -= ch.lifeCost;
                 enqueueTriggersForEvent(state, 'LIFE_LOST', action.seatIdx, undefined, ch.lifeCost);
@@ -3558,12 +3585,13 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
             }
           }
         }
-        const paidPool = payManaCostFromPool(player.manaPool, parsedCost);
-        if (!paidPool) {
+        const paidResult = payManaCostForContext(player.manaPool, player.restrictedMana, parsedCost, abSpendCtx);
+        if (!paidResult) {
           warnings.push(`Insufficient mana in pool for ${ab.label || ab.costText}.`);
           break;
         }
-        player.manaPool = paidPool;
+        player.manaPool = paidResult.nextPool;
+        player.restrictedMana = paidResult.nextRestrictedMana;
       }
 
       // Pay life cost
@@ -3594,12 +3622,12 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
       if (ab.kind === 'SAC_MANA') {
         const chosenColor = resolvedSacManaColor || 'W';
         const amt = ab.manaAmount || ab.producesMana?.length || 1;
-        player.manaPool[chosenColor] += amt;
+        depositProducedMana(player, Array(amt).fill(chosenColor), activeCardName, ab.manaRestriction);
         appendLog(
           state,
           action.seatIdx,
           'action',
-          `${player.name} sacrificed ${activeCardName} for ${Array(amt).fill(`{${chosenColor}}`).join('')}.`
+          `${player.name} sacrificed ${activeCardName} for ${Array(amt).fill(`{${chosenColor}}`).join('')}${ab.manaRestriction ? ` [${ab.manaRestriction.label}]` : ''}.`
         );
       } else if (ab.kind === 'EQUIP') {
         const tgt = action.targets![0];
@@ -3822,8 +3850,9 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
     case 'EMPTY_MANA_POOL': {
       const player = state.players[action.seatIdx];
       if (player) {
-        const hadMana = Object.values(player.manaPool).some(v => v > 0);
+        const hadMana = Object.values(player.manaPool).some(v => v > 0) || (player.restrictedMana?.length || 0) > 0;
         player.manaPool = createEmptyManaPool();
+        player.restrictedMana = [];
         if (hadMana) {
           appendLog(state, action.seatIdx, 'action', `${player.name} emptied their mana pool.`);
         }
@@ -3891,13 +3920,15 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         }
       }
 
+      let spentCantBeCountered = false;
       if (action.payMana || action.autoTap) {
         const parsedCost = parseManaCost(card.manaCost);
         if (card.zone === 'command' && card.isCommander) {
           parsedCost.generic += player.commanderTax;
         }
+        const spellSpendCtx = buildSpellSpendContext(card, state.derived.byCardId[card.id]);
         if (action.autoTap) {
-          const tapChoices = computeAutoTapChoices(state, action.seatIdx, parsedCost);
+          const tapChoices = computeAutoTapChoices(state, action.seatIdx, parsedCost, spellSpendCtx);
           if (tapChoices === null) {
             warnings.push(`Not enough mana available to cast ${card.name} (${card.manaCost}).`);
             break;
@@ -3906,7 +3937,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
             const srcCard = state.cards[ch.cardId];
             if (srcCard) {
               srcCard.tapped = true;
-              for (const m of ch.produced) player.manaPool[m] += 1;
+              depositProducedMana(player, ch.produced, srcCard.name, ch.manaRestriction);
               if (ch.lifeCost && ch.lifeCost > 0) {
                 player.life -= ch.lifeCost;
                 enqueueTriggersForEvent(state, 'LIFE_LOST', action.seatIdx, undefined, ch.lifeCost);
@@ -3917,12 +3948,14 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
             }
           }
         }
-        const paidPool = payManaCostFromPool(player.manaPool, parsedCost);
-        if (!paidPool) {
+        const paidResult = payManaCostForContext(player.manaPool, player.restrictedMana, parsedCost, spellSpendCtx);
+        if (!paidResult) {
           warnings.push(`Insufficient mana in pool to cast ${card.name} (${card.manaCost}).`);
           break;
         }
-        player.manaPool = paidPool;
+        player.manaPool = paidResult.nextPool;
+        player.restrictedMana = paidResult.nextRestrictedMana;
+        spentCantBeCountered = paidResult.spentCantBeCountered;
       }
 
       if (card.zone === 'command' && card.isCommander) {
@@ -3945,6 +3978,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         chosenModeIdx: action.chosenModeIdx,
         oracleText: card.oracleText,
         optional: false,
+        ...(spentCantBeCountered ? { cantBeCountered: true } : {}),
         targets: action.targets ? [...action.targets] : [],
         quickEffects: []
       };
@@ -4719,13 +4753,14 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         if (action.choice === 'PAY' && payer) {
           if (prompt.wardCost.mana) {
             const parsed = parseManaCost(prompt.wardCost.mana);
-            const tapChoices = computeAutoTapChoices(state, prompt.seatIdx, parsed);
+            const costCtx = { kind: 'COST_PAYMENT' as const };
+            const tapChoices = computeAutoTapChoices(state, prompt.seatIdx, parsed, costCtx);
             if (tapChoices !== null) {
               for (const ch of tapChoices) {
                 const sc = state.cards[ch.cardId];
                 if (sc) {
                   sc.tapped = true;
-                  for (const m of ch.produced) payer.manaPool[m] += 1;
+                  depositProducedMana(payer, ch.produced, sc.name, ch.manaRestriction);
                   if (ch.lifeCost && ch.lifeCost > 0) {
                     payer.life -= ch.lifeCost;
                     enqueueTriggersForEvent(state, 'LIFE_LOST', prompt.seatIdx, undefined, ch.lifeCost);
@@ -4735,9 +4770,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
                   }
                 }
               }
-              const nextPool = payManaCostFromPool(payer.manaPool, parsed);
-              if (nextPool) {
-                payer.manaPool = nextPool;
+              const paidRes = payManaCostForContext(payer.manaPool, payer.restrictedMana, parsed, costCtx);
+              if (paidRes) {
+                payer.manaPool = paidRes.nextPool;
+                payer.restrictedMana = paidRes.nextRestrictedMana;
                 paid = true;
               }
             }
@@ -4768,7 +4804,8 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           const parsedMana = prompt.cost.manaCost ? parseManaCost(prompt.cost.manaCost) : null;
           const canAffordEnergy = (payer.counters.energy || 0) >= needEnergy;
           const canAffordLife = payer.life >= needLife;
-          const tapChoices = parsedMana ? computeAutoTapChoices(state, prompt.seatIdx, parsedMana) : [];
+          const costCtx = { kind: 'COST_PAYMENT' as const };
+          const tapChoices = parsedMana ? computeAutoTapChoices(state, prompt.seatIdx, parsedMana, costCtx) : [];
           if (canAffordEnergy && canAffordLife && tapChoices !== null) {
             if (needEnergy > 0) {
               payer.counters.energy = (payer.counters.energy || 0) - needEnergy;
@@ -4782,7 +4819,7 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
                 const sc = state.cards[ch.cardId];
                 if (sc) {
                   sc.tapped = true;
-                  for (const m of ch.produced) payer.manaPool[m] += 1;
+                  depositProducedMana(payer, ch.produced, sc.name, ch.manaRestriction);
                   if (ch.lifeCost && ch.lifeCost > 0) {
                     payer.life -= ch.lifeCost;
                     enqueueTriggersForEvent(state, 'LIFE_LOST', prompt.seatIdx, undefined, ch.lifeCost);
@@ -4794,9 +4831,10 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
               }
             }
             if (parsedMana) {
-              const nextPool = payManaCostFromPool(payer.manaPool, parsedMana);
-              if (nextPool) {
-                payer.manaPool = nextPool;
+              const paidRes = payManaCostForContext(payer.manaPool, payer.restrictedMana, parsedMana, costCtx);
+              if (paidRes) {
+                payer.manaPool = paidRes.nextPool;
+                payer.restrictedMana = paidRes.nextRestrictedMana;
                 paid = true;
               }
             } else {
@@ -5012,12 +5050,12 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
         if (sacSelf) {
           executeMoveCardWithReplacement(state, card, 'graveyard', events);
         }
-        player.manaPool[chosen] += amount;
+        depositProducedMana(player, Array(amount).fill(chosen), prompt.cardName, matchedAb?.manaRestriction);
         appendLog(
           state,
           prompt.seatIdx,
           'action',
-          `${player.name} ${sacSelf ? 'sacrificed' : 'tapped'} ${prompt.cardName} for ${Array(amount).fill(`{${chosen}}`).join('')}${lifeCost ? ` (paid ${lifeCost} life -> ${player.life})` : ''}.`
+          `${player.name} ${sacSelf ? 'sacrificed' : 'tapped'} ${prompt.cardName} for ${Array(amount).fill(`{${chosen}}`).join('')}${matchedAb?.manaRestriction ? ` [${matchedAb.manaRestriction.label}]` : ''}${lifeCost ? ` (paid ${lifeCost} life -> ${player.life})` : ''}.`
         );
       }
       break;

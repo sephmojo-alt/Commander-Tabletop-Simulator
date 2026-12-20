@@ -993,6 +993,7 @@ interface QuickTokenPreset {
 const COMMON_TOKEN_PRESETS: QuickTokenPreset[] = [
   { name: 'Treasure', typeLine: 'Token Artifact — Treasure', oracleText: '{T}, Sacrifice this artifact: Add one mana of any color.' },
   { name: 'Gold', typeLine: 'Token Artifact — Gold', oracleText: 'Sacrifice this artifact: Add one mana of any color.' },
+  { name: 'Powerstone', typeLine: 'Token Artifact — Powerstone', oracleText: "{T}: Add {C}. This mana can't be spent to cast a nonartifact spell." },
   { name: 'Clue', typeLine: 'Token Artifact — Clue', oracleText: '{2}, Sacrifice this artifact: Draw a card.' },
   { name: 'Food', typeLine: 'Token Artifact — Food', oracleText: '{2}, {T}, Sacrifice this artifact: You gain 3 life.' },
   { name: 'Soldier', typeLine: 'Token Creature — Soldier', power: '1', toughness: '1', colors: ['W'] },

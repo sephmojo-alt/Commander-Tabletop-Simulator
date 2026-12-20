@@ -6,14 +6,23 @@
 import { checkAttackLegality, checkBlockLegality } from './combat.js';
 import { compileCardDSL } from './dsl/compiler.js';
 import { hasProtectionFrom } from './rules/nuances.js';
-import { canPayManaCost, createEmptyManaPool, parseManaCost } from './state.js';
+import {
+  buildAbilitySpendContext,
+  buildSpellSpendContext,
+  canPayManaCostForContext,
+  canRestrictedManaPayContext,
+  parseManaCost
+} from './state.js';
 import type {
   ActivatedAbilitySpec,
   CardObject,
   GameState,
   ManaPool,
+  ManaSpendContext,
+  ManaSpendRestriction,
   ManaType,
   ParsedManaCost,
+  RestrictedManaUnit,
   TargetRef,
   TargetRequirementKind
 } from './types/index.js';
@@ -21,11 +30,12 @@ import type {
 export interface ManaSourceCandidate {
   cardId: string;
   produces: ManaType[];
-  /** When set, tapping produces 1 mana of ANY single color in this list (e.g. Arcane Signet, Command Tower, dual lands) */
+  /** When set, tapping produces mana of ANY single color in this list (e.g. Arcane Signet, Command Tower, dual lands) */
   choiceColors?: ManaType[];
   isBasicLand: boolean;
   selfDamage?: number;
   lifeCost?: number;
+  manaRestriction?: ManaSpendRestriction;
 }
 
 export interface AutoTapChoice {
@@ -33,6 +43,7 @@ export interface AutoTapChoice {
   produced: ManaType[];
   selfDamage?: number;
   lifeCost?: number;
+  manaRestriction?: ManaSpendRestriction;
 }
 
 /**
@@ -55,7 +66,11 @@ export function getCommanderColorIdentity(state: GameState, seatIdx: number): Ma
   return Array.from(cols);
 }
 
-export function getUntappedManaSources(state: GameState, seatIdx: number): ManaSourceCandidate[] {
+export function getUntappedManaSources(
+  state: GameState,
+  seatIdx: number,
+  context?: ManaSpendContext
+): ManaSourceCandidate[] {
   const player = state.players[seatIdx];
   if (!player) return [];
   const out: ManaSourceCandidate[] = [];
@@ -79,7 +94,10 @@ export function getUntappedManaSources(state: GameState, seatIdx: number): ManaS
     }
 
     const dsl = compileCardDSL(card);
-    const manaAbs = dsl.activatedAbilities.filter(a => a.isManaAbility && !a.sacSelf);
+    // Filter mana abilities by CR 106.6 restriction compatibility with `context`!
+    const manaAbs = dsl.activatedAbilities.filter(
+      a => a.isManaAbility && !a.sacSelf && (!a.manaRestriction || !context || canRestrictedManaPayContext(a.manaRestriction, context))
+    );
     if (!manaAbs.length) continue;
 
     const cmdIdAb = manaAbs.find(a => a.producesCommanderIdentity);
@@ -93,14 +111,14 @@ export function getUntappedManaSources(state: GameState, seatIdx: number): ManaS
           choiceColors: idCols,
           isBasicLand: false,
           selfDamage: cmdIdAb.selfDamage,
-          lifeCost: cmdIdAb.lifeCost
+          lifeCost: cmdIdAb.lifeCost,
+          manaRestriction: cmdIdAb.manaRestriction
         });
       }
       continue;
     }
 
-    // Any-color mana sources (Birds of Paradise, City of Brass, Mana Confluence, Gilded Lotus, etc.)
-    // CR 106.1a/b: Strictly W/U/B/R/G unless allowedManaTypes explicitly includes 'C' ("mana of any type")
+    // Any-color mana sources (Birds of Paradise, City of Brass, Mana Confluence, Gilded Lotus, Cavern of Souls, Delighted Halfling)
     const anyColorAb = manaAbs.find(a => a.anyColor || (a.allowedManaTypes && a.allowedManaTypes.length > 1));
     if (anyColorAb) {
       const cols: ManaType[] = anyColorAb.allowedManaTypes?.length
@@ -113,12 +131,13 @@ export function getUntappedManaSources(state: GameState, seatIdx: number): ManaS
         choiceColors: cols,
         isBasicLand: false,
         selfDamage: anyColorAb.selfDamage,
-        lifeCost: anyColorAb.lifeCost
+        lifeCost: anyColorAb.lifeCost,
+        manaRestriction: anyColorAb.manaRestriction
       });
       continue;
     }
 
-    // Multiple single-mana color choices (dual lands, shocklands, fastlands, Mana Confluence)
+    // Multiple single-mana color choices (dual lands, shocklands, fastlands)
     const singleColorAbs = manaAbs.filter(a => a.producesMana?.length === 1);
     const multiManaAb = manaAbs.find(a => (a.producesMana?.length || 0) >= 2);
     if (singleColorAbs.length > 1 && !multiManaAb) {
@@ -129,7 +148,8 @@ export function getUntappedManaSources(state: GameState, seatIdx: number): ManaS
         choiceColors: uniqCols,
         isBasicLand: Boolean(d?.isBasicLand),
         selfDamage: singleColorAbs[0].selfDamage,
-        lifeCost: singleColorAbs[0].lifeCost
+        lifeCost: singleColorAbs[0].lifeCost,
+        manaRestriction: singleColorAbs[0].manaRestriction
       });
     } else {
       const bestAb = multiManaAb || singleColorAbs[0];
@@ -139,17 +159,21 @@ export function getUntappedManaSources(state: GameState, seatIdx: number): ManaS
           produces: bestAb.producesMana,
           isBasicLand: Boolean(d?.isBasicLand),
           selfDamage: bestAb.selfDamage,
-          lifeCost: bestAb.lifeCost
+          lifeCost: bestAb.lifeCost,
+          manaRestriction: bestAb.manaRestriction
         });
       }
     }
   }
 
-  // Prefer tapping painless basic lands first, then single-mana sources, then multi-mana / painful sources (Ancient Tomb)
+  // Prefer painless restricted sources first (when legal for context!), then basic lands, then flexible/painful sources
   return out.sort((a, b) => {
     const aPain = (a.selfDamage || 0) + (a.lifeCost || 0);
     const bPain = (b.selfDamage || 0) + (b.lifeCost || 0);
     if ((aPain > 0) !== (bPain > 0)) return aPain > 0 ? 1 : -1;
+    const aRestr = a.manaRestriction ? 1 : 0;
+    const bRestr = b.manaRestriction ? 1 : 0;
+    if (aRestr !== bRestr) return bRestr - aRestr;
     if (a.isBasicLand !== b.isBasicLand) return a.isBasicLand ? -1 : 1;
     const aFlex = a.choiceColors?.length || a.produces.length;
     const bFlex = b.choiceColors?.length || b.produces.length;
@@ -159,45 +183,80 @@ export function getUntappedManaSources(state: GameState, seatIdx: number): ManaS
 
 /**
  * Computes the exact untapped sources & chosen mana colors to pay `cost`
- * given `seatIdx`'s current floating `manaPool`. Returns `null` if unpayable!
+ * given `seatIdx`'s current floating `manaPool` + `restrictedMana` (CR 106.6). Returns `null` if unpayable!
  */
 export function computeAutoTapChoices(
   state: GameState,
   seatIdx: number,
-  cost: ParsedManaCost
+  cost: ParsedManaCost,
+  context: ManaSpendContext = { kind: 'COST_PAYMENT' }
 ): AutoTapChoice[] | null {
   const player = state.players[seatIdx];
   if (!player) return null;
 
   const pool: ManaPool = { ...player.manaPool };
-  if (canPayManaCost(pool, cost)) return [];
+  const restricted: RestrictedManaUnit[] = [...(player.restrictedMana || [])];
+  if (canPayManaCostForContext(pool, restricted, cost, context)) return [];
 
-  const sources = getUntappedManaSources(state, seatIdx);
+  const sources = getUntappedManaSources(state, seatIdx, context);
   const used: AutoTapChoice[] = [];
   const usedSet = new Set<string>();
 
+  const countAvailablePip = (col: ManaType): number => {
+    let total = pool[col];
+    for (const u of restricted) {
+      if (u.type === col && canRestrictedManaPayContext(u.restriction, context)) total += 1;
+    }
+    return total;
+  };
+
+  const addSourceMana = (src: ManaSourceCandidate, produced: ManaType[]) => {
+    if (src.manaRestriction) {
+      const srcName = state.cards[src.cardId]?.name || src.cardId;
+      for (const m of produced) {
+        restricted.push({ type: m, sourceName: srcName, restriction: src.manaRestriction });
+      }
+    } else {
+      for (const m of produced) pool[m] += 1;
+    }
+  };
+
   // Step 1: Satisfy colored & explicit colorless pips first
   for (const col of ['W', 'U', 'B', 'R', 'G', 'C'] as const) {
-    while (pool[col] < cost[col]) {
+    while (countAvailablePip(col) < cost[col]) {
       const src = sources.find(
         s => !usedSet.has(s.cardId) && (s.choiceColors ? s.choiceColors.includes(col) : s.produces.includes(col))
       );
       if (!src) return null;
       usedSet.add(src.cardId);
-      const produced: ManaType[] = src.choiceColors ? [col] : [...src.produces];
-      used.push({ cardId: src.cardId, produced, selfDamage: src.selfDamage, lifeCost: src.lifeCost });
-      for (const m of produced) pool[m] += 1;
+      const amt = src.produces.length || 1;
+      const produced: ManaType[] = src.choiceColors ? Array(amt).fill(col) : [...src.produces];
+      used.push({
+        cardId: src.cardId,
+        produced,
+        selfDamage: src.selfDamage,
+        lifeCost: src.lifeCost,
+        manaRestriction: src.manaRestriction
+      });
+      addSourceMana(src, produced);
     }
   }
 
-  // Step 2: Satisfy remaining generic mana
-  while (!canPayManaCost(pool, cost)) {
-    const src = sources.find(s => !usedSet.has(s.cardId));
+  // Step 2: Satisfy remaining generic mana (skipping cantPayGeneric sources like Jegantha!)
+  while (!canPayManaCostForContext(pool, restricted, cost, context)) {
+    const src = sources.find(s => !usedSet.has(s.cardId) && !s.manaRestriction?.cantPayGeneric);
     if (!src) return null;
     usedSet.add(src.cardId);
-    const produced: ManaType[] = src.choiceColors ? [src.choiceColors[0]] : [...src.produces];
-    used.push({ cardId: src.cardId, produced, selfDamage: src.selfDamage, lifeCost: src.lifeCost });
-    for (const m of produced) pool[m] += 1;
+    const amt = src.produces.length || 1;
+    const produced: ManaType[] = src.choiceColors ? Array(amt).fill(src.choiceColors[0]) : [...src.produces];
+    used.push({
+      cardId: src.cardId,
+      produced,
+      selfDamage: src.selfDamage,
+      lifeCost: src.lifeCost,
+      manaRestriction: src.manaRestriction
+    });
+    addSourceMana(src, produced);
   }
 
   return used;
@@ -206,9 +265,10 @@ export function computeAutoTapChoices(
 export function computeAutoTapPlan(
   state: GameState,
   seatIdx: number,
-  cost: ParsedManaCost
+  cost: ParsedManaCost,
+  context: ManaSpendContext = { kind: 'COST_PAYMENT' }
 ): string[] | null {
-  const choices = computeAutoTapChoices(state, seatIdx, cost);
+  const choices = computeAutoTapChoices(state, seatIdx, cost, context);
   return choices ? choices.map(c => c.cardId) : null;
 }
 
@@ -320,10 +380,10 @@ export function getPlayableHandCardIds(state: GameState, seatIdx: number): strin
     const isInstantSpeed = /\binstant\b/i.test(card.typeLine) || dsl.keywords.includes('Flash');
     if (!isInstantSpeed && !canSorcery) continue;
 
-    // Check mana affordability via current pool + untapped sources
+    // Check mana affordability via current pool + restrictedMana + legal untapped sources (CR 106.6)
     const cost = parseManaCost(card.manaCost);
     if (card.zone === 'command' && card.isCommander) cost.generic += player.commanderTax;
-    const plan = computeAutoTapPlan(state, seatIdx, cost);
+    const plan = computeAutoTapPlan(state, seatIdx, cost, buildSpellSpendContext(card, state.derived.byCardId[cid]));
     if (plan === null) continue;
 
     // If modal spell, at least one mode must be legally castable; otherwise check single targetRequirement
@@ -406,7 +466,7 @@ export function getActivatableAbilities(
       }
     }
     if (canActivate && ab.manaCost) {
-      const plan = computeAutoTapPlan(state, seatIdx, parseManaCost(ab.manaCost));
+      const plan = computeAutoTapPlan(state, seatIdx, parseManaCost(ab.manaCost), buildAbilitySpendContext(card, d));
       if (plan === null) {
         canActivate = false;
         reason = `Need ${ab.manaCost}`;

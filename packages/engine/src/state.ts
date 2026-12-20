@@ -4,14 +4,18 @@
 
 import type {
   CardObject,
+  DerivedCardState,
   FormatRules,
   GameFormat,
   GameState,
   ManaPool,
+  ManaSpendContext,
+  ManaSpendRestriction,
   MatchBestOf,
   MatchState,
   ParsedManaCost,
   PlayerState,
+  RestrictedManaUnit,
   RulesMode,
   StepId,
   StepStopConfig,
@@ -268,6 +272,183 @@ export function payManaCostFromPool(pool: ManaPool, cost: ParsedManaCost): ManaP
     genLeft -= take;
   }
   return rem;
+}
+
+export function buildSpellSpendContext(
+  card: Pick<CardObject, 'typeLine' | 'colors' | 'isCommander' | 'faces' | 'activeFaceIndex'>,
+  derived?: DerivedCardState
+): ManaSpendContext {
+  const activeFace = card.faces?.[card.activeFaceIndex || 0];
+  return {
+    kind: 'CAST_SPELL',
+    typeLine: derived?.typeLine || activeFace?.typeLine || card.typeLine || '',
+    colors: derived?.colors || card.colors || [],
+    isCommander: Boolean(card.isCommander)
+  };
+}
+
+export function buildAbilitySpendContext(
+  card: Pick<CardObject, 'typeLine' | 'colors' | 'faces' | 'activeFaceIndex'>,
+  derived?: DerivedCardState
+): ManaSpendContext {
+  const activeFace = card.faces?.[card.activeFaceIndex || 0];
+  return {
+    kind: 'ACTIVATE_ABILITY',
+    sourceTypeLine: derived?.typeLine || activeFace?.typeLine || card.typeLine || '',
+    sourceColors: derived?.colors || card.colors || []
+  };
+}
+
+function typeLineHasWord(typeLine: string, word: string): boolean {
+  return new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(typeLine);
+}
+
+/**
+ * CR 106.6: Evaluates whether a restricted mana unit can legally be spent in `context`.
+ */
+export function canRestrictedManaPayContext(
+  restriction: ManaSpendRestriction,
+  context: ManaSpendContext
+): boolean {
+  if (context.kind === 'CAST_SPELL') {
+    if (restriction.allowSpells === false) return false;
+    const tl = context.typeLine;
+    if (restriction.forbidSpellWithoutCardType && !typeLineHasWord(tl, restriction.forbidSpellWithoutCardType)) {
+      return false;
+    }
+    if (restriction.requireCommanderSpell && !context.isCommander) return false;
+    if (restriction.requireMulticoloredSpell && context.colors.length < 2) return false;
+    if (restriction.requireColorlessSpell && context.colors.length > 0) return false;
+    if (restriction.requireHistoricSpell) {
+      const isHistoric =
+        typeLineHasWord(tl, 'artifact') ||
+        typeLineHasWord(tl, 'legendary') ||
+        typeLineHasWord(tl, 'saga');
+      if (!isHistoric) return false;
+    }
+    if (
+      restriction.allowedSpellCardTypes?.length &&
+      !restriction.allowedSpellCardTypes.some(t => typeLineHasWord(tl, t))
+    ) {
+      return false;
+    }
+    if (
+      restriction.allowedSpellSupertypes?.length &&
+      !restriction.allowedSpellSupertypes.some(st => typeLineHasWord(tl, st))
+    ) {
+      return false;
+    }
+    if (
+      restriction.allowedSpellSubtypes?.length &&
+      !restriction.allowedSpellSubtypes.some(sub => typeLineHasWord(tl, sub))
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  if (context.kind === 'ACTIVATE_ABILITY') {
+    if (restriction.allowAbilities === false) return false;
+    const tl = context.sourceTypeLine;
+    if (restriction.requireColorlessAbilitySource && context.sourceColors.length > 0) return false;
+    if (
+      restriction.allowedAbilitySourceCardTypes?.length &&
+      !restriction.allowedAbilitySourceCardTypes.some(t => typeLineHasWord(tl, t))
+    ) {
+      return false;
+    }
+    if (
+      restriction.allowedAbilitySourceSubtypes?.length &&
+      !restriction.allowedAbilitySourceSubtypes.some(sub => typeLineHasWord(tl, sub))
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  return restriction.allowOtherCosts !== false;
+}
+
+/**
+ * Pays `cost` using eligible `restrictedMana` (CR 106.6) FIRST, then unrestricted `pool`.
+ * Respects `cantPayGeneric` (restricted units with `cantPayGeneric: true` cannot pay generic mana).
+ */
+export function payManaCostForContext(
+  pool: ManaPool,
+  restrictedMana: readonly RestrictedManaUnit[] | undefined,
+  cost: ParsedManaCost,
+  context: ManaSpendContext
+): { nextPool: ManaPool; nextRestrictedMana: RestrictedManaUnit[]; spentCantBeCountered: boolean } | null {
+  const allRestricted = restrictedMana ?? [];
+  if (allRestricted.length === 0) {
+    const paid = payManaCostFromPool(pool, cost);
+    if (!paid) return null;
+    return { nextPool: paid, nextRestrictedMana: [], spentCantBeCountered: false };
+  }
+
+  const nextPool: ManaPool = { ...pool };
+  const untouched: RestrictedManaUnit[] = [];
+  const usable: RestrictedManaUnit[] = [];
+  for (const unit of allRestricted) {
+    if (canRestrictedManaPayContext(unit.restriction, context)) {
+      usable.push(unit);
+    } else {
+      untouched.push(unit);
+    }
+  }
+  usable.sort((a, b) => Number(Boolean(b.restriction.cantPayGeneric)) - Number(Boolean(a.restriction.cantPayGeneric)));
+
+  const consumed = new Array<boolean>(usable.length).fill(false);
+  let spentCantBeCountered = false;
+
+  // Step 1: Specific colored & explicit colorless pips
+  for (const col of ['W', 'U', 'B', 'R', 'G', 'C'] as const) {
+    let remaining = cost[col];
+    for (let i = 0; i < usable.length && remaining > 0; i++) {
+      if (consumed[i] || usable[i].type !== col) continue;
+      consumed[i] = true;
+      remaining -= 1;
+      if (usable[i].restriction.cantBeCountered) spentCantBeCountered = true;
+    }
+    if (remaining > 0) {
+      if (nextPool[col] < remaining) return null;
+      nextPool[col] -= remaining;
+    }
+  }
+
+  // Step 2: Generic cost — eligible restricted units (excluding cantPayGeneric) FIRST, then unrestricted pool
+  let genLeft = cost.generic;
+  for (let i = 0; i < usable.length && genLeft > 0; i++) {
+    if (consumed[i] || usable[i].restriction.cantPayGeneric) continue;
+    consumed[i] = true;
+    genLeft -= 1;
+    if (usable[i].restriction.cantBeCountered) spentCantBeCountered = true;
+  }
+
+  for (const col of ['C', 'W', 'U', 'B', 'R', 'G'] as const) {
+    if (genLeft <= 0) break;
+    const take = Math.min(nextPool[col], genLeft);
+    nextPool[col] -= take;
+    genLeft -= take;
+  }
+
+  if (genLeft > 0) return null;
+
+  const nextRestrictedMana: RestrictedManaUnit[] = [
+    ...untouched,
+    ...usable.filter((_, idx) => !consumed[idx])
+  ];
+
+  return { nextPool, nextRestrictedMana, spentCantBeCountered };
+}
+
+export function canPayManaCostForContext(
+  pool: ManaPool,
+  restrictedMana: readonly RestrictedManaUnit[] | undefined,
+  cost: ParsedManaCost,
+  context: ManaSpendContext
+): boolean {
+  return payManaCostForContext(pool, restrictedMana, cost, context) !== null;
 }
 
 export interface CreateGameOptions {

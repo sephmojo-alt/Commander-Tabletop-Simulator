@@ -10,6 +10,7 @@ import type {
   CardObject,
   Color,
   ContinuousEffectSpec,
+  ManaSpendRestriction,
   ManaType,
   ModalSpellOption,
   QuickEffectSpec,
@@ -19,6 +20,133 @@ import type {
   TriggeredAbilitySpec,
   TriggerEventType
 } from '../types/index.js';
+
+/**
+ * CR 106.6: Universal Oracle-text parser for restricted mana spending clauses
+ * (Powerstone, Mishra's Workshop, Ancient Ziggurat, Jeweled Lotus, Cavern of Souls,
+ * Delighted Halfling, Jegantha, Pillar of the Paruns, Eldrazi Temple, Omen Hawker, etc.).
+ */
+export function parseManaSpendRestrictionClause(tailText: string): ManaSpendRestriction | undefined {
+  const cleaned = tailText.trim();
+  if (!cleaned) return undefined;
+
+  if (/this\s+mana\s+can't\s+be\s+spent\s+to\s+pay\s+generic\s+mana\s+costs/i.test(cleaned)) {
+    return {
+      label: "Can't pay generic costs",
+      allowSpells: true,
+      allowAbilities: true,
+      allowOtherCosts: true,
+      cantPayGeneric: true
+    };
+  }
+
+  const nonTypeMatch = cleaned.match(
+    /this\s+mana\s+can't\s+be\s+spent\s+to\s+cast\s+(?:a\s+|an\s+)?non(artifact|creature|enchantment|instant|sorcery|planeswalker)\s+spells?/i
+  );
+  if (nonTypeMatch) {
+    const reqType = nonTypeMatch[1].toLowerCase();
+    return {
+      label: `Can't cast non${reqType} spells`,
+      allowSpells: true,
+      allowAbilities: true,
+      allowOtherCosts: true,
+      forbidSpellWithoutCardType: reqType
+    };
+  }
+
+  if (/this\s+mana\s+can't\s+be\s+spent\s+to\s+cast\s+spells/i.test(cleaned)) {
+    return {
+      label: "Can't cast spells",
+      allowSpells: false,
+      allowAbilities: true,
+      allowOtherCosts: true
+    };
+  }
+
+  const onlyMatch = cleaned.match(/spend\s+this\s+mana\s+only\s+to\s+([^.]+)/i);
+  if (onlyMatch) {
+    let body = onlyMatch[1].trim();
+    const cantBeCountered = /,?\s*and\s+that\s+spell\s+can't\s+be\s+countered$/i.test(body);
+    if (cantBeCountered) {
+      body = body.replace(/,?\s*and\s+that\s+spell\s+can't\s+be\s+countered$/i, '').trim();
+    }
+    const hasCast = /\bcast\b/i.test(body);
+    const hasActivate = /\bactivate\s+abilities\b/i.test(body);
+    if (!hasCast && !hasActivate) return undefined;
+
+    const extractTypes = (phrase: string): string[] => {
+      const types: string[] = [];
+      if (/\bartifacts?\b/i.test(phrase)) types.push('artifact');
+      if (/\bcreatures?\b/i.test(phrase)) types.push('creature');
+      if (/\benchantments?\b/i.test(phrase)) types.push('enchantment');
+      if (/\binstants?\b/i.test(phrase)) types.push('instant');
+      if (/\bsorcer(?:y|ies)\b/i.test(phrase)) types.push('sorcery');
+      if (/\bplaneswalkers?\b/i.test(phrase)) types.push('planeswalker');
+      if (/\bbattles?\b/i.test(phrase)) types.push('battle');
+      return types;
+    };
+
+    const extractSubtypes = (phrase: string): string[] => {
+      const known = [
+        'Eldrazi', 'Sliver', 'Dragon', 'Wizard', 'Elf', 'Goblin', 'Zombie', 'Spirit',
+        'Ally', 'Elemental', 'Shrine', 'Vampire', 'Angel', 'Demon', 'Knight', 'Soldier',
+        'Merfolk', 'Human', 'Cat', 'Dog', 'Dinosaur', 'Phyrexian', 'Saga', 'Aura', 'Equipment'
+      ];
+      return known.filter(st => new RegExp(`\\b${st}s?\\b`, 'i').test(phrase));
+    };
+
+    const actSplit = body.split(/\bor\s+to\s+activate\s+abilities|\bor\s+activate\s+abilities/i);
+    const castClause = hasCast ? actSplit[0] : '';
+    const activateClause = hasActivate
+      ? (actSplit.length > 1 ? actSplit.slice(1).join(' ') : body.replace(/^activate\s+abilities/i, ''))
+      : '';
+
+    const allowedSpellCardTypes = hasCast ? extractTypes(castClause) : [];
+    const allowedSpellSupertypes = hasCast && /\blegendary\b/i.test(castClause) ? ['legendary'] : [];
+    const allowedSpellSubtypes = hasCast ? extractSubtypes(castClause) : [];
+    const requireCommanderSpell = hasCast && /\byour\s+commander\b/i.test(castClause);
+    const requireMulticoloredSpell = hasCast && /\bmulticolored\b/i.test(castClause);
+    const requireColorlessSpell = hasCast && /\bcolorless\b/i.test(castClause);
+    const requireHistoricSpell = hasCast && /\bhistoric\b/i.test(castClause);
+
+    const allowedAbilitySourceCardTypes = hasActivate ? extractTypes(activateClause) : [];
+    const allowedAbilitySourceSubtypes = hasActivate ? extractSubtypes(activateClause) : [];
+    const requireColorlessAbilitySource = hasActivate && /\bcolorless\b/i.test(activateClause);
+
+    const labelParts: string[] = [];
+    if (hasCast) {
+      if (requireCommanderSpell) labelParts.push('Commander only');
+      else if (requireHistoricSpell) labelParts.push('Historic spells only');
+      else if (requireMulticoloredSpell) labelParts.push('Multicolored spells only');
+      else if (allowedSpellSupertypes.length) labelParts.push('Legendary spells only');
+      else if (allowedSpellSubtypes.length) labelParts.push(`${requireColorlessSpell ? 'Colorless ' : ''}${allowedSpellSubtypes.join('/')} spells`);
+      else if (allowedSpellCardTypes.length) labelParts.push(`${allowedSpellCardTypes.join('/')} spells only`);
+      else labelParts.push('Specific spells only');
+    }
+    if (hasActivate) labelParts.push(hasCast ? 'or abilities' : 'Abilities only');
+    if (cantBeCountered) labelParts.push("(can't be countered)");
+
+    return {
+      label: labelParts.join(' '),
+      allowSpells: hasCast,
+      allowAbilities: hasActivate,
+      allowOtherCosts: false,
+      ...(allowedSpellCardTypes.length ? { allowedSpellCardTypes } : {}),
+      ...(allowedSpellSupertypes.length ? { allowedSpellSupertypes } : {}),
+      ...(allowedSpellSubtypes.length ? { allowedSpellSubtypes } : {}),
+      ...(requireCommanderSpell ? { requireCommanderSpell: true } : {}),
+      ...(requireMulticoloredSpell ? { requireMulticoloredSpell: true } : {}),
+      ...(requireColorlessSpell ? { requireColorlessSpell: true } : {}),
+      ...(requireHistoricSpell ? { requireHistoricSpell: true } : {}),
+      ...(allowedAbilitySourceCardTypes.length ? { allowedAbilitySourceCardTypes } : {}),
+      ...(allowedAbilitySourceSubtypes.length ? { allowedAbilitySourceSubtypes } : {}),
+      ...(requireColorlessAbilitySource ? { requireColorlessAbilitySource: true } : {}),
+      ...(cantBeCountered ? { cantBeCountered: true } : {})
+    };
+  }
+
+  return undefined;
+}
 
 export const CANONICAL_KEYWORDS = [
   'Double strike', 'First strike', 'Deathtouch', 'Lifelink', 'Trample',
@@ -1248,6 +1376,7 @@ function parseSingleSentenceEffects(
   const PREDEFINED_TOKEN_ORACLE: Record<string, string> = {
     Treasure: '{T}, Sacrifice this artifact: Add one mana of any color.',
     Gold: 'Sacrifice this artifact: Add one mana of any color.',
+    Powerstone: "{T}: Add {C}. This mana can't be spent to cast a nonartifact spell.",
     Clue: '{2}, Sacrifice this artifact: Draw a card.',
     Food: '{2}, {T}, Sacrifice this artifact: You gain 3 life.',
     Blood: '{1}, {T}, Discard a card, Sacrifice this artifact: Draw a card.',
@@ -1559,7 +1688,12 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
       return;
     }
 
-    // 4. Treasure / Gold / Black Lotus / Any-Color Sacrifice Mana (CR 106.1a/b: W/U/B/R/G ONLY, never Colorless unless "any type")
+    // Parse optional CR 106.6 mana spending restriction from trailing sentences of `effectText`
+    const firstDotIdx = effectText.indexOf('.');
+    const tailAfterAdd = (firstDotIdx >= 0 ? effectText.slice(firstDotIdx + 1) : '').trim();
+    const manaRestriction = parseManaSpendRestrictionClause(tailAfterAdd);
+
+    // 4. Treasure / Gold / Black Lotus / Jeweled Lotus / Any-Color Sacrifice Mana (CR 106.1a/b + 106.6)
     const sacAnyColorMatch = sacSelf
       ? effectText.match(/add\s+(one|two|three|four|\d+)\s+mana\s+of\s+any(?:\s+one)?\s+(color|type)\b/i)
       : null;
@@ -1588,6 +1722,7 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
         anyColor: true,
         manaAmount,
         allowedManaTypes,
+        ...(manaRestriction ? { manaRestriction } : {}),
         effectText
       });
       return;
@@ -1655,6 +1790,7 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
         anyColor: true,
         manaAmount,
         producesCommanderIdentity: true,
+        ...(manaRestriction ? { manaRestriction } : {}),
         effectText
       });
       return;
@@ -1690,6 +1826,7 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
         anyColor: true,
         manaAmount,
         allowedManaTypes,
+        ...(manaRestriction ? { manaRestriction } : {}),
         effectText
       });
       return;
@@ -1710,6 +1847,7 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
           selfDamage,
           isManaAbility: true,
           producesMana: [ch],
+          ...(manaRestriction ? { manaRestriction } : {}),
           effectText
         });
       });
@@ -1739,13 +1877,14 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
       selfDamage,
       isManaAbility,
       producesMana: producesMana.length ? producesMana : undefined,
+      ...(isManaAbility && manaRestriction ? { manaRestriction } : {}),
       requiresTarget: parsedGeneric.targetRequirement,
       spellEffects: parsedGeneric.spellEffects.length ? parsedGeneric.spellEffects : undefined,
       effectText
     });
   });
 
-  // Implicit Treasure / Gold / Clue / Food token abilities when oracleText is empty
+  // Implicit Treasure / Gold / Powerstone / Clue / Food token abilities when oracleText is empty
   const lowName = String(cardName || '').trim().toLowerCase();
   if (!abilities.length) {
     if (lowName === 'treasure') {
@@ -1761,6 +1900,20 @@ function parseActivatedAbilities(cleanText: string, typeLine: string, cardName: 
         costText: 'Sacrifice Gold', tapCost: false, sacSelf: true, isManaAbility: true,
         anyColor: true, manaAmount: 1, allowedManaTypes: ['W', 'U', 'B', 'R', 'G'],
         effectText: 'Add one mana of any color.'
+      });
+    } else if (lowName === 'powerstone') {
+      abilities.push({
+        actIdx: 124, kind: 'MANA', label: 'Add {C} (Powerstone)',
+        costText: '{T}', tapCost: true, sacSelf: false, isManaAbility: true,
+        producesMana: ['C'],
+        manaRestriction: {
+          label: "Can't cast nonartifact spells",
+          allowSpells: true,
+          allowAbilities: true,
+          allowOtherCosts: true,
+          forbidSpellWithoutCardType: 'artifact'
+        },
+        effectText: "Add {C}. This mana can't be spent to cast a nonartifact spell."
       });
     } else if (lowName === 'clue') {
       abilities.push({

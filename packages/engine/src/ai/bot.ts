@@ -5,8 +5,19 @@
 
 import { compileCardDSL } from '../dsl/compiler.js';
 import { checkAttackLegality, checkBlockLegality } from '../combat.js';
-import { canPayManaCost, createEmptyManaPool, parseManaCost } from '../state.js';
-import { getLegalTargetsForCard, getLegalTargetsForRequirement, getPlayableHandCardIds } from '../targeting.js';
+import {
+  buildSpellSpendContext,
+  canPayManaCost,
+  canPayManaCostForContext,
+  createEmptyManaPool,
+  parseManaCost
+} from '../state.js';
+import {
+  computeAutoTapChoices,
+  getLegalTargetsForCard,
+  getLegalTargetsForRequirement,
+  getPlayableHandCardIds
+} from '../targeting.js';
 import type { GameAction, GameState, ManaPool, TargetRef } from '../types/index.js';
 
 function getPotentialManaPool(state: GameState, seatIdx: number): { pool: ManaPool; untappedSources: Array<{ cardId: string; produces: Array<'W' | 'U' | 'B' | 'R' | 'G' | 'C'> }> } {
@@ -480,8 +491,7 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
       }
     }
 
-    // 4c. Cast highest mana-value playable permanent on curve!
-    const { pool: maxPool, untappedSources } = getPotentialManaPool(state, seatIdx);
+    // 4c. Cast highest mana-value playable permanent on curve (respecting CR 106.6 restricted mana!)
     const castableIds = [...player.zones.hand, ...player.zones.command]
       .filter(cid => {
         const c = state.cards[cid];
@@ -491,7 +501,7 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
         if (dsl.targetRequirement) return false;
         const cost = parseManaCost(c.manaCost);
         if (c.zone === 'command' && c.isCommander) cost.generic += player.commanderTax;
-        return canPayManaCost(maxPool, cost);
+        return computeAutoTapChoices(state, seatIdx, cost, buildSpellSpendContext(c, state.derived.byCardId[cid])) !== null;
       })
       .sort((a, b) => (state.cards[b]?.manaValue || 0) - (state.cards[a]?.manaValue || 0));
 
@@ -500,18 +510,20 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
       const spell = state.cards[targetSpellId];
       const cost = parseManaCost(spell.manaCost);
       if (spell.zone === 'command' && spell.isCommander) cost.generic += player.commanderTax;
+      const spellCtx = buildSpellSpendContext(spell, state.derived.byCardId[targetSpellId]);
 
-      if (canPayManaCost(player.manaPool, cost)) {
+      if (canPayManaCostForContext(player.manaPool, player.restrictedMana, cost, spellCtx)) {
         return { type: 'CAST_SPELL', seatIdx, cardId: targetSpellId, payMana: true };
       }
-      if (untappedSources.length > 0) {
-        const neededColor = (['W', 'U', 'B', 'R', 'G', 'C'] as const).find(col => player.manaPool[col] < cost[col]);
-        const bestSrc =
-          (neededColor && untappedSources.find(s => s.produces.includes(neededColor))) ||
-          untappedSources[0];
-        const chosenManaType =
-          neededColor && bestSrc.produces.includes(neededColor) ? neededColor : bestSrc.produces[0];
-        return { type: 'ACTIVATE_MANA_ABILITY', seatIdx, cardId: bestSrc.cardId, manaType: chosenManaType };
+      const plan = computeAutoTapChoices(state, seatIdx, cost, spellCtx);
+      if (plan && plan.length > 0) {
+        const firstTap = plan[0];
+        return {
+          type: 'ACTIVATE_MANA_ABILITY',
+          seatIdx,
+          cardId: firstTap.cardId,
+          manaType: firstTap.produced[0]
+        };
       }
     }
   }

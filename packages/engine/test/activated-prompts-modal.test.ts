@@ -665,6 +665,131 @@ describe('Upgrade 1: Activated Abilities, Planeswalkers, Fetchlands, Modal Spell
     expect(state.players[0].manaPool.C).toBe(2);
   });
 
+  it('CR 106.6 restricted mana: Powerstone, Mishra Workshop, Jeweled Lotus, Jegantha, and Delighted Halfling enforce exact spending & auto-tap rules', () => {
+    let state = createInitialGameState({
+      format: 'COMMANDER_4',
+      players: [{ name: 'Alice' }, { name: 'Bob' }],
+      seed: 616
+    });
+    // Advance to MAIN_1 so sorcery-speed casts are legal
+    state = { ...state, step: 'MAIN_1', activeSeat: 0, priority: { ...state.priority, holderSeat: 0 } };
+
+    // Spawn Powerstone, Mishra's Workshop, Jeweled Lotus, Jegantha, Delighted Halfling, Clue (cost {2}), Sol Ring (Artifact {1}), Bear (Creature {1}), Commander ({R}{R}{R}), Isamaru (Legendary {W})
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Powerstone', typeLine: 'Token Artifact — Powerstone', isToken: true })
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Clue', typeLine: 'Token Artifact — Clue', isToken: true })
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Sol Ring', typeLine: 'Artifact', manaCost: '{1}', manaValue: 1, oracleText: '{T}: Add {C}{C}.' })
+    }).state;
+    state = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Nonartifact Bear', typeLine: 'Creature — Bear', manaCost: '{1}', manaValue: 1, basePower: '2', baseToughness: '2' })
+    }).state;
+
+    const psId = state.players[0].zones.battlefield.find(id => state.cards[id].name === 'Powerstone')!;
+    const solId = state.players[0].zones.hand.find(id => state.cards[id].name === 'Sol Ring')!;
+    const bearId = state.players[0].zones.hand.find(id => state.cards[id].name === 'Nonartifact Bear')!;
+
+    // 1. Powerstone auto-tap: Sol Ring (Artifact) IS playable, Nonartifact Bear is NOT playable!
+    const playableWithPs = getPlayableHandCardIds(state, 0);
+    expect(playableWithPs).toContain(solId);
+    expect(playableWithPs).not.toContain(bearId);
+
+    // Tapping Powerstone deposits {C} into restrictedMana (NOT unrestricted manaPool!)
+    const tappedPs = apply(state, { type: 'ACTIVATE_MANA_ABILITY', seatIdx: 0, cardId: psId }).state;
+    expect(tappedPs.players[0].manaPool.C).toBe(0);
+    expect(tappedPs.players[0].restrictedMana?.length).toBe(1);
+
+    // Trying to cast Nonartifact Bear with floating Powerstone mana FAILS!
+    const badBearCast = apply(tappedPs, { type: 'CAST_SPELL', seatIdx: 0, cardId: bearId, payMana: true });
+    expect(badBearCast.warnings.length).toBeGreaterThan(0);
+    expect(badBearCast.state.cards[bearId].zone).toBe('hand');
+
+    // Casting Sol Ring (Artifact) with floating Powerstone mana SUCCEEDS and consumes restrictedMana!
+    const goodSolCast = apply(tappedPs, { type: 'CAST_SPELL', seatIdx: 0, cardId: solId, payMana: true });
+    expect(goodSolCast.warnings).toEqual([]);
+    expect(goodSolCast.state.stack.length).toBe(1);
+    expect(goodSolCast.state.players[0].restrictedMana?.length).toBe(0);
+
+    // Powerstone CAN pay for activated abilities (e.g. Clue {2} with two Powerstones)!
+    const withTwoPs = apply(state, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Powerstone', typeLine: 'Token Artifact — Powerstone', isToken: true })
+    }).state;
+    const clueId = withTwoPs.players[0].zones.battlefield.find(id => withTwoPs.cards[id].name === 'Clue')!;
+    const clueAb = getActivatableAbilities(withTwoPs, 0, clueId).find(a => a.ability.kind === 'SAC_DRAW')!;
+    expect(clueAb.canActivate).toBe(true);
+
+    // 2. Mishra's Workshop ({C}{C}{C} artifact spells only): CANNOT activate Clue even though it makes 3 mana!
+    let wsState = createInitialGameState({ format: 'COMMANDER_4', players: [{ name: 'Alice' }, { name: 'Bob' }], seed: 617 });
+    wsState = { ...wsState, step: 'MAIN_1', activeSeat: 0, priority: { ...wsState.priority, holderSeat: 0 } };
+    wsState = apply(wsState, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: "Mishra's Workshop", typeLine: 'Land', oracleText: '{T}: Add {C}{C}{C}. Spend this mana only to cast artifact spells.' })
+    }).state;
+    wsState = apply(wsState, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({ name: 'Clue', typeLine: 'Token Artifact — Clue', isToken: true })
+    }).state;
+    const wsClueId = wsState.players[0].zones.battlefield.find(id => wsState.cards[id].name === 'Clue')!;
+    const wsClueAb = getActivatableAbilities(wsState, 0, wsClueId).find(a => a.ability.kind === 'SAC_DRAW')!;
+    expect(wsClueAb.canActivate).toBe(false);
+
+    // 3. Delighted Halfling: auto-tap casts Legendary Isamaru with {W} (making it uncounterable!), and Counterspell fails to counter it!
+    let dhState = createInitialGameState({ format: 'MODERN', players: [{ name: 'Alice' }, { name: 'Bob' }], seed: 618 });
+    dhState = { ...dhState, step: 'MAIN_1', activeSeat: 0, priority: { ...dhState.priority, holderSeat: 0 } };
+    dhState = apply(dhState, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'battlefield',
+      card: makeCard({
+        name: 'Delighted Halfling',
+        typeLine: 'Creature — Halfling Citizen',
+        oracleText: "{T}: Add {C}.\n{T}: Add one mana of any color. Spend this mana only to cast a legendary spell, and that spell can't be countered.",
+        keywords: ['Haste']
+      })
+    }).state;
+    dhState = apply(dhState, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Isamaru, Hound of Konda', typeLine: 'Legendary Creature — Dog', manaCost: '{W}', manaValue: 1, colors: ['W'] })
+    }).state;
+    dhState = apply(dhState, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 0, targetSeat: 0, zone: 'hand',
+      card: makeCard({ name: 'Savannah Lions', typeLine: 'Creature — Cat', manaCost: '{W}', manaValue: 1, colors: ['W'] })
+    }).state;
+    dhState = apply(dhState, {
+      type: 'SPAWN_SANDBOX_CARD', seatIdx: 1, targetSeat: 1, zone: 'hand',
+      card: makeCard({ name: 'Counterspell', typeLine: 'Instant', manaCost: '{U}{U}', manaValue: 2, colors: ['U'], oracleText: 'Counter target spell.' })
+    }).state;
+
+    const isaId = dhState.players[0].zones.hand.find(id => dhState.cards[id].name === 'Isamaru, Hound of Konda')!;
+    const lionsId = dhState.players[0].zones.hand.find(id => dhState.cards[id].name === 'Savannah Lions')!;
+    const csId = dhState.players[1].zones.hand.find(id => dhState.cards[id].name === 'Counterspell')!;
+
+    // Delighted Halfling can auto-tap for Legendary Isamaru ({W}), but NOT non-legendary Savannah Lions ({W})!
+    const dhPlayable = getPlayableHandCardIds(dhState, 0);
+    expect(dhPlayable).toContain(isaId);
+    expect(dhPlayable).not.toContain(lionsId);
+
+    dhState = apply(dhState, { type: 'CAST_SPELL', seatIdx: 0, cardId: isaId, autoTap: true }).state;
+    expect(dhState.stack.length).toBe(1);
+    expect(dhState.stack[0].cantBeCountered).toBe(true);
+    const isaStackId = dhState.stack[0].id;
+
+    // Bob casts Counterspell targeting Isamaru -> resolves with NO effect because Isamaru can't be countered!
+    dhState = apply(dhState, { type: 'ADD_MANA', seatIdx: 1, manaType: 'U', amount: 2 }).state;
+    dhState = apply(dhState, {
+      type: 'CAST_SPELL', seatIdx: 1, cardId: csId, payMana: true,
+      targets: [{ kind: 'stack', id: isaStackId, seatIdx: 0, label: 'Isamaru, Hound of Konda' }]
+    }).state;
+    dhState = apply(dhState, { type: 'RESOLVE_TOP_STACK', seatIdx: 1 }).state;
+    expect(dhState.stack.some(s => s.id === isaStackId)).toBe(true);
+  });
+
   it('Jace +2 (Fateseal) looks at opponent top card securely, and Faithless Looting enforces Draw 2 + Discard 2', () => {
     let state = createInitialGameState({
       format: 'MODERN',

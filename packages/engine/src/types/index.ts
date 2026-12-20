@@ -415,6 +415,53 @@ export interface ModalSpellOption {
   targetRequirement?: TargetRequirementKind;
 }
 
+export interface ManaSpendRestriction {
+  /** Human-readable restriction label (e.g. "Can't cast nonartifact spells", "Commander only"). */
+  label: string;
+  allowSpells?: boolean;
+  allowAbilities?: boolean;
+  allowOtherCosts?: boolean;
+  cantPayGeneric?: boolean;
+  /** Required spell card types (lowercase e.g. 'artifact', 'creature', 'instant', 'sorcery'). */
+  allowedSpellCardTypes?: string[];
+  /** Required spell supertypes (e.g. 'legendary'). */
+  allowedSpellSupertypes?: string[];
+  /** Required spell subtypes (e.g. 'Eldrazi', 'Dragon'). */
+  allowedSpellSubtypes?: string[];
+  requireMulticoloredSpell?: boolean;
+  requireColorlessSpell?: boolean;
+  requireHistoricSpell?: boolean;
+  requireCommanderSpell?: boolean;
+  /** Negative spell filter (e.g. Powerstone: forbid spells lacking 'artifact'). */
+  forbidSpellWithoutCardType?: string;
+  allowedAbilitySourceCardTypes?: string[];
+  allowedAbilitySourceSubtypes?: string[];
+  requireColorlessAbilitySource?: boolean;
+  cantBeCountered?: boolean;
+}
+
+export interface RestrictedManaUnit {
+  type: ManaType;
+  sourceName: string;
+  restriction: ManaSpendRestriction;
+}
+
+export type ManaSpendContext =
+  | {
+      kind: 'CAST_SPELL';
+      typeLine: string;
+      colors: Color[];
+      isCommander: boolean;
+    }
+  | {
+      kind: 'ACTIVATE_ABILITY';
+      sourceTypeLine: string;
+      sourceColors: Color[];
+    }
+  | {
+      kind: 'COST_PAYMENT';
+    };
+
 export interface ActivatedAbilitySpec {
   actIdx: number;
   kind?: 'MANA' | 'EQUIP' | 'LOYALTY' | 'FETCH_LAND' | 'SAC_DRAW' | 'SAC_GAIN_LIFE' | 'SAC_MANA' | 'GENERIC';
@@ -435,6 +482,8 @@ export interface ActivatedAbilitySpec {
   manaAmount?: number;
   /** Explicit legal mana choices for this ability; Colorless ('C') is ONLY legal if explicitly listed here. */
   allowedManaTypes?: ManaType[];
+  /** CR 106.6: Spending restriction parsed from Oracle text (Powerstone, Mishra's Workshop, Jeweled Lotus, etc.). */
+  manaRestriction?: ManaSpendRestriction;
   fetchSubtypes?: string[];
   requiresTarget?: TargetRequirementKind;
   spellEffects?: SpellEffectSpec[];
@@ -590,6 +639,8 @@ export interface StackItem {
   triggerKey?: string;
   oracleText: string;
   optional: boolean;
+  /** True when spell cannot be countered due to restricted mana rider (e.g. Cavern of Souls / Delighted Halfling). */
+  cantBeCountered?: boolean;
   targets: TargetRef[];
   quickEffects: QuickEffectSpec[];
 }
@@ -658,6 +709,8 @@ export interface PlayerState {
   lost: boolean;
   lostReason?: string;
   manaPool: ManaPool;
+  /** CR 106.6: Floating mana units carrying spending restrictions (empties alongside manaPool). */
+  restrictedMana?: RestrictedManaUnit[];
   counters: Record<string, number>; // poison, energy, experience, rad, storm...
   commanderTax: number;
   commanderDamageTaken: Record<number, number>; // sourceSeat -> damage
