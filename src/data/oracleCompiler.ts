@@ -1305,6 +1305,18 @@ function compileEffectBody(
       }
     }
 
+    // Batch 4a: Switch target creature power and toughness until end of turn
+    if (/^switch\s+(?:target\s+)?creature(?:'s|s')?\s+power\s+and\s+toughness\b/i.test(c)) {
+      effects.push({ kind: EffectPrimitiveKind.ModifyPowerToughness, target: { kind: 'TARGET_CREATURE' }, swap: true, duration: 'END_OF_TURN' } as never);
+      continue;
+    }
+
+    // Batch 4b: Gain life equal to mana value
+    if (/\bgains?\s+life\s+equal\s+to\s+(?:its|that\s+permanent's|that\s+artifact's)\s+mana\s+value\b/i.test(c)) {
+      effects.push({ kind: EffectPrimitiveKind.GainLife, amount: { kind: 'MANA_VALUE' } } as never);
+      continue;
+    }
+
     // 12. Tap / Untap target or ~
     const tapMatch = c.match(/^(tap|untap)\s+(.+)$/i);
     if (tapMatch) {
@@ -2324,7 +2336,7 @@ function parseActivatedCosts(costPart: string): readonly CostComponent[] | null 
       });
       continue;
     }
-    const exileGy = part.match(/^exile\s+(?:a|an|one|two|three|\d+)\s+(.+?)\s+cards?\s+from\s+(?:your|their)\s+graveyard$/i);
+    const exileGy = part.match(/^exile\s+(?:a|an|one|two|three|\d+)\s+(?:(.+?)\s+)?cards?\s+from\s+(?:your|their)\s+graveyard$/i);
     if (exileGy) {
       costs.push({
         kind: CostComponentKind.ExileCard,
