@@ -312,4 +312,83 @@ describe('Oracle-Text Trigger Watcher (oracleTriggerCheck.ts)', () => {
     expect(missed[0]?.cardNameOrRule).toContain('Blood Artist');
     expect(missed[0]?.summary).toContain('MISSED_TRIGGER');
   });
+
+  it('does not register phantom Phelia delayed triggers on fizzle / 0-target up-to-one resolves and uses StepChanged details.to', () => {
+    const base = makeBaseState();
+    const phelia = createCardObject({
+      id: 'phelia_1',
+      cardInstanceKey: 'phelia_1',
+      cardDefId: 'phelia',
+      ownerId: 'p1',
+      zone: Zone.Battlefield,
+      base: makeDummyCard(
+        'Phelia, Exuberant Shepherd',
+        "Whenever Phelia attacks, exile up to one other target nonland permanent. At the beginning of the next end step, return that card to the battlefield under its owner's control.",
+        ['Dog'],
+      ),
+      timestamp: 10,
+    });
+    const bfState: GameState = {
+      ...base,
+      step: TurnStep.DeclareAttackers,
+      phase: TurnPhase.Combat,
+      battlefield: ['phelia_1'],
+      objects: { ...base.objects, phelia_1: phelia },
+    };
+
+    const ledger = createAuditLedger();
+    // 1. Phelia resolves with 0 targets (no targetSelection) and 2. Phelia fizzles — neither should create a delayed trigger
+    ledger.recordEvents(bfState, [
+      {
+        id: 'e1',
+        type: EventType.StackItemResolved,
+        playerId: 'p1',
+        sourceId: 'phelia_1',
+        turnNumber: 3,
+        step: TurnStep.DeclareAttackers,
+        timestamp: 20,
+        details: {
+          stackItemKind: 'TRIGGERED_ABILITY',
+          sourceName: 'Phelia, Exuberant Shepherd',
+          oracleText: phelia.base.oracleText,
+        },
+      },
+      {
+        id: 'e2',
+        type: EventType.StackItemFizzled,
+        playerId: 'p1',
+        sourceId: 'phelia_1',
+        turnNumber: 3,
+        step: TurnStep.DeclareAttackers,
+        timestamp: 21,
+        details: {
+          stackItemKind: 'TRIGGERED_ABILITY',
+          sourceName: 'Phelia, Exuberant Shepherd',
+          oracleText: phelia.base.oracleText,
+        },
+      },
+    ]);
+    // Advance to END_STEP -> 0 phantom MISSED_TRIGGER violations
+    const endState: GameState = { ...bfState, step: TurnStep.EndStep, phase: TurnPhase.Ending };
+    ledger.recordEvents(endState, [
+      {
+        id: 'e3',
+        type: EventType.StepChanged,
+        playerId: 'p1',
+        turnNumber: 3,
+        step: TurnStep.EndStep,
+        timestamp: 22,
+        details: { from: TurnStep.Main2, to: TurnStep.EndStep },
+      },
+      {
+        id: 'e4',
+        type: EventType.PriorityGranted,
+        playerId: 'p1',
+        turnNumber: 3,
+        step: TurnStep.EndStep,
+        timestamp: 23,
+      },
+    ]);
+    expect(auditOracleTriggers(ledger, 4)).toHaveLength(0);
+  });
 });

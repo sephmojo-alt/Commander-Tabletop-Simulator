@@ -118,6 +118,13 @@ export interface CompactStateDiff {
   }[];
   readonly continuousEffectsAdded: number;
   readonly continuousEffectSummaries?: readonly string[];
+  readonly tappedChanges?: readonly { readonly cardName: string; readonly tapped: boolean }[];
+  readonly attachmentsChanged?: readonly {
+    readonly attachmentName: string;
+    readonly targetName: string;
+  }[];
+  readonly libraryShuffled?: boolean;
+  readonly manaPaidCount?: number;
   readonly pendingChoiceBefore: string;
   readonly pendingChoiceAfter: string;
   readonly eventTypes: readonly string[];
@@ -214,6 +221,10 @@ export function computeCompactStateDiff(
   }[] = [];
   let continuousEffectsAdded = 0;
   const continuousEffectSummaries: string[] = [];
+  const tappedChanges: { readonly cardName: string; readonly tapped: boolean }[] = [];
+  const attachmentsChanged: { readonly attachmentName: string; readonly targetName: string }[] = [];
+  let libraryShuffled = false;
+  let manaPaidCount = 0;
 
   for (const evt of events) {
     if (evt.type === EventType.ZoneChanged) {
@@ -331,6 +342,27 @@ export function computeCompactStateDiff(
           });
         }
       }
+    } else if (
+      (evt.type === EventType.PermanentTapped || evt.type === EventType.PermanentUntapped) &&
+      evt.objectId
+    ) {
+      const obj = stateAfter.objects[evt.objectId] ?? stateBefore?.objects[evt.objectId];
+      tappedChanges.push({
+        cardName: obj ? (obj.computed?.effective ?? obj.base).name : evt.objectId,
+        tapped: evt.type === EventType.PermanentTapped,
+      });
+    } else if (evt.type === EventType.Attached && evt.objectId) {
+      const attObj = stateAfter.objects[evt.objectId] ?? stateBefore?.objects[evt.objectId];
+      const tgtId = typeof evt.details?.attachedTo === 'string' ? evt.details.attachedTo : undefined;
+      const tgtObj = tgtId ? (stateAfter.objects[tgtId] ?? stateBefore?.objects[tgtId]) : undefined;
+      attachmentsChanged.push({
+        attachmentName: attObj ? (attObj.computed?.effective ?? attObj.base).name : evt.objectId,
+        targetName: tgtObj ? (tgtObj.computed?.effective ?? tgtObj.base).name : (tgtId ?? '?'),
+      });
+    } else if (evt.type === EventType.Shuffled) {
+      libraryShuffled = true;
+    } else if (evt.type === EventType.ManaSpent) {
+      manaPaidCount += 1;
     }
   }
 
@@ -354,6 +386,10 @@ export function computeCompactStateDiff(
     librarySearches,
     continuousEffectsAdded,
     ...(continuousEffectSummaries.length > 0 ? { continuousEffectSummaries } : {}),
+    ...(tappedChanges.length > 0 ? { tappedChanges } : {}),
+    ...(attachmentsChanged.length > 0 ? { attachmentsChanged } : {}),
+    ...(libraryShuffled ? { libraryShuffled: true } : {}),
+    ...(manaPaidCount > 0 ? { manaPaidCount } : {}),
     pendingChoiceBefore: stateBefore?.pendingChoice?.kind ?? 'none',
     pendingChoiceAfter: stateAfter.pendingChoice?.kind ?? 'none',
     eventTypes: events.map((e) => e.type),

@@ -421,7 +421,7 @@ export function auditTargets(
     }
   }
 
-  return [...violations, ...auditOracleTriggers(ledger, seed)];
+  return violations;
 }
 
 // ---------------------------------------------------------------------------
@@ -477,7 +477,7 @@ export function auditApnap(
   }
   checkBatch(batch);
 
-  return [...violations, ...auditOracleTriggers(ledger, seed)];
+  return violations;
 }
 
 // ---------------------------------------------------------------------------
@@ -532,7 +532,7 @@ export function auditSbaAndPriority(
     }
   }
 
-  return [...violations, ...auditOracleTriggers(ledger, seed)];
+  return violations;
 }
 
 // ---------------------------------------------------------------------------
@@ -777,7 +777,7 @@ export function auditLayersAndTimestamps(
     }
   }
 
-  return [...violations, ...auditOracleTriggers(ledger, seed)];
+  return violations;
 }
 
 // ---------------------------------------------------------------------------

@@ -39,6 +39,9 @@ import {
   judgeEventTriggers,
   judgeResolution,
   loadSemanticJudgeCache,
+  makeSemanticCacheKey,
+  normalizeAbilityOrFaceKey,
+  SEMANTIC_CACHE_VERSION,
   type OllamaGenerateRequest,
   type SemanticJudgeVerdict,
 } from './semanticJudge';
@@ -1131,5 +1134,213 @@ describe('Generic Cached Semantic Oracle Judge (Mocked Ollama)', () => {
     expect(sigA).toBe(
       'clause-contract :: Phelia, Exuberant Shepherd (semantic-judge :: WRONG_STATE) :: FRONT:delayed_trigger',
     );
+  });
+
+  it('Auditor v5: normalizes reflexive_trg_<N> -> reflexive_trg in cache keys, drops empty-missingEffect WRONG_STATE on legal diffs, and allows CR 603.12 reflexive, CR 603.7 delayed, and SHUFFLED fail-to-find', () => {
+    expect(SEMANTIC_CACHE_VERSION).toBe('v5');
+    expect(normalizeAbilityOrFaceKey('FRONT:reflexive_trg_12')).toBe('FRONT:reflexive_trg');
+    expect(normalizeAbilityOrFaceKey('FRONT:reflexive_trg_99')).toBe('FRONT:reflexive_trg');
+
+    const k1 = makeSemanticCacheKey({
+      cardDefId: 'Guide of Souls',
+      abilityOrFaceKey: 'FRONT:reflexive_trg_12',
+      oracleTextHash: 'abc123',
+      eventType: 'STACK_RESOLVE',
+      deltaFingerprint: 'fp1',
+    });
+    const k2 = makeSemanticCacheKey({
+      cardDefId: 'Guide of Souls',
+      abilityOrFaceKey: 'FRONT:reflexive_trg_45',
+      oracleTextHash: 'abc123',
+      eventType: 'STACK_RESOLVE',
+      deltaFingerprint: 'fp1',
+    });
+    expect(k1).toBe(k2);
+    expect(k1).toContain('v5::guide_of_souls::FRONT:reflexive_trg::');
+
+    const baseDiff = {
+      players: {
+        p1: {
+          lifeDelta: 0,
+          energyDelta: 0,
+          poisonDelta: 0,
+          handSizeDelta: 0,
+          graveyardSizeDelta: 0,
+          librarySizeDelta: 0,
+        },
+      },
+      zoneTransitions: [] as readonly {
+        readonly cardName: string;
+        readonly fromZone: string;
+        readonly toZone: string;
+        readonly ownerId?: string;
+        readonly controllerId?: string;
+      }[],
+      battlefieldAdded: [] as readonly string[],
+      battlefieldRemoved: [] as readonly string[],
+      transformedObjects: [] as readonly {
+        readonly name: string;
+        readonly activeFaceName: string;
+        readonly isTransformed: boolean;
+      }[],
+      counterDeltas: [] as readonly {
+        readonly target: string;
+        readonly counterType: string;
+        readonly delta: number;
+      }[],
+      damageDealt: [] as readonly { readonly target: string; readonly amount: number }[],
+      tokensCreated: [] as readonly string[],
+      triggersQueued: [] as readonly {
+        readonly sourceName: string;
+        readonly abilityId?: string;
+        readonly reflexive?: boolean;
+        readonly delayed?: boolean;
+      }[],
+      triggersPushed: [] as readonly { readonly sourceName: string; readonly abilityId?: string }[],
+      delayedTriggersCreated: [] as readonly string[],
+      librarySearches: [] as readonly { readonly lookedAtCount?: number }[],
+      continuousEffectsAdded: 0,
+      pendingChoiceBefore: 'none',
+      pendingChoiceAfter: 'none',
+      eventTypes: [] as readonly string[],
+    };
+    const zeroDelta = {
+      lifeDelta: 0,
+      energyDelta: 0,
+      zoneChanges: 0,
+      countersDelta: 0,
+      damageDealt: 0,
+      tokensCreated: 0,
+      cardsDrawn: 0,
+      continuousEffectsAdded: 0,
+      pendingChoiceKind: 'none',
+    };
+
+    let ollamaCalls = 0;
+    const emptyWrongStateTransport = (_req: OllamaGenerateRequest) => {
+      ollamaCalls += 1;
+      return JSON.stringify({
+        response: JSON.stringify({
+          reasoning: 'Legal deltas observed.',
+          status: 'WRONG_STATE',
+          missingEffect: '',
+          confidence: 0.9,
+        }),
+      });
+    };
+    const localCache = new Map<string, SemanticJudgeVerdict>();
+
+    // 1. Empty missingEffect WRONG_STATE dropped to OK when stateDiff has legal life+energy deltas
+    const droppedWrong = judgeResolution(
+      {
+        cardDefId: 'guide',
+        cardName: 'Guide of Souls',
+        abilityOrFaceKey: 'FRONT:guide_etb_energy',
+        kind: 'TRIGGERED_ABILITY',
+        oracleText: 'Whenever another creature you control enters, you gain 1 life and get {E}.',
+        eventType: 'STACK_RESOLVE',
+        diff: {
+          ...baseDiff,
+          players: {
+            p1: {
+              lifeDelta: 1,
+              energyDelta: 1,
+              poisonDelta: 0,
+              handSizeDelta: 0,
+              graveyardSizeDelta: 0,
+              librarySizeDelta: 0,
+            },
+          },
+          counterDeltas: [{ target: 'p1', counterType: 'ENERGY', delta: 1 }],
+          eventTypes: ['LIFE_CHANGED', 'COUNTER_ADDED', 'STACK_ITEM_RESOLVED'],
+        },
+        delta: { ...zeroDelta, lifeDelta: 1, energyDelta: 1, countersDelta: 1 },
+        turn: 2,
+        step: 'MAIN_1',
+        seq: 10,
+        seed: 1,
+      },
+      { cache: localCache, persistToDisk: false, transport: emptyWrongStateTransport },
+    );
+    expect(droppedWrong.verdict.status).toBe('OK');
+    expect(ollamaCalls).toBe(1);
+
+    // 2. Legal CR 603.12 reflexive trigger queueing -> deterministic OK (0 extra Ollama calls)
+    const reflexiveQueued = judgeResolution(
+      {
+        cardDefId: 'guide',
+        cardName: 'Guide of Souls',
+        abilityOrFaceKey: 'FRONT:guide_attack_trigger',
+        kind: 'TRIGGERED_ABILITY',
+        oracleText:
+          'Whenever you attack, you may pay {E}{E}{E}. When you do, put two +1/+1 counters and a flying counter on target attacking creature.',
+        eventType: 'STACK_RESOLVE',
+        diff: {
+          ...baseDiff,
+          counterDeltas: [{ target: 'p1', counterType: 'ENERGY', delta: -3 }],
+          triggersQueued: [{ sourceName: 'Guide of Souls', reflexive: true }],
+          eventTypes: ['COUNTER_REMOVED', 'TRIGGER_QUEUED', 'STACK_ITEM_RESOLVED'],
+        },
+        delta: { ...zeroDelta, energyDelta: -3, triggersQueued: 1 },
+        turn: 3,
+        step: 'DECLARE_ATTACKERS',
+        seq: 20,
+        seed: 1,
+      },
+      { cache: localCache, persistToDisk: false, transport: emptyWrongStateTransport },
+    );
+    expect(reflexiveQueued.verdict.status).toBe('OK');
+
+    // 3. Legal CR 603.7 delayed-trigger creation (Phelia exile + next end step return) -> deterministic OK
+    const delayedCreated = judgeResolution(
+      {
+        cardDefId: 'phelia',
+        cardName: 'Phelia, Exuberant Shepherd',
+        abilityOrFaceKey: 'FRONT:phelia_attack_trigger',
+        kind: 'TRIGGERED_ABILITY',
+        oracleText:
+          "Whenever Phelia attacks, exile up to one other target nonland permanent. At the beginning of the next end step, return that card to the battlefield under its owner's control.",
+        eventType: 'STACK_RESOLVE',
+        diff: {
+          ...baseDiff,
+          zoneTransitions: [{ cardName: 'Savannah Lions', fromZone: 'BATTLEFIELD', toZone: 'EXILE' }],
+          delayedTriggersCreated: ["At the beginning of the next end step, return that card..."],
+          eventTypes: ['ZONE_CHANGED', 'STACK_ITEM_RESOLVED'],
+        },
+        delta: { ...zeroDelta, zoneChanges: 1, delayedTriggersCreated: 1 },
+        turn: 4,
+        step: 'DECLARE_ATTACKERS',
+        seq: 30,
+        seed: 1,
+      },
+      { cache: localCache, persistToDisk: false, transport: emptyWrongStateTransport },
+    );
+    expect(delayedCreated.verdict.status).toBe('OK');
+
+    // 4. Legal CR 701.19b SHUFFLED fail-to-find outcome (e.g. Citanul Flute) -> deterministic OK
+    const failToFind = judgeResolution(
+      {
+        cardDefId: 'flute',
+        cardName: 'Citanul Flute',
+        abilityOrFaceKey: 'FRONT:ab_0_act',
+        kind: 'ACTIVATED_ABILITY',
+        oracleText:
+          '{X}, {T}: Search your library for a creature card with mana value X or less, reveal it, put it into your hand, then shuffle.',
+        eventType: 'STACK_RESOLVE',
+        diff: {
+          ...baseDiff,
+          libraryShuffled: true,
+          eventTypes: ['SHUFFLED', 'STACK_ITEM_RESOLVED'],
+        },
+        delta: { ...zeroDelta, libraryShuffled: true },
+        turn: 5,
+        step: 'MAIN_1',
+        seq: 40,
+        seed: 1,
+      },
+      { cache: localCache, persistToDisk: false, transport: emptyWrongStateTransport },
+    );
+    expect(failToFind.verdict.status).toBe('OK');
+    expect(ollamaCalls).toBe(1);
   });
 });

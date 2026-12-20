@@ -432,6 +432,7 @@ export enum EffectPrimitiveKind {
   Transform = 'TRANSFORM',
   Regenerate = 'REGENERATE',
   RevealHand = 'REVEAL_HAND',
+  SacrificeUnlessPay = 'SACRIFICE_UNLESS_PAY',
   NoOp = 'NO_OP',
 }
 
@@ -605,6 +606,11 @@ export type EffectPrimitive =
       readonly kind: EffectPrimitiveKind.Attach;
       readonly attachmentRecipient: EffectRecipient;
       readonly targetRecipient: EffectRecipient;
+    }
+  | {
+      readonly kind: EffectPrimitiveKind.SacrificeUnlessPay;
+      readonly recipient: EffectRecipient;
+      readonly manaCost: ManaCost;
     }
   | {
       readonly kind: EffectPrimitiveKind.NoOp;

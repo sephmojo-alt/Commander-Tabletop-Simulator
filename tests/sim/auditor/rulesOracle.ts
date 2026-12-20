@@ -32,6 +32,7 @@ import {
   isZeroDelta,
   judgeEventTriggers,
   judgeResolution,
+  normalizeAbilityOrFaceKey,
   type ResolutionDeltaSummary,
   type SemanticClauseJudge,
   type SemanticJudgeOptions,
@@ -511,6 +512,10 @@ export function evaluateStep(
       let continuousEffectsAdded = 0;
       let triggersQueuedCount = 0;
       let librarySearchesCount = 0;
+      let tapChangesCount = 0;
+      let attachmentsChangedCount = 0;
+      let sawShuffle = false;
+      let manaPaidCount = 0;
       let sawEnergyGain = snapEnergyDelta > 0;
       let promptedForPayment = state.pendingChoice?.kind === PendingChoiceKind.OptionalPayment;
       let promptedForBounce = state.pendingChoice?.kind === PendingChoiceKind.ChoosePermanentToBounce;
@@ -572,6 +577,21 @@ export function evaluateStep(
         }
         if (rel.event?.type === EventType.SearchExecuted) {
           librarySearchesCount += 1;
+        }
+        if (
+          rel.event?.type === EventType.PermanentTapped ||
+          rel.event?.type === EventType.PermanentUntapped
+        ) {
+          tapChangesCount += 1;
+        }
+        if (rel.event?.type === EventType.Attached) {
+          attachmentsChangedCount += 1;
+        }
+        if (rel.event?.type === EventType.Shuffled) {
+          sawShuffle = true;
+        }
+        if (rel.event?.type === EventType.ManaSpent) {
+          manaPaidCount += 1;
         }
       };
 
@@ -744,16 +764,41 @@ export function evaluateStep(
           triggersQueued: Math.max(triggersQueuedCount, entry.stateDiff?.triggersQueued?.length ?? 0),
           delayedTriggersCreated: delayedCreatedCount,
           librarySearches: Math.max(librarySearchesCount, entry.stateDiff?.librarySearches?.length ?? 0),
+          tapChanges: Math.max(tapChangesCount, entry.stateDiff?.tappedChanges?.length ?? 0),
+          attachmentsChanged: Math.max(
+            attachmentsChangedCount,
+            entry.stateDiff?.attachmentsChanged?.length ?? 0,
+          ),
+          libraryShuffled:
+            sawShuffle ||
+            entry.stateDiff?.libraryShuffled === true ||
+            entry.stateDiff?.eventTypes.includes('SHUFFLED') === true,
+          manaPaid: Math.max(manaPaidCount, entry.stateDiff?.manaPaidCount ?? 0),
           pendingChoiceKind: state.pendingChoice?.kind ?? 'none',
         };
         const chosenZeroUpToTargets =
           /\bup to (?:one|two|three|\d+)\b/i.test(oracleText) &&
           entry.targetSelection !== undefined &&
           entry.targetSelection.targetIds.length === 0;
+        // CR 701.21a: tapping an already-tapped (or untapping an already-untapped) target is legal and produces no state change
+        const tapVerbMatch = oracleText.match(/(?:^|[:.\s])(tap|untap)\s+target\b/i);
+        const firstTargetId = entry.targetSelection?.targetIds[0];
+        const firstTargetObj = firstTargetId ? state.objects[firstTargetId] : undefined;
+        const targetAlreadyInDesiredTapState =
+          tapVerbMatch !== null &&
+          firstTargetObj !== undefined &&
+          firstTargetObj.zone === Zone.Battlefield &&
+          firstTargetObj.tapped === (tapVerbMatch[1]!.toLowerCase() === 'tap');
+        const isDelayedReturnMissingExile =
+          String(entry.payload.abilityId ?? '').startsWith('delayed_') &&
+          /\breturn\s+that\s+card\s+to\s+the\s+battlefield\b/i.test(oracleText) &&
+          state.exile.length === 0;
         const isOptionalOrLookOnly =
           /\byou may\b/i.test(oracleText) ||
           /\blook at the top\b/i.test(oracleText) ||
           chosenZeroUpToTargets ||
+          targetAlreadyInDesiredTapState ||
+          isDelayedReturnMissingExile ||
           entry.payload.optional === true;
         if (isZeroDelta(deltaSummary) && !isOptionalOrLookOnly) {
           oracle.violations.push({
@@ -790,7 +835,7 @@ export function evaluateStep(
           const kindStr = String(
             entry.payload.kind ?? entry.payload.stackItemKind ?? (isTriggeredOrActivated ? 'ABILITY' : 'SPELL'),
           );
-          const abilityOrFaceKey = `${faceKey}:${abilityId ?? kindStr}`;
+          const abilityOrFaceKey = normalizeAbilityOrFaceKey(`${faceKey}:${abilityId ?? kindStr}`);
           const mergedOpts: SemanticJudgeOptions = {
             ...(options?.semanticJudgeOptions ?? {}),
             ...(options?.semanticJudge !== undefined ? { customJudge: options.semanticJudge } : {}),
@@ -801,6 +846,7 @@ export function evaluateStep(
           const minConfidence = mergedOpts.minConfidence ?? 0.6;
           const ctrlEnergyBefore = prevSnapshot?.players[controllerId]?.energyCounters ?? controllerEnergy;
           const ctrlLifeGained = state.players[controllerId]?.lifeGainedThisTurn ?? 0;
+          const sourceOnBattlefield = srcObj !== undefined && srcObj.zone === Zone.Battlefield;
           const judged = judgeResolution(
             {
               cardDefId,
@@ -819,6 +865,9 @@ export function evaluateStep(
               controllerLifeGainedThisTurn: ctrlLifeGained,
               optional: Boolean(entry.payload.optional === true || /\byou may\b/i.test(oracleText)),
               wasKicked: entry.payload.wasKicked === true,
+              targetAlreadyInDesiredTapState,
+              sourceOnBattlefield,
+              exiledCardMissing: isDelayedReturnMissingExile,
               delta: deltaSummary,
               turn: entry.turn,
               step: entry.step,

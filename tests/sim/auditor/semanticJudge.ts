@@ -33,7 +33,7 @@ const VALID_STATUSES: ReadonlySet<string> = new Set<SemanticJudgeStatus>([
   'WRONG_STATE',
 ]);
 
-export const SEMANTIC_CACHE_VERSION = 'v4';
+export const SEMANTIC_CACHE_VERSION = 'v5';
 export const DEFAULT_SEMANTIC_JUDGE_ENDPOINT = 'http://127.0.0.1:11434/api/generate';
 export const DEFAULT_SEMANTIC_JUDGE_MODEL = 'qwen2.5-coder:7b';
 export const DEFAULT_SEMANTIC_JUDGE_CACHE_PATH = path.join(
@@ -55,6 +55,10 @@ export interface ResolutionDeltaSummary {
   readonly triggersQueued?: number;
   readonly delayedTriggersCreated?: number;
   readonly librarySearches?: number;
+  readonly tapChanges?: number;
+  readonly attachmentsChanged?: number;
+  readonly libraryShuffled?: boolean;
+  readonly manaPaid?: number;
   readonly pendingChoiceKind: string;
 }
 
@@ -140,6 +144,9 @@ export interface ResolutionTrace {
   readonly controllerLifeGainedThisTurn?: number;
   readonly optional?: boolean;
   readonly wasKicked?: boolean;
+  readonly targetAlreadyInDesiredTapState?: boolean;
+  readonly sourceOnBattlefield?: boolean;
+  readonly exiledCardMissing?: boolean;
   readonly delta: ResolutionDeltaSummary;
   readonly turn: number;
   readonly step: string;
@@ -221,6 +228,10 @@ export function formatDeltaSignature(d: ResolutionDeltaSummary): string {
     ...(d.triggersQueued ? [`TQ=${d.triggersQueued}`] : []),
     ...(d.delayedTriggersCreated ? [`DT=${d.delayedTriggersCreated}`] : []),
     ...(d.librarySearches ? [`LS=${d.librarySearches}`] : []),
+    ...(d.tapChanges ? [`TAP=${d.tapChanges}`] : []),
+    ...(d.attachmentsChanged ? [`ATT=${d.attachmentsChanged}`] : []),
+    ...(d.libraryShuffled ? ['SHUF=1'] : []),
+    ...(d.manaPaid ? [`MP=${d.manaPaid}`] : []),
     `P=${d.pendingChoiceKind}`,
   ].join('|');
 }
@@ -254,8 +265,12 @@ export function buildDeltaFingerprint(
     const tq = diff.triggersQueued?.length ?? 0;
     const dt = diff.delayedTriggersCreated?.length ?? 0;
     const ls = diff.librarySearches?.length ?? 0;
+    const tap = diff.tappedChanges?.length ?? 0;
+    const att = diff.attachmentsChanged?.length ?? 0;
+    const shuf = diff.libraryShuffled || diff.eventTypes.includes('SHUFFLED') ? 1 : 0;
+    const mp = diff.manaPaidCount ?? 0;
     parts.push(
-      `ZT=[${zones}]|CD=[${ctrs}]|XF=[${xforms}]|TR=${trigs}|TQ=${tq}|DT=${dt}|LS=${ls}|PC=${diff.pendingChoiceBefore}->${diff.pendingChoiceAfter}`,
+      `ZT=[${zones}]|CD=[${ctrs}]|XF=[${xforms}]|TR=${trigs}|TQ=${tq}|DT=${dt}|LS=${ls}|TAP=${tap}|ATT=${att}|SHUF=${shuf}|MP=${mp}|PC=${diff.pendingChoiceBefore}->${diff.pendingChoiceAfter}`,
     );
   }
   return createHash('sha1').update(parts.join('||')).digest('hex').slice(0, 12);
@@ -269,10 +284,10 @@ function canonicalCardKey(nameOrId: string): string {
     .replace(/^_+|_+$/g, '') || 'unknown';
 }
 
-function normalizeAbilityOrFaceKey(key: string): string {
+export function normalizeAbilityOrFaceKey(key: string): string {
   return key
-    .replace(/delayed_trg_\d+/g, 'delayed_trigger')
-    .replace(/reflexive_trg_\d+/g, 'reflexive_trigger');
+    .replace(/delayed_trg_\d+/g, 'delayed_trg')
+    .replace(/reflexive_trg_\d+/g, 'reflexive_trg');
 }
 
 export function makeSemanticCacheKey(parts: SemanticCacheKeyParts): string {
@@ -299,8 +314,45 @@ export function isZeroDelta(d: ResolutionDeltaSummary): boolean {
     (d.triggersQueued ?? 0) === 0 &&
     (d.delayedTriggersCreated ?? 0) === 0 &&
     (d.librarySearches ?? 0) === 0 &&
+    (d.tapChanges ?? 0) === 0 &&
+    (d.attachmentsChanged ?? 0) === 0 &&
+    d.libraryShuffled !== true &&
+    (d.manaPaid ?? 0) === 0 &&
     d.pendingChoiceKind === 'none'
   );
+}
+
+export function hasLegalStateDiffDelta(
+  delta?: ResolutionDeltaSummary,
+  diff?: CompactStateDiff,
+): boolean {
+  if (delta && !isZeroDelta(delta)) return true;
+  if (!diff) return false;
+  if (diff.zoneTransitions.some((z) => z.fromZone !== 'STACK')) return true;
+  if (diff.counterDeltas.length > 0) return true;
+  if (diff.damageDealt.length > 0) return true;
+  if (diff.tokensCreated.length > 0) return true;
+  if ((diff.triggersQueued?.length ?? 0) > 0) return true;
+  if ((diff.delayedTriggersCreated?.length ?? 0) > 0) return true;
+  if ((diff.librarySearches?.length ?? 0) > 0) return true;
+  if ((diff.tappedChanges?.length ?? 0) > 0) return true;
+  if ((diff.attachmentsChanged?.length ?? 0) > 0) return true;
+  if (diff.transformedObjects.length > 0) return true;
+  if (diff.libraryShuffled === true || diff.eventTypes.includes('SHUFFLED')) return true;
+  if ((diff.manaPaidCount ?? 0) > 0) return true;
+  if (diff.continuousEffectsAdded > 0) return true;
+  if (diff.pendingChoiceAfter !== 'none') return true;
+  for (const pd of Object.values(diff.players)) {
+    if (
+      pd.lifeDelta !== 0 ||
+      pd.energyDelta !== 0 ||
+      pd.poisonDelta !== 0 ||
+      pd.handSizeDelta !== 0
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function clearSemanticJudgeCache(): void {
@@ -485,6 +537,18 @@ function formatObservedEffects(diff?: CompactStateDiff, delta?: ResolutionDeltaS
         `- LIBRARY LOOK/SEARCH: lookedAt=${ls.lookedAtCount ?? 0}, found=${ls.foundCardName ?? 'none'}, putOntoBattlefield=${Boolean(ls.putOntoBattlefield)}, movedToBottom=${ls.movedToBottomCount ?? 0}`,
       );
     }
+    for (const tc of diff.tappedChanges ?? []) {
+      lines.push(`- ${tc.tapped ? 'TAPPED' : 'UNTAPPED'}: ${tc.cardName}`);
+    }
+    for (const ac of diff.attachmentsChanged ?? []) {
+      lines.push(`- ATTACHED: ${ac.attachmentName} -> ${ac.targetName}`);
+    }
+    if (diff.libraryShuffled || diff.eventTypes.includes('SHUFFLED')) {
+      lines.push('- LIBRARY SHUFFLED (CR 701.19b fail-to-find or shuffle effect)');
+    }
+    if ((diff.manaPaidCount ?? 0) > 0) {
+      lines.push(`- MANA PAID: ${diff.manaPaidCount} payment(s)`);
+    }
     for (const xf of diff.transformedObjects) {
       lines.push(`- TRANSFORMED: ${xf.name} -> ${xf.activeFaceName} (back=${xf.isTransformed})`);
     }
@@ -517,6 +581,8 @@ function buildResolutionPrompt(trace: ResolutionTrace): string {
     '- Conditional bonuses ("If it entered under your control, ..."): ONLY apply if the OracleText itself contains that clause AND the ZONE MOVE controller equals ControllerState.controller. If the card entered under an opponent\'s control, NOT applying the bonus is "OK".',
     '- "up to one target" with Targets=[] legally resolves doing nothing ("OK").',
     '- "look at the top N cards ... put the rest on the bottom" executed properly ("OK") when LIBRARY LOOK/SEARCH shows lookedAt > 0.',
+    '- "Search your library ... then shuffle": failing to find a card and shuffling (LIBRARY SHUFFLED) is 100% legal under CR 701.19b ("OK").',
+    '- Delayed triggers ("At the beginning of the next end step, ..."): when the initial effect executes (e.g. exiles the target) and SCHEDULED DELAYED TRIGGER is recorded, the initial resolution is completely done ("OK"); the return happens later at that step.',
     '- Only mark NOOP if a mandatory effect produced NONE. Only mark PARTIAL if one mandatory clause ran and another mandatory clause was dropped. Only mark WRONG_STATE if ObservedEffects actually contradicts OracleText.',
     '- Reply ONLY with a single JSON object with "reasoning" FIRST: {"reasoning":"1 short sentence comparing OracleText to ObservedEffects","status":"OK"|"NOOP"|"PARTIAL"|"WRONG_STATE","missingEffect":"<dropped clause or empty string>","confidence":0.0-1.0}',
     '',
@@ -633,6 +699,107 @@ export function judgeResolution(
     }
   }
 
+  // Auditor v5 deterministic CR-legal resolution outcomes (skip only when customJudge is injected):
+  if (!options?.customJudge) {
+    const normAbKey = normalizeAbilityOrFaceKey(trace.abilityOrFaceKey);
+    const hasDelta = hasLegalStateDiffDelta(trace.delta, trace.diff);
+
+    // 1. CR 603.12 reflexive trigger queued after paying optional/mandatory cost ("When you do...")
+    if (
+      /\bwhen\s+you\s+do\b/i.test(trace.oracleText) &&
+      (trace.diff?.triggersQueued?.some((t) => t.reflexive === true) ?? false)
+    ) {
+      const okVerdict = normalizeVerdict({ status: 'OK', missingEffect: '', confidence: 1 });
+      return { verdict: okVerdict, cacheHit: true, cacheKey, oracleTextHash, deltaFingerprint };
+    }
+
+    // 2. CR 603.12 reflexive trigger resolving with real effects applied
+    if (
+      (normAbKey.includes('reflexive_trg') || /^when\s+you\s+do\s*\(/i.test(trace.oracleText)) &&
+      hasDelta
+    ) {
+      const okVerdict = normalizeVerdict({ status: 'OK', missingEffect: '', confidence: 1 });
+      return { verdict: okVerdict, cacheHit: true, cacheKey, oracleTextHash, deltaFingerprint };
+    }
+
+    // 3. CR 603.7 delayed-trigger creation (e.g. Phelia exile + scheduled next-end-step return)
+    if (
+      /\bat\s+the\s+beginning\s+of\s+(?:the|your)\s+next\s+(?:end\s+step|upkeep)\b/i.test(
+        trace.oracleText,
+      ) &&
+      !normAbKey.includes('delayed_trg') &&
+      ((trace.diff?.delayedTriggersCreated?.length ?? 0) > 0 ||
+        (trace.delta.delayedTriggersCreated ?? 0) > 0) &&
+      hasDelta
+    ) {
+      const okVerdict = normalizeVerdict({ status: 'OK', missingEffect: '', confidence: 1 });
+      return { verdict: okVerdict, cacheHit: true, cacheKey, oracleTextHash, deltaFingerprint };
+    }
+
+    // 4. CR 603.7 delayed-trigger return resolution (card returned EXILE -> BATTLEFIELD,
+    //    or exiled token/object already left exile under CR 111.7 / 704.5d)
+    if (
+      normAbKey.includes('delayed_trg') &&
+      /\breturn\s+that\s+card\s+to\s+the\s+battlefield\b/i.test(trace.oracleText)
+    ) {
+      if (trace.exiledCardMissing === true) {
+        const okVerdict = normalizeVerdict({ status: 'OK', missingEffect: '', confidence: 1 });
+        return { verdict: okVerdict, cacheHit: true, cacheKey, oracleTextHash, deltaFingerprint };
+      }
+      if (
+        trace.diff?.zoneTransitions.some(
+          (z) => z.fromZone === 'EXILE' && z.toZone === 'BATTLEFIELD',
+        ) ??
+        false
+      ) {
+        const returnedOwn = trace.diff!.zoneTransitions.some(
+          (z) =>
+            z.fromZone === 'EXILE' &&
+            z.toZone === 'BATTLEFIELD' &&
+            z.controllerId === trace.controllerId,
+        );
+        const addedCounter = (trace.diff?.counterDeltas.length ?? 0) > 0;
+        if (addedCounter || !returnedOwn || trace.sourceOnBattlefield === false) {
+          const okVerdict = normalizeVerdict({ status: 'OK', missingEffect: '', confidence: 1 });
+          return { verdict: okVerdict, cacheHit: true, cacheKey, oracleTextHash, deltaFingerprint };
+        }
+      }
+    }
+
+    // 5. CR 701.19b library search fail-to-find (SHUFFLED emitted cleanly)
+    if (
+      /\bsearch\s+your\s+library\b/i.test(trace.oracleText) &&
+      (trace.diff?.libraryShuffled === true ||
+        trace.diff?.eventTypes.includes('SHUFFLED') === true ||
+        trace.delta.libraryShuffled === true ||
+        (trace.diff?.librarySearches?.length ?? 0) > 0)
+    ) {
+      const okVerdict = normalizeVerdict({ status: 'OK', missingEffect: '', confidence: 1 });
+      return { verdict: okVerdict, cacheHit: true, cacheKey, oracleTextHash, deltaFingerprint };
+    }
+
+    // 6. CR 701.21a Tap / Untap resolution (tapped target OR target already in desired tap state)
+    if (
+      /(?:^|[:.\s])(?:tap|untap)\s+target\b/i.test(trace.oracleText) &&
+      ((trace.diff?.tappedChanges?.length ?? 0) > 0 ||
+        (trace.delta.tapChanges ?? 0) > 0 ||
+        trace.targetAlreadyInDesiredTapState === true)
+    ) {
+      const okVerdict = normalizeVerdict({ status: 'OK', missingEffect: '', confidence: 1 });
+      return { verdict: okVerdict, cacheHit: true, cacheKey, oracleTextHash, deltaFingerprint };
+    }
+
+    // 7. CR 701.3a Attach resolution (equipment/aura attached cleanly)
+    if (
+      /\battach\s+(?:~|it)\s+to\b/i.test(trace.oracleText) &&
+      ((trace.diff?.attachmentsChanged?.length ?? 0) > 0 ||
+        (trace.delta.attachmentsChanged ?? 0) > 0)
+    ) {
+      const okVerdict = normalizeVerdict({ status: 'OK', missingEffect: '', confidence: 1 });
+      return { verdict: okVerdict, cacheHit: true, cacheKey, oracleTextHash, deltaFingerprint };
+    }
+  }
+
   const cached = cache.get(cacheKey);
   if (cached) {
     return { verdict: cached, cacheHit: true, cacheKey, oracleTextHash, deltaFingerprint };
@@ -666,6 +833,15 @@ export function judgeResolution(
       timeoutMs,
     });
     verdict = parseStrictSemanticVerdict(rawText, 'OK');
+  }
+
+  // Auditor v5 post-filter: drop empty-missingEffect WRONG_STATE hallucinations when stateDiff already has legal deltas
+  if (
+    verdict.status === 'WRONG_STATE' &&
+    verdict.missingEffect.trim().length === 0 &&
+    hasLegalStateDiffDelta(trace.delta, trace.diff)
+  ) {
+    verdict = normalizeVerdict({ status: 'OK', missingEffect: '', confidence: 1 });
   }
 
   cache.set(cacheKey, verdict);

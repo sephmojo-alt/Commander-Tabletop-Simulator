@@ -4,7 +4,7 @@
  * Pure deterministic functions. Zero DOM/UI/Node imports.
  */
 
-import { addManaToPool } from './mana';
+import { addManaToPool, payManaCost } from './mana';
 import {
   allocateChoiceId,
   allocateEffectId,
@@ -1255,21 +1255,29 @@ export function executeEffectPrimitive(
       if (attId && tgtId && attId !== tgtId) {
         const attObj = current.objects[attId];
         const tgtObj = current.objects[tgtId];
-        if (attObj && tgtObj) {
+        if (attObj && tgtObj && attObj.zone === Zone.Battlefield && tgtObj.zone === Zone.Battlefield) {
           const tsAlloc = allocateTimestamp(current);
           current = tsAlloc.nextState;
+          const updatedObjects: Record<ObjectId, CardObject> = { ...current.objects };
+          if (attObj.attachedTo && attObj.attachedTo !== tgtId) {
+            const oldHost = updatedObjects[attObj.attachedTo];
+            if (oldHost) {
+              updatedObjects[attObj.attachedTo] = {
+                ...oldHost,
+                attachments: oldHost.attachments.filter((id) => id !== attId),
+              };
+            }
+          }
+          updatedObjects[attId] = { ...attObj, attachedTo: tgtId, timestamp: tsAlloc.timestamp };
+          updatedObjects[tgtId] = {
+            ...tgtObj,
+            attachments: tgtObj.attachments.includes(attId)
+              ? tgtObj.attachments
+              : [...tgtObj.attachments, attId],
+          };
           current = {
             ...current,
-            objects: {
-              ...current.objects,
-              [attId]: { ...attObj, attachedTo: tgtId, timestamp: tsAlloc.timestamp },
-              [tgtId]: {
-                ...tgtObj,
-                attachments: tgtObj.attachments.includes(attId)
-                  ? tgtObj.attachments
-                  : [...tgtObj.attachments, attId],
-              },
-            },
+            objects: updatedObjects,
           };
           const evt = appendEvent(current, {
             type: EventType.Attached,
@@ -1278,6 +1286,42 @@ export function executeEffectPrimitive(
           });
           current = evt.nextState;
           emitted.push(evt.event);
+        }
+      }
+      break;
+    }
+
+    case EffectPrimitiveKind.SacrificeUnlessPay: {
+      const ids = resolveObjectRecipients(current, effect.recipient, context);
+      const ctrl = current.players[context.controllerId];
+      if (!ctrl) break;
+      const afterPay = payManaCost(ctrl.manaPool, effect.manaCost);
+      if (afterPay !== null) {
+        current = {
+          ...current,
+          players: {
+            ...current.players,
+            [context.controllerId]: {
+              ...ctrl,
+              manaPool: afterPay,
+            },
+          },
+        };
+        const paidEvt = appendEvent(current, {
+          type: EventType.ManaSpent,
+          playerId: context.controllerId,
+          sourceId: context.sourceId,
+          details: { manaCost: effect.manaCost.raw ?? '' },
+        });
+        current = paidEvt.nextState;
+        emitted.push(paidEvt.event);
+      } else {
+        for (const id of ids) {
+          const obj = current.objects[id];
+          if (!obj || obj.zone !== Zone.Battlefield) continue;
+          const moved = moveObjectToZone(current, id, Zone.Graveyard, { position: 'TOP' });
+          current = moved.nextState;
+          emitted.push(...moved.events);
         }
       }
       break;

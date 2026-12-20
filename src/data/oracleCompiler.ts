@@ -302,7 +302,7 @@ function normalizeSelfReferences(text: string, cardName: string): string {
     }
   }
   out = out.replace(
-    /\bthis (?:creature|permanent|land|artifact|enchantment|planeswalker|spell|saga|battle)\b/gi,
+    /\bthis (?:creature|permanent|land|artifact|enchantment|planeswalker|spell|saga|battle|equipment|aura|vehicle)\b/gi,
     '~',
   );
   return out;
@@ -929,7 +929,7 @@ function compileEffectBody(
       }
     }
 
-    // 7. Deal Damage
+    // 7. Deal Damage (supports single targets and compound "each <X> and each <Y>" sweeps)
     const dmgMatch = c.match(
       /^~\s+deals\s+(\d+)\s+damage\s+to\s+(.+)$/i,
     );
@@ -937,30 +937,43 @@ function compileEffectBody(
       const amount = Number.parseInt(dmgMatch[1]!, 10);
       const tgtPhrase = dmgMatch[2]!.trim();
       const lowerTgt = tgtPhrase.toLowerCase();
-      if (lowerTgt === 'each opponent') {
-        effects.push({
-          kind: EffectPrimitiveKind.DealDamage,
-          recipient: { kind: 'EACH_OPPONENT' },
-          amount,
-        });
-        continue;
-      }
-      if (lowerTgt === 'each player') {
-        effects.push({
-          kind: EffectPrimitiveKind.DealDamage,
-          recipient: { kind: 'EACH_PLAYER' },
-          amount,
-        });
-        continue;
-      }
       if (/^each\s+/.test(lowerTgt)) {
-        const flt = parseObjectFilterPhrase(tgtPhrase);
-        if (flt) {
-          effects.push({
-            kind: EffectPrimitiveKind.DealDamage,
-            recipient: { kind: 'ALL_MATCHING', filter: flt },
-            amount,
-          });
+        const segments = tgtPhrase
+          .split(/,?\s+and\s+(?=each\s+)|,\s*(?=each\s+)/i)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const segEffects: EffectPrimitive[] = [];
+        let allSegmentsParsed = segments.length > 0;
+        for (const seg of segments) {
+          const segLower = seg.toLowerCase();
+          if (segLower === 'each opponent') {
+            segEffects.push({
+              kind: EffectPrimitiveKind.DealDamage,
+              recipient: { kind: 'EACH_OPPONENT' },
+              amount,
+            });
+          } else if (segLower === 'each player') {
+            segEffects.push({
+              kind: EffectPrimitiveKind.DealDamage,
+              recipient: { kind: 'EACH_PLAYER' },
+              amount,
+            });
+          } else {
+            const flt = parseObjectFilterPhrase(seg);
+            if (flt) {
+              segEffects.push({
+                kind: EffectPrimitiveKind.DealDamage,
+                recipient: { kind: 'ALL_MATCHING', filter: flt },
+                amount,
+              });
+            } else {
+              allSegmentsParsed = false;
+              break;
+            }
+          }
+        }
+        if (allSegmentsParsed) {
+          effects.push(...segEffects);
           continue;
         }
       }
@@ -1345,6 +1358,31 @@ function compileEffectBody(
         effects.push({
           kind: EffectPrimitiveKind.RevealHand,
           recipient: who === 'each player' ? { kind: 'EACH_PLAYER' } : { kind: 'EACH_OPPONENT' },
+        });
+        continue;
+      }
+    }
+
+    // 23. Sacrifice ~ unless you pay {N} (e.g. Rupture Spire, Transguild Promenade)
+    const sacUnlessPayMatch = c.match(/^sacrifice\s+(?:~|it)\s+unless\s+you\s+pay\s+((?:\{[^}]+\})+)$/i);
+    if (sacUnlessPayMatch) {
+      effects.push({
+        kind: EffectPrimitiveKind.SacrificeUnlessPay,
+        recipient: { kind: 'SOURCE' },
+        manaCost: parseManaCost(sacUnlessPayMatch[1]!),
+      });
+      continue;
+    }
+
+    // 24. Attach ~ / it to target permanent (e.g. Cliffhaven Kitesail ETB attach)
+    const attachTgtMatch = c.match(/^attach\s+(?:~|it)\s+to\s+((?:up\s+to\s+one\s+)?target\s+.+)$/i);
+    if (attachTgtMatch) {
+      const idx = ensureTarget(attachTgtMatch[1]!);
+      if (idx !== null) {
+        effects.push({
+          kind: EffectPrimitiveKind.Attach,
+          attachmentRecipient: { kind: 'SOURCE' },
+          targetRecipient: { kind: 'TARGET', targetIndex: idx },
         });
         continue;
       }

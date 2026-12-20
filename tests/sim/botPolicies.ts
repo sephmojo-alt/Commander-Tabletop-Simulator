@@ -8,8 +8,10 @@
 import { getLegalActions } from '../../src/engine/legalActions';
 import { nextRandomInt } from '../../src/engine/rng';
 import {
+  AbilityKind,
   ActionType,
   CardType,
+  EffectPrimitiveKind,
   TurnStep,
   type Action,
   type GameState,
@@ -122,6 +124,37 @@ function scoreHeuristicAction(state: GameState, playerId: PlayerId, item: LegalA
   }
 
   if (category === 'ABILITY') {
+    if (action.type === ActionType.ActivateAbility) {
+      const srcObj = state.objects[action.sourceId];
+      const eff = srcObj?.computed?.effective ?? srcObj?.base;
+      const ab = eff?.abilities.find(
+        (a) => a.id === action.abilityId && a.kind === AbilityKind.Activated,
+      );
+      if (ab && ab.kind === AbilityKind.Activated && action.targets?.[0]?.kind === 'OBJECT') {
+        const tgtObj = state.objects[action.targets[0].id];
+        if (tgtObj) {
+          const tgtCtrl = tgtObj.computed?.controllerId ?? tgtObj.controllerId;
+          const isTapOnly =
+            ab.effects.length > 0 &&
+            ab.effects.every((e) => e.kind === EffectPrimitiveKind.Tap);
+          if (isTapOnly) {
+            if (tgtObj.tapped || tgtCtrl === playerId) {
+              return 20;
+            }
+            return 450;
+          }
+          const isUntapOnly =
+            ab.effects.length > 0 &&
+            ab.effects.every((e) => e.kind === EffectPrimitiveKind.Untap);
+          if (isUntapOnly) {
+            if (!tgtObj.tapped || tgtCtrl !== playerId) {
+              return 20;
+            }
+            return 450;
+          }
+        }
+      }
+    }
     return 400;
   }
 

@@ -265,32 +265,43 @@ export function onLedgerEvent(
   // Satisfy pending expected triggers when a matching STACK_PUSH or TRIGGER_QUEUE occurs
   if (entry.kind === 'STACK_PUSH' || entry.kind === 'TRIGGER_QUEUE') {
     const srcId = String(event?.sourceId ?? entry.payload.sourceId ?? '');
-    if (srcId) {
-      const idx = watcher.pendingExpected.findIndex((p) => p.sourceId === srcId);
-      if (idx !== -1) {
-        watcher.pendingExpected.splice(idx, 1);
-      }
+    const abId = String(entry.payload.abilityId ?? event?.details?.abilityId ?? '');
+    const srcName = String(entry.payload.sourceName ?? event?.details?.sourceName ?? '').replace(
+      /\s+trigger$/i,
+      '',
+    );
+    let idx = srcId ? watcher.pendingExpected.findIndex((p) => p.sourceId === srcId) : -1;
+    if (idx === -1 && abId.startsWith('delayed_') && srcName) {
+      idx = watcher.pendingExpected.findIndex((p) => p.sourceName === srcName);
+    }
+    if (idx !== -1) {
+      watcher.pendingExpected.splice(idx, 1);
     }
   }
 
-  // Track delayed triggers created on STACK_RESOLVE (skip permanent spells, delayed triggers resolving themselves, and 0-target "up to one" resolutions)
-  if (entry.kind === 'STACK_RESOLVE') {
+  // Track delayed triggers created on STACK_RESOLVE (skip fizzled items, permanent spells,
+  // delayed triggers resolving themselves, 0-target "up to one" resolutions, and no-exile flickers)
+  if (entry.kind === 'STACK_RESOLVE' && entry.event?.type !== EventType.StackItemFizzled) {
     const srcObj = event?.sourceId ? state?.objects[event.sourceId] : undefined;
+    const rawCandidateText = String(entry.payload.oracleText ?? entry.payload.delayedText ?? '');
     const isPermanentSpell =
       entry.payload.stackItemKind === 'SPELL' &&
-      srcObj !== undefined &&
-      !(srcObj.computed?.effective ?? srcObj.base).cardTypes.some(
-        (t) => t === CardType.Instant || t === CardType.Sorcery,
-      );
+      ((srcObj !== undefined &&
+        !(srcObj.computed?.effective ?? srcObj.base).cardTypes.some(
+          (t) => t === CardType.Instant || t === CardType.Sorcery,
+        )) ||
+        /^(?:when|whenever)\b/i.test(rawCandidateText.trim()));
     const isDelayedSelf = String(entry.payload.abilityId ?? '').startsWith('delayed_');
-    const rawDelayedText = isPermanentSpell || isDelayedSelf
-      ? ''
-      : String(entry.payload.oracleText ?? entry.payload.delayedText ?? '');
+    const rawDelayedText = isPermanentSpell || isDelayedSelf ? '' : rawCandidateText;
     const zeroUpToTargets =
       /\bup to (?:one|two|three|\d+)\b/i.test(rawDelayedText) &&
-      entry.targetSelection !== undefined &&
-      entry.targetSelection.targetIds.length === 0;
-    const delayedText = zeroUpToTargets ? '' : rawDelayedText;
+      (entry.targetSelection === undefined || entry.targetSelection.targetIds.length === 0);
+    const flickerWithoutExile =
+      /\bexile\b[\s\S]*\breturn\s+that\s+card\b/i.test(rawDelayedText) &&
+      entry.stateDiff !== undefined &&
+      !entry.stateDiff.zoneTransitions.some((z) => z.toZone === 'EXILE') &&
+      (entry.stateDiff.delayedTriggersCreated?.length ?? 0) === 0;
+    const delayedText = zeroUpToTargets || flickerWithoutExile ? '' : rawDelayedText;
     const m = DELAYED_STEP_RE.exec(delayedText);
     const sourceId = String(entry.payload.sourceId ?? event?.sourceId ?? '');
     const controllerId = String(entry.payload.controllerId ?? event?.playerId ?? '');
@@ -299,7 +310,7 @@ export function onLedgerEvent(
       if (targetStep) {
         watcher.delayedTriggers.push({
           sourceId,
-          sourceName: String(entry.payload.sourceName ?? sourceId),
+          sourceName: String(entry.payload.sourceName ?? sourceId).replace(/\s+trigger$/i, ''),
           controllerId,
           targetStep,
           clause: m[0],
@@ -308,7 +319,7 @@ export function onLedgerEvent(
     } else if (/when that creature dies this turn/i.test(delayedText) && sourceId && controllerId) {
       watcher.delayedTriggers.push({
         sourceId,
-        sourceName: String(entry.payload.sourceName ?? sourceId),
+        sourceName: String(entry.payload.sourceName ?? sourceId).replace(/\s+trigger$/i, ''),
         controllerId,
         onDiesThisTurn: true,
         clause: 'when that creature dies this turn',
@@ -461,7 +472,7 @@ export function onLedgerEvent(
       });
     });
   } else if (event.type === EventType.StepChanged) {
-    const enteredStep = state.step;
+    const enteredStep = (event.details?.to as TurnStep | undefined) ?? event.step ?? state.step;
     scanBattlefield((perm, trig) => {
       if (trig.kind !== 'STEP' || trig.targetStep !== enteredStep) return;
       const permCtrl = perm.computed?.controllerId ?? perm.controllerId;

@@ -10,6 +10,8 @@ import {
   resolveDamageReplacement,
 } from '../../src/engine/replacements';
 import { createInitialGameState } from '../../src/engine/state';
+import { createHeuristicBot } from '../sim/botPolicies';
+import { computeCompactStateDiff } from '../sim/auditor/ledger';
 import {
   AbilityKind,
   ActionType,
@@ -906,5 +908,219 @@ describe('General Compositional Oracle-Text Compiler (Zero Hand-Coded Cards)', (
     const resolvedPeek = resolveStack(castPeek.nextState);
     expect(resolvedPeek.events.some((e) => e.type === EventType.CardRevealed)).toBe(true);
     expect(resolvedPeek.events.some((e) => e.type === EventType.CardDrawn && e.playerId === 'p1')).toBe(true);
+  });
+
+  it('compiles and resolves Rain of Embers (each creature + each player), Rupture Spire (sacrifice unless pay), Cliffhaven Kitesail (ETB attach), and Blinding Souleater (tap + diff + heuristic targeting)', () => {
+    const rainOfEmbers = mapScryfallCardToDeckEntry({
+      name: 'Rain of Embers',
+      mana_cost: '{R}',
+      cmc: 1,
+      type_line: 'Sorcery',
+      oracle_text: 'Rain of Embers deals 1 damage to each creature and each player.',
+      colors: ['R'],
+      color_identity: ['R'],
+    });
+    expect(rainOfEmbers.base.compileCoverage).toBe('FULL');
+
+    const ruptureSpire = mapScryfallCardToDeckEntry({
+      name: 'Rupture Spire',
+      mana_cost: '',
+      cmc: 0,
+      type_line: 'Land',
+      oracle_text:
+        'This land enters tapped.\nWhen this land enters, sacrifice it unless you pay {1}.\n{T}: Add one mana of any color.',
+      colors: [],
+      color_identity: [],
+    });
+    expect(ruptureSpire.base.compileCoverage).toBe('FULL');
+
+    const kitesail = mapScryfallCardToDeckEntry({
+      name: 'Cliffhaven Kitesail',
+      mana_cost: '{1}',
+      cmc: 1,
+      type_line: 'Artifact — Equipment',
+      oracle_text:
+        'When this Equipment enters, attach it to target creature you control.\nEquipped creature has flying.\nEquip {2} ({2}: Attach to target creature you control. Equip only as a sorcery.)',
+      colors: [],
+      color_identity: [],
+    });
+    expect(kitesail.base.compileCoverage).toBe('FULL');
+
+    const souleater = mapScryfallCardToDeckEntry({
+      name: 'Blinding Souleater',
+      mana_cost: '{3}',
+      cmc: 3,
+      type_line: 'Artifact Creature — Phyrexian Cleric',
+      oracle_text: '{W/P}, {T}: Tap target creature. ({W/P} can be paid with either {W} or 2 life.)',
+      power: '1',
+      toughness: '3',
+      colors: [],
+      color_identity: ['W'],
+    });
+    expect(souleater.base.compileCoverage).toBe('FULL');
+
+    let state = createInitialGameState(
+      makeDecks(
+        [
+          { cardDefId: 'rain_of_embers', base: rainOfEmbers.base },
+          { cardDefId: 'rupture_spire', base: ruptureSpire.base },
+          { cardDefId: 'cliffhaven_kitesail', base: kitesail.base },
+          { cardDefId: 'blinding_souleater', base: souleater.base },
+        ],
+        [],
+      ),
+      505,
+    ).state;
+
+    // 1. Rain of Embers deals 1 damage to BOTH creatures AND BOTH players (even with an opponent creature on board)
+    const p2Cre = moveObjectToZone(state, findCard(state, 'p2', 'p2 Filler 0'), Zone.Battlefield, {
+      controllerId: 'p2',
+    });
+    state = p2Cre.nextState;
+    const p1LifeBefore = state.players.p1!.life;
+    const p2LifeBefore = state.players.p2!.life;
+    const rainSetup = putInHandWithMana(state, 'p1', 'Rain of Embers', { [ManaType.Red]: 1 });
+    const castRain = dispatchAction(rainSetup.state, {
+      type: ActionType.CastSpell,
+      playerId: 'p1',
+      objectId: rainSetup.objectId,
+      fromZone: Zone.Hand,
+    });
+    expect(castRain.errors).toEqual([]);
+    const afterRain = resolveStack(castRain.nextState);
+    expect(afterRain.state.players.p1!.life).toBe(p1LifeBefore - 1);
+    expect(afterRain.state.players.p2!.life).toBe(p2LifeBefore - 1);
+    expect(afterRain.state.objects[p2Cre.newObjectId]?.damageMarked).toBe(1);
+
+    // 2. Rupture Spire: pays {1} when mana is in pool -> stays on battlefield tapped; sacrifices when mana pool empty
+    const spirePaySetup = putInHandWithMana(afterRain.state, 'p1', 'Rupture Spire', {
+      [ManaType.Colorless]: 1,
+    });
+    const playSpirePay = dispatchAction(spirePaySetup.state, {
+      type: ActionType.PlayLand,
+      playerId: 'p1',
+      objectId: spirePaySetup.objectId,
+    });
+    expect(playSpirePay.errors).toEqual([]);
+    expect(playSpirePay.nextState.stack.length).toBe(1);
+    const afterSpirePay = resolveStack(playSpirePay.nextState);
+    expect(afterSpirePay.events.some((e) => e.type === EventType.ManaSpent)).toBe(true);
+    const spireOnBf = afterSpirePay.state.battlefield.find(
+      (id) => afterSpirePay.state.objects[id]?.base.name === 'Rupture Spire',
+    );
+    expect(spireOnBf).toBeDefined();
+    expect(afterSpirePay.state.objects[spireOnBf!]?.tapped).toBe(true);
+
+    // Second copy with empty mana pool sacrifices to graveyard
+    const spireSacState = createInitialGameState(
+      makeDecks([{ cardDefId: 'rupture_spire_2', base: ruptureSpire.base }], []),
+      506,
+    ).state;
+    const spireSacSetup = putInHandWithMana(spireSacState, 'p1', 'Rupture Spire', {});
+    const playSpireSac = dispatchAction(spireSacSetup.state, {
+      type: ActionType.PlayLand,
+      playerId: 'p1',
+      objectId: spireSacSetup.objectId,
+    });
+    expect(playSpireSac.errors).toEqual([]);
+    const afterSpireSac = resolveStack(playSpireSac.nextState);
+    expect(
+      afterSpireSac.state.battlefield.some(
+        (id) => afterSpireSac.state.objects[id]?.base.name === 'Rupture Spire',
+      ),
+    ).toBe(false);
+    expect(
+      afterSpireSac.state.players.p1!.graveyard.some(
+        (id) => afterSpireSac.state.objects[id]?.base.name === 'Rupture Spire',
+      ),
+    ).toBe(true);
+
+    // 3. Cliffhaven Kitesail: ETB trigger attaches it to target creature you control and grants Flying (Layer 6)
+    const p1Cre = moveObjectToZone(afterRain.state, findCard(afterRain.state, 'p1', 'p1 Filler 0'), Zone.Battlefield, {
+      controllerId: 'p1',
+    });
+    const kiteSetup = putInHandWithMana(p1Cre.nextState, 'p1', 'Cliffhaven Kitesail', {
+      [ManaType.Colorless]: 1,
+    });
+    const castKite = dispatchAction(kiteSetup.state, {
+      type: ActionType.CastSpell,
+      playerId: 'p1',
+      objectId: kiteSetup.objectId,
+      fromZone: Zone.Hand,
+    });
+    expect(castKite.errors).toEqual([]);
+    const afterKiteCast = resolveStack(castKite.nextState);
+    // ETB trigger has a target -> OrderTriggers pendingChoice chooses p1Cre
+    let kiteState = afterKiteCast.state;
+    if (kiteState.pendingChoice?.kind === 'ORDER_TRIGGERS') {
+      const trigId = kiteState.pendingChoice.triggerIds[0]!;
+      const ord = dispatchAction(kiteState, {
+        type: ActionType.OrderTriggers,
+        playerId: 'p1',
+        orderedChoices: [{ triggerId: trigId, targets: [{ kind: 'OBJECT', id: p1Cre.newObjectId }] }],
+      });
+      expect(ord.errors).toEqual([]);
+      kiteState = ord.nextState;
+    }
+    const afterKiteEtb = resolveStack(kiteState);
+    const kiteBfId = afterKiteEtb.state.battlefield.find(
+      (id) => afterKiteEtb.state.objects[id]?.base.name === 'Cliffhaven Kitesail',
+    )!;
+    expect(afterKiteEtb.events.some((e) => e.type === EventType.Attached)).toBe(true);
+    expect(afterKiteEtb.state.objects[kiteBfId]?.attachedTo).toBe(p1Cre.newObjectId);
+    const evalKiteState = evaluateAllCharacteristics(afterKiteEtb.state);
+    expect(evalKiteState.objects[p1Cre.newObjectId]?.computed?.effective.keywords).toContain(
+      Keyword.Flying,
+    );
+
+    // 4. Blinding Souleater: emits PermanentTapped, CompactStateDiff records tappedChanges,
+    //    and HeuristicBot picks untapped opponent creature (never redundant already-tapped target)
+    const seMove = moveObjectToZone(afterRain.state, findCard(afterRain.state, 'p1', 'Blinding Souleater'), Zone.Battlefield, {
+      controllerId: 'p1',
+    });
+    const oppTappedCre = moveObjectToZone(seMove.nextState, findCard(seMove.nextState, 'p2', 'p2 Filler 1'), Zone.Battlefield, {
+      controllerId: 'p2',
+      tapped: true,
+    });
+    const seReady: GameState = {
+      ...oppTappedCre.nextState,
+      step: TurnStep.Main1,
+      activePlayerId: 'p1',
+      priorityPlayerId: 'p1',
+      objects: {
+        ...oppTappedCre.nextState.objects,
+        [seMove.newObjectId]: {
+          ...oppTappedCre.nextState.objects[seMove.newObjectId]!,
+          summoningSick: false,
+          tapped: false,
+        },
+        [p2Cre.newObjectId]: {
+          ...oppTappedCre.nextState.objects[p2Cre.newObjectId]!,
+          tapped: false,
+        },
+      },
+      players: {
+        ...oppTappedCre.nextState.players,
+        p1: {
+          ...oppTappedCre.nextState.players.p1!,
+          hand: [],
+          manaPool: addManaToPool(oppTappedCre.nextState.players.p1!.manaPool, {
+            [ManaType.White]: 1,
+          }),
+        },
+      },
+    };
+    const botPick = createHeuristicBot().chooseAction(seReady, 'p1', seReady.rng);
+    expect(botPick.action?.type).toBe(ActionType.ActivateAbility);
+    if (botPick.action?.type === ActionType.ActivateAbility) {
+      expect(botPick.action.targets).toEqual([{ kind: 'OBJECT', id: p2Cre.newObjectId }]);
+      const actRes = dispatchAction(seReady, botPick.action);
+      expect(actRes.errors).toEqual([]);
+      const beforeResState = actRes.nextState;
+      const resolvedTap = resolveStack(beforeResState);
+      expect(resolvedTap.state.objects[p2Cre.newObjectId]?.tapped).toBe(true);
+      const diff = computeCompactStateDiff(beforeResState, resolvedTap.events, resolvedTap.state);
+      expect(diff.tappedChanges?.some((tc) => tc.tapped === true)).toBe(true);
+    }
   });
 });
