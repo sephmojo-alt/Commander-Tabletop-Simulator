@@ -1429,10 +1429,14 @@ export const HandChoiceModal: React.FC<{
       : prompt.actionKind === 'discard'
       ? {
           icon: '☠️',
-          title: `Discard ${required} Card${required === 1 ? '' : 's'}`,
-          hint: 'Select cards from your hand to discard to your graveyard.',
+          title: prompt.upTo
+            ? `Discard Up to ${required} Card${required === 1 ? '' : 's'}`
+            : `Discard ${required} Card${required === 1 ? '' : 's'}`,
+          hint: prompt.drawEqualToDiscarded
+            ? `Select 0–${required} card(s) to discard; you will draw that many cards.`
+            : 'Select cards from your hand to discard to your graveyard.',
           badge: (n: number) => `☠ Discard #${n}`,
-          btn: `Discard ${selectedIds.length}/${required}`
+          btn: `Discard ${selectedIds.length}${prompt.upTo ? ` (max ${required})` : `/${required}`}`
         }
       : {
           icon: '🚫',
@@ -1450,8 +1454,12 @@ export const HandChoiceModal: React.FC<{
     });
   };
 
+  const canSubmit = prompt.upTo
+    ? selectedIds.length <= required
+    : selectedIds.length === required;
+
   const confirm = () => {
-    if (selectedIds.length !== required) return;
+    if (!canSubmit) return;
     onDispatch({
       type: 'RESOLVE_HAND_CHOICE',
       seatIdx: prompt.seatIdx,
@@ -1502,7 +1510,7 @@ export const HandChoiceModal: React.FC<{
           </div>
         </div>
         <div className="modal-foot">
-          <button type="button" className="success" disabled={selectedIds.length !== required} onClick={confirm}>
+          <button type="button" className="success" disabled={!canSubmit} onClick={confirm}>
             ✅ Confirm {meta.btn}
           </button>
         </div>
@@ -1585,11 +1593,54 @@ const KeepPerTypeModal: React.FC<{
 
 export const ChoicePromptModal: React.FC<{
   state: GameState;
-  prompt: Extract<EnginePrompt, { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'WARD_PAYMENT' | 'PAY_OR_SACRIFICE' | 'PAY_ENERGY_CHOICE' | 'BOUNCE_OWN_CHOICE' | 'CHOOSE_TARGET_DAMAGE' | 'KEEP_PER_TYPE_CHOICE' }>;
+  prompt: Extract<EnginePrompt, { kind: 'MAY_TRIGGER' | 'COMMANDER_ZONE_CHOICE' | 'SHOCKLAND_CHOICE' | 'READ_AHEAD_CHOICE' | 'WARD_PAYMENT' | 'PAY_OR_SACRIFICE' | 'PAY_ENERGY_CHOICE' | 'BOUNCE_OWN_CHOICE' | 'CHOOSE_TARGET_DAMAGE' | 'KEEP_PER_TYPE_CHOICE' }>;
   onDispatch: (a: GameAction) => void;
   onClose: () => void;
 }> = ({ state, prompt, onDispatch, onClose }) => {
   const player = state.players[prompt.seatIdx];
+
+  if (prompt.kind === 'READ_AHEAD_CHOICE') {
+    const romans = ['', 'I', 'II', 'III', 'IV', 'V', 'VI'];
+    const chapters = Array.from({ length: prompt.maxChapter }, (_, idx) => idx + 1);
+    return (
+      <div className="modal-backdrop">
+        <div className="modal-card" style={{ maxWidth: 520 }} onClick={e => e.stopPropagation()}>
+          <div className="modal-head">
+            <h3>📖 Read Ahead &mdash; {prompt.cardName}</h3>
+            <button type="button" onClick={onClose} title="Minimize to Right Rail">&times;</button>
+          </div>
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontSize: 12.5, color: '#e2e8f0', lineHeight: 1.5 }}>
+              Choose a chapter (1&ndash;{prompt.maxChapter}) for {prompt.cardName} to enter with that many lore counters. Skipped chapters will not trigger this turn (CR 702.155).
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {chapters.map(ch => {
+                const summary = prompt.chapterSummaries.find(s => s.chapter === ch)?.text || `Start at Chapter ${romans[ch] || ch}`;
+                return (
+                  <button
+                    key={ch}
+                    type="button"
+                    className={ch === 1 ? 'primary' : ''}
+                    style={{ textAlign: 'left', padding: '8px 12px' }}
+                    onClick={() =>
+                      onDispatch({
+                        type: 'RESOLVE_PROMPT',
+                        seatIdx: prompt.seatIdx,
+                        promptId: prompt.id,
+                        choice: String(ch)
+                      })
+                    }
+                  >
+                    <strong>Chapter {romans[ch] || ch} ({ch} Lore)</strong> &mdash; {summary}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (prompt.kind === 'MAY_TRIGGER') {
     return (

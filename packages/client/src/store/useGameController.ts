@@ -204,6 +204,7 @@ export function useGameController() {
         (p.kind === 'MAY_TRIGGER' && p.seatIdx === sIdx) ||
         (p.kind === 'COMMANDER_ZONE_CHOICE' && p.seatIdx === sIdx) ||
         (p.kind === 'SHOCKLAND_CHOICE' && p.seatIdx === sIdx) ||
+        (p.kind === 'READ_AHEAD_CHOICE' && p.seatIdx === sIdx) ||
         (p.kind === 'LEGEND_RULE' && p.seatIdx === sIdx) ||
         (p.kind === 'REPLACEMENT_CHOICE' && p.seatIdx === sIdx) ||
         (p.kind === 'ROLLBACK_VOTE' && p.requiredSeats.includes(sIdx) && !p.approvals.includes(sIdx))

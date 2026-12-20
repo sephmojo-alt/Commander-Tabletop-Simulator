@@ -2,13 +2,14 @@
 // @mind-sculptor/engine — Pipeline 3: CR 704 Iterative State-Based Actions (SBA) Loop
 // ============================================================================
 
+import { compileCardDSL } from '../dsl/compiler.js';
 import { evaluateLayers } from './layers.js';
 import { runReplacementPipeline } from './replacement.js';
 import { hasProtectionFrom } from '../rules/nuances.js';
 import type { CardObject, GameState } from '../types/index.js';
 
 export interface SbaEventRecord {
-  kind: 'PLAYER_LOST' | 'GAME_DRAW' | 'CREATURE_DIED' | 'PLANESWALKER_DIED' | 'AURA_UNATTACHED' | 'COUNTERS_ANNIHILATED' | 'TOKEN_CEASED' | 'LEGEND_RULE_PROMPT' | 'CITYS_BLESSING';
+  kind: 'PLAYER_LOST' | 'GAME_DRAW' | 'CREATURE_DIED' | 'PLANESWALKER_DIED' | 'AURA_UNATTACHED' | 'SAGA_SACRIFICED' | 'COUNTERS_ANNIHILATED' | 'TOKEN_CEASED' | 'LEGEND_RULE_PROMPT' | 'CITYS_BLESSING';
   seatIdx: number;
   cardId?: string;
   cardSnapshot?: CardObject;
@@ -150,7 +151,7 @@ export function runSbaLoop(state: GameState): SbaLoopResult {
     }
 
     // 4. CR 704.5f / 704.5g / 704.5h / 704.5i / 704.5m: Dying creatures, planeswalkers & unattached Auras
-    const toMoveToGy: Array<{ seatIdx: number; cardId: string; reason: string; kind: 'CREATURE_DIED' | 'PLANESWALKER_DIED' | 'AURA_UNATTACHED' }> = [];
+    const toMoveToGy: Array<{ seatIdx: number; cardId: string; reason: string; kind: 'CREATURE_DIED' | 'PLANESWALKER_DIED' | 'AURA_UNATTACHED' | 'SAGA_SACRIFICED' }> = [];
 
     for (const player of state.players) {
       for (const cid of player.zones.battlefield) {
@@ -183,6 +184,31 @@ export function runSbaLoop(state: GameState): SbaLoopResult {
           const hostD = host ? state.derived.byCardId[host.id] : undefined;
           if (!host || host.zone !== 'battlefield' || hasProtectionFrom(hostD, d)) {
             card.attachedTo = null;
+          }
+        }
+
+        // CR 714.4: Sacrifice Saga once Lore counters >= final chapter and no chapter ability of it is on stack/queue/prompt
+        if (/\bsaga\b/i.test(d.typeLine)) {
+          const dsl = compileCardDSL(card);
+          const finalCh = dsl.sagaFinalChapter || 0;
+          if (finalCh > 0 && (card.counters.Lore || 0) >= finalCh) {
+            const onStack = state.stack.some(s => s.sourceCardId === cid);
+            const inQueue = state.triggerQueue.some(t => t.sourceCardId === cid);
+            const hasPrompt = state.prompts.some(
+              p =>
+                ('cardId' in p && p.cardId === cid) ||
+                ('sourceCardId' in p && p.sourceCardId === cid) ||
+                (p.kind === 'MAY_TRIGGER' && p.stackItem.sourceCardId === cid) ||
+                (p.kind === 'HAND_CHOICE' && p.sourceName === d.name)
+            );
+            if (!onStack && !inQueue && !hasPrompt) {
+              toMoveToGy.push({
+                seatIdx: player.seatIdx,
+                cardId: cid,
+                reason: `Final chapter (${finalCh}) reached — CR 714.4`,
+                kind: 'SAGA_SACRIFICED'
+              });
+            }
           }
         }
       }

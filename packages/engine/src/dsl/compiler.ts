@@ -25,7 +25,7 @@ export const CANONICAL_KEYWORDS = [
   'Flying', 'Reach', 'Vigilance', 'Haste', 'Menace', 'Defender',
   'Indestructible', 'Hexproof', 'Shroud', 'Ward', 'Infect', 'Wither',
   'Toxic', 'Shadow', 'Horsemanship', 'Fear', 'Intimidate', 'Flash',
-  'Prowess', 'Exalted', 'Skulk', 'Battle cry', 'Ascend', 'Mobilize'
+  'Prowess', 'Exalted', 'Skulk', 'Battle cry', 'Ascend', 'Mobilize', 'Read ahead'
 ] as const;
 
 const CREATURE_SUBTYPES = new Set([
@@ -142,7 +142,7 @@ function normalizeCardSelfRef(text: string, cardName: string): string {
   }
   // 2024+ Foundations Oracle templating ("this creature", "this artifact", "this land", etc.)
   out = out.replace(
-    /\bthis\s+(?:creature|artifact|enchantment|land|permanent|equipment|aura|planeswalker|battle|vehicle)\b/gi,
+    /\bthis\s+(?:creature|artifact|enchantment|land|permanent|equipment|aura|planeswalker|battle|vehicle|saga)\b/gi,
     '~'
   );
   return out;
@@ -1253,7 +1253,7 @@ function parseSingleSentenceEffects(
   };
 
   const tokCre = txt.match(
-    /\bcreate\s+(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+(?:(tapped(?:\s+and\s+attacking)?)\s+)?(\d+\/\d+)\s+([^.,;]+?)\s+creature\s+tokens?(?:\s+with\s+([^.,;]+?))?(?:\s+named\s+([A-Z][A-Za-z0-9' -]+?))?(?=[.,;\n]|$|\s+that\b)/i
+    /\bcreate\s+(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+(?:(tapped(?:\s+and\s+attacking)?)\s+)?(\d+\/\d+)\s+([^.,;]+?)\s+creature\s+tokens?(?:\s+with\s+("[^"]+"|[^.,;]+?))?(?:\s+named\s+([A-Z][A-Za-z0-9' -]+?))?(?=[.,;\n]|$|\s+that\b)/i
   );
   const tokArt = !tokCre
     ? txt.match(/\bcreate\s+(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+(?:(tapped)\s+)?(Treasure|Clue|Food|Blood|Map|Powerstone|Junk|Gold|Shard)\s+tokens?\b/i)
@@ -1280,7 +1280,9 @@ function parseSingleSentenceEffects(
     const isEnchCre = /\benchantment\b/i.test(rawDesc);
     const typePrefix = `Token${isEnchCre ? ' Enchantment' : ''}${isArtCre ? ' Artifact' : ''} Creature`;
     const tokName = tokCre[6]?.trim() || subtypes;
-    const kwList = tokCre[5] ? extractKeywordsFromClause(tokCre[5]) : [];
+    const rawWith = tokCre[5] || '';
+    const quotedOracle = rawWith.match(/"([^"]+)"/)?.[1]?.trim();
+    const kwList = rawWith ? extractKeywordsFromClause(rawWith) : [];
     const tapped = Boolean(tokCre[2] || /\bthat\s+(?:is|are)\s+tapped\b/i.test(txt));
     effects.push({
       kind: 'CREATE_TOKEN',
@@ -1291,6 +1293,7 @@ function parseSingleSentenceEffects(
       tokenPower: pw,
       tokenToughness: tg,
       ...(tokenColors.length ? { tokenColors } : {}),
+      ...(quotedOracle ? { tokenOracleText: quotedOracle } : {}),
       keywords: kwList,
       tapped
     });
@@ -1364,6 +1367,22 @@ function parseClauseSpellEffects(clause: string): {
 
   const raw = String(clause || '').trim();
   if (!raw) return { spellEffects: effects, targetRequirement, unparsedClauses };
+
+  // Special multi-sentence Rummage ("You may discard up to N cards. If you do, draw that many cards.")
+  const rummageMatch = raw.match(
+    /^(?:you\s+may\s+)?discard\s+up\s+to\s+(a|an|one|two|three|four|five|\d+)\s+cards?\.\s*if\s+you\s+do,\s*draw\s+that\s+many\s+cards?\.?$/i
+  );
+  if (rummageMatch) {
+    const qty = parseWordOrInt(rummageMatch[1], 2);
+    effects.push({
+      kind: 'DISCARD_CARDS',
+      target: 'self',
+      count: qty,
+      upTo: true,
+      drawEqualToDiscarded: true
+    });
+    return { spellEffects: effects, targetRequirement, unparsedClauses };
+  }
 
   // Special multi-sentence Galvanic Discharge ("Choose target creature or planeswalker. You get {E}{E}{E} (three energy counters), then you may pay any amount of {E}. ~ deals that much damage...")
   const galvMatch = raw.match(
@@ -1828,7 +1847,39 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
   }
 
   const triggers: TriggeredAbilitySpec[] = [];
+  const ROMAN_CHAPTERS: Record<string, number> = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6 };
+  let sagaFinalChapter = 0;
+
   lines.forEach((line, idx) => {
+    // CR 714: Saga chapter lines ("I — ...", "I, II — ...", "III — ...")
+    const sagaMatch = line.match(/^((?:I|II|III|IV|V|VI)(?:\s*,\s*(?:I|II|III|IV|V|VI))*)\s*[—–-]\s*(.+)$/);
+    if (sagaMatch && /\bsaga\b/i.test(activeType)) {
+      const chapters = sagaMatch[1]
+        .split(',')
+        .map(r => ROMAN_CHAPTERS[r.trim()])
+        .filter((n): n is number => n !== undefined);
+      const effectText = sagaMatch[2].trim();
+      const parsedCh = parseClauseSpellEffects(effectText);
+      const quickCh = extractQuickEffects(effectText);
+      for (const ch of chapters) {
+        sagaFinalChapter = Math.max(sagaFinalChapter, ch);
+        triggers.push({
+          trigIdx: 100 + idx * 10 + ch,
+          triggerKey: `${activeName.toLowerCase()}::SAGA_CHAPTER::${ch}`,
+          event: 'SAGA_CHAPTER',
+          scope: `chapter:${ch}`,
+          sagaChapter: ch,
+          optional: /^(?:if\s+[^,]+,\s*)?you may\b/i.test(effectText) && !parsedCh.spellEffects.some(e => e.upTo),
+          fullText: line,
+          effectText,
+          quickEffects: quickCh,
+          spellEffects: parsedCh.spellEffects.length ? parsedCh.spellEffects : undefined,
+          targetRequirement: parsedCh.targetRequirement
+        });
+      }
+      return;
+    }
+
     const stripped = line.replace(/^[A-Za-z ]{3,22}(?:\s*[—–]\s*|\s+-\s+)/, '');
     const m = stripped.match(/^(When|Whenever|At the beginning of)\s+([^,]+),\s*(.+)$/i);
     if (!m) return;
@@ -1972,6 +2023,7 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
     spellEffects,
     modalOptions,
     targetRequirement,
+    ...(sagaFinalChapter > 0 ? { sagaFinalChapter } : {}),
     compileCoverage,
     unparsedClauses: unparsedClauses.length ? unparsedClauses.slice(0, 6) : undefined
   };

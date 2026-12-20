@@ -426,7 +426,7 @@ export const RightRail: React.FC<RightRailProps> = ({
                     )}
                   </>
                 )}
-                {(pr.kind === 'CHOOSE_TARGET_DAMAGE' || pr.kind === 'KEEP_PER_TYPE_CHOICE' || pr.kind === 'PAY_ENERGY_CHOICE' || pr.kind === 'BOUNCE_OWN_CHOICE') && (
+                {(pr.kind === 'CHOOSE_TARGET_DAMAGE' || pr.kind === 'KEEP_PER_TYPE_CHOICE' || pr.kind === 'PAY_ENERGY_CHOICE' || pr.kind === 'BOUNCE_OWN_CHOICE' || pr.kind === 'READ_AHEAD_CHOICE') && (
                   <>
                     <strong>
                       {pr.kind === 'CHOOSE_TARGET_DAMAGE'
@@ -435,6 +435,8 @@ export const RightRail: React.FC<RightRailProps> = ({
                         ? `⚖️ Keep 1 Per Type (${pr.sourceName})`
                         : pr.kind === 'PAY_ENERGY_CHOICE'
                         ? `⚡ Pay Energy (${pr.sourceName})`
+                        : pr.kind === 'READ_AHEAD_CHOICE'
+                        ? `📖 Read Ahead (${pr.cardName})`
                         : `↩️ Bounce ${pr.filterLabel} (${pr.sourceName})`}
                     </strong>
                     {pr.seatIdx === activeControlSeat && onOpenPrompt && (

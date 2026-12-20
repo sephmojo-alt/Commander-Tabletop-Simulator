@@ -81,6 +81,7 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
     (p.kind === 'MAY_TRIGGER' && p.seatIdx === seatIdx) ||
     (p.kind === 'COMMANDER_ZONE_CHOICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'SHOCKLAND_CHOICE' && p.seatIdx === seatIdx) ||
+    (p.kind === 'READ_AHEAD_CHOICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'WARD_PAYMENT' && p.seatIdx === seatIdx) ||
     (p.kind === 'PAY_OR_SACRIFICE' && p.seatIdx === seatIdx) ||
     (p.kind === 'PAY_ENERGY_CHOICE' && p.seatIdx === seatIdx) ||
@@ -101,6 +102,9 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
     if (myPrompt.kind === 'SHOCKLAND_CHOICE') {
       const choice = player.life > 10 ? 'PAY_2' : 'TAPPED';
       return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice };
+    }
+    if (myPrompt.kind === 'READ_AHEAD_CHOICE') {
+      return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice: '1' };
     }
     if (myPrompt.kind === 'WARD_PAYMENT') {
       return { type: 'RESOLVE_PROMPT', seatIdx, promptId: myPrompt.id, choice: 'PAY' };

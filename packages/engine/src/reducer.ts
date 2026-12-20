@@ -81,7 +81,8 @@ function enqueueTriggersForEvent(
   card?: CardObject,
   amount?: number,
   previouslyAttachedIds?: string[],
-  affectedSeat?: number
+  affectedSeat?: number,
+  extra?: { previousLoreCount?: number; newLoreCount?: number }
 ): QueuedTrigger[] {
   // Maintain per-turn history trackers for CR 603.4 intervening-if triggers!
   if (!state.turnHistory) {
@@ -99,7 +100,16 @@ function enqueueTriggersForEvent(
     state.turnHistory.attackedThisTurn[seatIdx] = true;
   }
 
-  const detected = detectApnapTriggers(state, { type, seatIdx, card, amount, previouslyAttachedIds, affectedSeat });
+  const detected = detectApnapTriggers(state, {
+    type,
+    seatIdx,
+    card,
+    amount,
+    previouslyAttachedIds,
+    affectedSeat,
+    ...(extra?.previousLoreCount !== undefined ? { previousLoreCount: extra.previousLoreCount } : {}),
+    ...(extra?.newLoreCount !== undefined ? { newLoreCount: extra.newLoreCount } : {})
+  });
   for (const tr of detected) {
     state.triggerQueue.push(tr);
     appendLog(state, tr.controllerSeat, 'trigger', `Trigger detected: ${tr.sourceName} (${tr.eventType}).`);
@@ -513,6 +523,8 @@ function executeMoveCardWithReplacement(
     card.deathtouchDamageReceived = false;
     card.counters = {};
     card.attachedTo = null;
+    card.readAheadEnteredTurn = undefined;
+    card.readAheadChapterChosen = undefined;
     card.ptMod = '';
     card.noUntap = false;
     // CR 712.8a: In any zone other than the battlefield, a transforming DFC has only its front-face characteristics
@@ -561,6 +573,37 @@ function executeMoveCardWithReplacement(
     enqueueTriggersForEvent(state, 'ENTERS_BATTLEFIELD', card.controllerSeat, card);
     if (/\bland\b/i.test(card.typeLine)) {
       enqueueTriggersForEvent(state, 'LANDFALL', card.controllerSeat, card);
+    }
+    // CR 714.3a & CR 702.155a: Sagas enter with 1 lore counter and trigger Chapter I,
+    // unless otherwise stated ("enters with no lore counters") or Read ahead (choose chapter 1..N).
+    const activeFace = card.faces?.[card.activeFaceIndex || 0];
+    const effTypeLine = activeFace?.typeLine || card.typeLine;
+    const effOracle = activeFace?.oracleText || card.oracleText || '';
+    if (/\bsaga\b/i.test(effTypeLine) && !card.faceDown) {
+      const suppressesInitialLore = /\b(?:enters\s+with\s+no\s+lore\s+counters|doesn't\s+enter\s+with\s+a\s+lore\s+counter)\b/i.test(effOracle);
+      if (!suppressesInitialLore) {
+        const dsl = compileCardDSL(card);
+        const hasReadAhead = dsl.keywords.includes('Read ahead') || /(?:^|\n)\s*read\s+ahead\b/i.test(effOracle);
+        const maxCh = Math.max(1, dsl.sagaFinalChapter || 1);
+        if (hasReadAhead && maxCh > 1) {
+          const chapterSummaries = dsl.triggers
+            .filter(t => t.event === 'SAGA_CHAPTER' && t.sagaChapter !== undefined)
+            .sort((a, b) => (a.sagaChapter || 0) - (b.sagaChapter || 0))
+            .map(t => ({ chapter: t.sagaChapter!, text: t.effectText }));
+          state.prompts.push({
+            id: `readahead_${state.seq}_${state.nextTimestamp++}`,
+            kind: 'READ_AHEAD_CHOICE',
+            seatIdx: card.controllerSeat,
+            cardId: card.id,
+            cardName: activeFace?.name || card.name,
+            maxChapter: maxCh,
+            chapterSummaries
+          });
+          appendLog(state, card.controllerSeat, 'system', `${activeFace?.name || card.name} has Read ahead — choose starting chapter (1–${maxCh}).`);
+        } else {
+          executeAddCounters(state, card.controllerSeat, card.id, 'Lore', 1, events);
+        }
+      }
     }
   }
 
@@ -780,9 +823,22 @@ function executeAddCounters(
     }
     if (repRes.event.prevented) return;
     const finalAmt = Math.max(0, repRes.event.amount ?? rawAmount);
+    const prevLore = counterType === 'Lore' ? (card.counters.Lore || 0) : 0;
     card.counters[counterType] = (card.counters[counterType] || 0) + finalAmt;
     appendLog(state, seatIdx, 'action', `Put ${finalAmt} ${counterType} counter(s) on ${card.name}.`);
     events.push({ type: 'COUNTERS_ADDED', detail: { cardId, counterType, amount: finalAmt } });
+    // CR 714.2b: Putting one or more lore counters on a Saga triggers each chapter crossed!
+    if (counterType === 'Lore' && finalAmt > 0 && card.zone === 'battlefield' && !card.faceDown) {
+      const af = card.faces?.[card.activeFaceIndex || 0];
+      const tl = af?.typeLine || card.typeLine;
+      if (/\bsaga\b/i.test(tl)) {
+        const newLore = card.counters.Lore || 0;
+        enqueueTriggersForEvent(state, 'SAGA_CHAPTER', card.controllerSeat, card, finalAmt, undefined, undefined, {
+          previousLoreCount: prevLore,
+          newLoreCount: newLore
+        });
+      }
+    }
   } else if (rawAmount < 0) {
     const next = Math.max(0, (card.counters[counterType] || 0) + rawAmount);
     if (next === 0 && counterType !== 'Loyalty') delete card.counters[counterType];
@@ -845,9 +901,22 @@ function enterStep(state: GameState, nextStep: StepId, events: ReduceResult['eve
       enqueueTriggersForEvent(state, 'PHASE_DRAW', state.activeSeat);
       break;
     }
-    case 'MAIN_1':
+    case 'MAIN_1': {
+      // CR 714.3b: At the beginning of active player's precombat main phase, put a lore counter on each Saga they control
+      if (activePlayer) {
+        for (const cid of [...activePlayer.zones.battlefield]) {
+          const sagaCard = state.cards[cid];
+          if (!sagaCard || sagaCard.faceDown) continue;
+          const af = sagaCard.faces?.[sagaCard.activeFaceIndex || 0];
+          const tl = af?.typeLine || sagaCard.typeLine;
+          if (/\bsaga\b/i.test(tl)) {
+            executeAddCounters(state, state.activeSeat, sagaCard.id, 'Lore', 1, events);
+          }
+        }
+      }
       enqueueTriggersForEvent(state, 'PHASE_MAIN_1', state.activeSeat);
       break;
+    }
     case 'BEGIN_COMBAT':
       enqueueTriggersForEvent(state, 'PHASE_BEGIN_COMBAT', state.activeSeat);
       break;
@@ -1711,9 +1780,11 @@ function executeEffectListInternal(
           seatIdx: tgtSeat,
           sourceName: item.name,
           actionKind: 'discard',
-          count: need
+          count: need,
+          ...(eff.upTo ? { upTo: true } : {}),
+          ...(eff.drawEqualToDiscarded ? { drawEqualToDiscarded: true } : {})
         });
-        appendLog(state, tgtSeat, 'action', `${p.name} must discard ${need} card(s) (${item.name}).`);
+        appendLog(state, tgtSeat, 'action', `${p.name} may discard ${eff.upTo ? 'up to ' : ''}${need} card(s) (${item.name}).`);
         break;
       }
 
@@ -3399,8 +3470,8 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
 
       const required = Math.min(player.zones.hand.length, prompt.count);
       const chosen = Array.from(new Set(action.cardIds || [])).filter(id => player.zones.hand.includes(id));
-      if (chosen.length !== required) {
-        warnings.push(`Select exactly ${required} card(s) from your hand for ${prompt.sourceName}.`);
+      if (prompt.upTo ? chosen.length > required : chosen.length !== required) {
+        warnings.push(`Select ${prompt.upTo ? `up to ${required}` : `exactly ${required}`} card(s) from your hand for ${prompt.sourceName}.`);
         break;
       }
 
@@ -3436,7 +3507,14 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
             executeMoveCardWithReplacement(state, c, 'graveyard', events);
           }
         }
-        appendLog(state, prompt.seatIdx, 'action', `${player.name} discarded ${names.join(', ')} (${prompt.sourceName}).`);
+        if (names.length > 0) {
+          appendLog(state, prompt.seatIdx, 'action', `${player.name} discarded ${names.join(', ')} (${prompt.sourceName}).`);
+          if (prompt.drawEqualToDiscarded) {
+            executeDrawCard(state, prompt.seatIdx, names.length, events);
+          }
+        } else {
+          appendLog(state, prompt.seatIdx, 'action', `${player.name} chose to discard 0 cards (${prompt.sourceName}).`);
+        }
       } else if (prompt.actionKind === 'exile') {
         const names: string[] = [];
         for (const cid of chosen) {
@@ -4333,6 +4411,17 @@ export function reduce(prevState: GameState, action: GameAction): ReduceResult {
           appendLog(state, prompt.seatIdx, 'action', `${card.name} returned to Command Zone (CR 903.9a).`);
         } else {
           appendLog(state, prompt.seatIdx, 'action', `${prompt.cardName} remained in ${prompt.fromZone}.`);
+        }
+      } else if (prompt.kind === 'READ_AHEAD_CHOICE') {
+        const card = state.cards[prompt.cardId];
+        const actor = state.players[prompt.seatIdx];
+        if (card && card.zone === 'battlefield') {
+          const parsedCh = parseInt(action.choice, 10);
+          const chosen = Number.isFinite(parsedCh) ? Math.max(1, Math.min(prompt.maxChapter, parsedCh)) : 1;
+          card.readAheadEnteredTurn = state.turnNumber;
+          card.readAheadChapterChosen = chosen;
+          appendLog(state, prompt.seatIdx, 'action', `${actor?.name || 'Player'} chose Read ahead Chapter ${chosen} for ${prompt.cardName}.`);
+          executeAddCounters(state, prompt.seatIdx, card.id, 'Lore', chosen, events);
         }
       } else if (prompt.kind === 'SHOCKLAND_CHOICE') {
         const card = state.cards[prompt.cardId];

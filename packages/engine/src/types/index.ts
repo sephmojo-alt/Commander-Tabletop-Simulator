@@ -222,7 +222,8 @@ export type TriggerEventType =
   | 'COMBAT_DAMAGE_PLAYER'
   | 'LIFE_GAINED'
   | 'LIFE_LOST'
-  | 'TOKEN_CREATED';
+  | 'TOKEN_CREATED'
+  | 'SAGA_CHAPTER';
 
 export interface QuickEffectSpec {
   type:
@@ -280,6 +281,7 @@ export interface TriggeredAbilitySpec {
   targetRequirement?: TargetRequirementKind;
   affectedSeat?: number;
   triggeringCardId?: string;
+  sagaChapter?: number;
 }
 
 export type TargetRequirementKind =
@@ -394,6 +396,8 @@ export interface SpellEffectSpec {
   putCounterOnSourceIfOwnReturn?: boolean;
   sacrificeAtNextEndStep?: boolean;
   specificCardIds?: string[];
+  upTo?: boolean;
+  drawEqualToDiscarded?: boolean;
   unlessPayCost?: {
     manaCost?: string;
     energyCost?: number;
@@ -449,6 +453,7 @@ export interface CardDSL {
   spellEffects?: SpellEffectSpec[];
   modalOptions?: ModalSpellOption[];
   targetRequirement?: TargetRequirementKind;
+  sagaFinalChapter?: number;
   compileCoverage?: 'FULL' | 'PARTIAL' | 'UNPARSED';
   unparsedClauses?: string[];
 }
@@ -488,6 +493,8 @@ export interface CardObject {
   damage: number;
   deathtouchDamageReceived?: boolean;
   attachedTo: string | null;
+  readAheadEnteredTurn?: number;
+  readAheadChapterChosen?: number;
   noUntap: boolean;
   ptMod: string;
   loyaltyUsedThisTurn?: boolean;
@@ -701,6 +708,8 @@ export type EnginePrompt =
       sourceName: string;
       actionKind: 'put_top' | 'put_bottom' | 'discard' | 'exile';
       count: number;
+      upTo?: boolean;
+      drawEqualToDiscarded?: boolean;
     }
   | {
       id: string;
@@ -808,6 +817,15 @@ export type EnginePrompt =
       enchantmentIds: string[];
       planeswalkerIds: string[];
       allNonlandIds: string[];
+    }
+  | {
+      id: string;
+      kind: 'READ_AHEAD_CHOICE';
+      seatIdx: number;
+      cardId: string;
+      cardName: string;
+      maxChapter: number;
+      chapterSummaries: Array<{ chapter: number; text: string }>;
     };
 
 export interface ReplaceableEvent {

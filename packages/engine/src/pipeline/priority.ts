@@ -19,6 +19,8 @@ export interface GameTriggerEvent {
   amount?: number;
   previouslyAttachedIds?: string[];
   affectedSeat?: number;
+  previousLoreCount?: number;
+  newLoreCount?: number;
 }
 
 /**
@@ -171,6 +173,19 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
           break;
         case 'TOKEN_CREATED':
           if (trig.scope === 'you') fires = event.seatIdx === controllerSeat;
+          break;
+        case 'SAGA_CHAPTER':
+          if (evCard && evCard.id === card.id && trig.sagaChapter !== undefined) {
+            const newLore = event.newLoreCount ?? (card.counters.Lore || 0);
+            const prevLore = event.previousLoreCount ?? Math.max(0, newLore - (event.amount || 1));
+            const crossed = prevLore < trig.sagaChapter && newLore >= trig.sagaChapter;
+            // CR 702.155b: On the turn a Saga entered with Read ahead, chapters < chosen chapter do not trigger
+            const skippedByReadAhead =
+              card.readAheadEnteredTurn === state.turnNumber &&
+              card.readAheadChapterChosen !== undefined &&
+              trig.sagaChapter < card.readAheadChapterChosen;
+            fires = crossed && !skippedByReadAhead;
+          }
           break;
       }
 

@@ -207,7 +207,7 @@ export function evaluateLayers(state: GameState): DerivedBoardState {
       controllerSeat: card.controllerSeat,
       name: dispName,
       typeLine: baseTypeLine,
-      colors: card.faceDown ? [] : [...(face ? face.colors : card.colors)],
+      colors: card.faceDown ? [] : [...(face?.colors ?? card.colors ?? [])],
       basePower: baseP,
       baseToughness: baseT,
       power: baseP,
