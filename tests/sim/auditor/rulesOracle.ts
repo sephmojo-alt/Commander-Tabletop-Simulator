@@ -710,18 +710,20 @@ export function evaluateStep(
 
   if (!state) return;
 
-  // 2d. CR 106.1a / 106.1b: Any-color mana abilities can NEVER produce Colorless ({C})
-  // unless the ability explicitly says {C} or "mana of any type".
+  // 2d. CR 106.1a / 106.1b / 106.6: Any-color mana can NEVER produce Colorless ({C}),
+  // and restricted mana text ("Spend this mana only to..." / "This mana can't be spent to...")
+  // must never silently drop its restriction into the unrestricted mana pool.
   if (entry.kind === 'EVENT' && entry.event?.type === EventType.ManaAdded) {
     const manaMap = entry.event.details?.mana as Record<string, number> | undefined;
+    const srcId = entry.event.sourceId;
+    const srcObj = srcId ? (state.objects[srcId] ?? prevState?.objects[srcId]) : undefined;
+    const eff = srcObj ? getEffectiveChars(srcObj) : undefined;
+    const sourceName = String(entry.event.details?.sourceName ?? eff?.name ?? srcId ?? 'Mana Source');
+    const abilityText = String(entry.event.details?.abilityText ?? '');
+    const oracleText = String(entry.event.details?.oracleText ?? eff?.oracleText ?? '');
+    const textToCheck = abilityText || oracleText;
+
     if (manaMap && (manaMap.C ?? 0) > 0) {
-      const srcId = entry.event.sourceId;
-      const srcObj = srcId ? (state.objects[srcId] ?? prevState?.objects[srcId]) : undefined;
-      const eff = srcObj ? getEffectiveChars(srcObj) : undefined;
-      const sourceName = String(entry.event.details?.sourceName ?? eff?.name ?? srcId ?? 'Mana Source');
-      const abilityText = String(entry.event.details?.abilityText ?? '');
-      const oracleText = String(entry.event.details?.oracleText ?? eff?.oracleText ?? '');
-      const textToCheck = abilityText || oracleText;
       const isAnyColor = /\bmana\s+of\s+any\s+(?:one\s+)?color\b/i.test(textToCheck);
       const allowsColorless =
         /\{c\}|\bcolorless\b|\bmana\s+of\s+any\s+(?:one\s+)?type\b/i.test(textToCheck);
@@ -738,6 +740,25 @@ export function evaluateStep(
           step: entry.step,
           expected: 'chosenManaType in {W, U, B, R, G}',
           actual: JSON.stringify(manaMap),
+        });
+      }
+    }
+
+    if (/\b(?:spend\s+this\s+mana\s+only\s+to|this\s+mana\s+can't\s+be\s+spent\s+to)\b/i.test(textToCheck)) {
+      const hasRestrictionMeta = entry.event.details?.restriction !== undefined;
+      if (!hasRestrictionMeta) {
+        oracle.violations.push({
+          category: 'contract',
+          checkName: 'clause-contract',
+          cardNameOrRule: `CR 106.6 (${sourceName} :: Dropped Mana Spending Restriction)`,
+          oracleClause: textToCheck.slice(0, 140),
+          summary: `"${sourceName}" added mana with spending-restriction text without recording a restrictedMana constraint`,
+          seed,
+          seq: entry.seq,
+          turn: entry.turn,
+          step: entry.step,
+          expected: 'ManaAdded details.restriction + player.restrictedMana',
+          actual: 'unrestricted manaPool addition',
         });
       }
     }

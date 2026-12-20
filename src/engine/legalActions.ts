@@ -6,7 +6,11 @@
  */
 
 import { canActivateAbility, canCastSpell } from './casting';
-import { calculateTotalCost, canPayManaCost, getAllowedManaTypesForAbility } from './mana';
+import {
+  calculateTotalCost,
+  canPayManaCostForContext,
+  getAllowedManaTypesForAbility,
+} from './mana';
 import { getMatchingLibraryCards } from './search';
 import { getActiveCardCharacteristics, getAPNAPOrder } from './state';
 import { getLegalTargets, hasKeyword } from './targeting';
@@ -26,8 +30,10 @@ import {
   type GameState,
   type LegalAction,
   type ManaAbility,
+  type ManaSpendContext,
   type ObjectId,
   type PlayerId,
+  type RestrictedManaUnit,
   type SpellAbility,
   type TargetRef,
   type TargetSpec,
@@ -76,7 +82,9 @@ function canPayAdditionalNonManaCosts(
 
 function canPayCombinedManaCosts(
   playerPool: GameState['players'][PlayerId]['manaPool'],
+  restrictedMana: readonly RestrictedManaUnit[] | undefined,
   costs: readonly CostComponent[],
+  context: ManaSpendContext,
 ): boolean {
   let generic = 0;
   let W = 0;
@@ -99,7 +107,12 @@ function canPayCombinedManaCosts(
     }
   }
   if (!hasAny) return true;
-  return canPayManaCost(playerPool, { generic, W, U, B, R, G, C, xCount: 0 });
+  return canPayManaCostForContext(
+    playerPool,
+    restrictedMana,
+    { generic, W, U, B, R, G, C, xCount: 0 },
+    context,
+  );
 }
 
 function buildTargetSelections(
@@ -653,7 +666,18 @@ export function getLegalActions(state: GameState, playerId: PlayerId): readonly 
           continue;
         }
       }
-      const manaCostOk = canPayCombinedManaCosts(player.manaPool, manaAb.costs);
+      const manaActCtx: ManaSpendContext = {
+        kind: 'ACTIVATE_ABILITY',
+        sourceCardTypes: eff.cardTypes,
+        sourceSubtypes: eff.subtypes,
+        sourceColors: eff.colors,
+      };
+      const manaCostOk = canPayCombinedManaCosts(
+        player.manaPool,
+        player.restrictedMana,
+        manaAb.costs,
+        manaActCtx,
+      );
       if (!manaCostOk || !canPayAdditionalNonManaCosts(state, playerId, manaAb.costs, id)) {
         continue;
       }
@@ -717,7 +741,15 @@ export function getLegalActions(state: GameState, playerId: PlayerId): readonly 
         ? { additionalCosts: spellAb.additionalCosts }
         : {}),
     });
-    if (!canPayManaCost(player.manaPool, calc.mana)) {
+    const spellSpendCtx: ManaSpendContext = {
+      kind: 'CAST_SPELL',
+      cardTypes: eff.cardTypes,
+      supertypes: eff.supertypes,
+      subtypes: eff.subtypes,
+      colors: eff.colors,
+      isCommander: obj.isCommander,
+    };
+    if (!canPayManaCostForContext(player.manaPool, player.restrictedMana, calc.mana, spellSpendCtx)) {
       continue;
     }
     if (!canPayAdditionalNonManaCosts(state, playerId, calc.additionalCosts)) {
@@ -752,7 +784,7 @@ export function getLegalActions(state: GameState, playerId: PlayerId): readonly 
         additionalCosts: [...(spellAb.additionalCosts ?? []), ...spellAb.kickerCost],
       });
       if (
-        canPayManaCost(player.manaPool, kickedCalc.mana) &&
+        canPayManaCostForContext(player.manaPool, player.restrictedMana, kickedCalc.mana, spellSpendCtx) &&
         canPayAdditionalNonManaCosts(state, playerId, kickedCalc.additionalCosts)
       ) {
         for (const targets of targetOptions) {
@@ -792,7 +824,18 @@ export function getLegalActions(state: GameState, playerId: PlayerId): readonly 
       if (canActivateAbility(state, playerId, id, actAb.id) !== null) {
         continue;
       }
-      const manaOk = canPayCombinedManaCosts(player.manaPool, actAb.costs);
+      const bfActCtx: ManaSpendContext = {
+        kind: 'ACTIVATE_ABILITY',
+        sourceCardTypes: eff.cardTypes,
+        sourceSubtypes: eff.subtypes,
+        sourceColors: eff.colors,
+      };
+      const manaOk = canPayCombinedManaCosts(
+        player.manaPool,
+        player.restrictedMana,
+        actAb.costs,
+        bfActCtx,
+      );
       if (!manaOk || !canPayAdditionalNonManaCosts(state, playerId, actAb.costs, id)) {
         continue;
       }
@@ -831,7 +874,18 @@ export function getLegalActions(state: GameState, playerId: PlayerId): readonly 
       if (canActivateAbility(state, playerId, id, actAb.id) !== null) {
         continue;
       }
-      const manaOk = canPayCombinedManaCosts(player.manaPool, actAb.costs);
+      const handActCtx: ManaSpendContext = {
+        kind: 'ACTIVATE_ABILITY',
+        sourceCardTypes: eff.cardTypes,
+        sourceSubtypes: eff.subtypes,
+        sourceColors: eff.colors,
+      };
+      const manaOk = canPayCombinedManaCosts(
+        player.manaPool,
+        player.restrictedMana,
+        actAb.costs,
+        handActCtx,
+      );
       if (!manaOk || !canPayAdditionalNonManaCosts(state, playerId, actAb.costs, id)) {
         continue;
       }

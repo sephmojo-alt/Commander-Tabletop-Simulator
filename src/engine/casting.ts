@@ -4,7 +4,7 @@
  * Pure deterministic functions. Zero DOM/UI/Node imports.
  */
 
-import { calculateTotalCost, payManaCost } from './mana';
+import { calculateTotalCost, payManaCostForContext } from './mana';
 import { allocateEventId, allocateStackItemId, allocateTimestamp } from './rng';
 import { buildStackItemDetails } from './stack';
 import { getActiveCardCharacteristics } from './state';
@@ -641,8 +641,21 @@ export function castSpell(
     ...(combinedAdditionalCosts.length > 0 ? { additionalCosts: combinedAdditionalCosts } : {}),
   });
 
-  const nextPool = payManaCost(player.manaPool, calculated.mana);
-  if (!nextPool) {
+  const spellSpendCtx = {
+    kind: 'CAST_SPELL' as const,
+    cardTypes: effective.cardTypes,
+    supertypes: effective.supertypes,
+    subtypes: effective.subtypes,
+    colors: effective.colors,
+    isCommander: obj.isCommander,
+  };
+  const paidMana = payManaCostForContext(
+    player.manaPool,
+    player.restrictedMana,
+    calculated.mana,
+    spellSpendCtx,
+  );
+  if (!paidMana) {
     return errorResult(state, {
       code: EngineErrorCode.InsufficientMana,
       message: `Insufficient mana to cast "${effective.name}"`,
@@ -656,7 +669,10 @@ export function castSpell(
       ...state.players,
       [action.playerId]: {
         ...player,
-        manaPool: nextPool,
+        manaPool: paidMana.nextPool,
+        ...(paidMana.nextRestrictedMana.length > 0 || player.restrictedMana !== undefined
+          ? { restrictedMana: paidMana.nextRestrictedMana }
+          : {}),
       },
     },
   };
@@ -742,6 +758,7 @@ export function castSpell(
     effects: resolvedEffects,
     paidCost: calculated,
     ...(wasKicked ? { wasKicked: true } : {}),
+    ...(paidMana.spentCantBeCountered ? { cantBeCountered: true } : {}),
     ...(action.readAheadChapter !== undefined ? { readAheadChapter: action.readAheadChapter } : {}),
     isCopy: false,
     castFromZone: action.fromZone,
@@ -983,9 +1000,16 @@ export function activateAbility(
     return errorResult(state, divisionErr);
   }
 
-  // Sum any mana components in ability costs
+  // Sum any mana components in ability costs (respecting CR 106.6 restricted mana!)
   let updatedPool = player.manaPool;
+  let updatedRestricted = player.restrictedMana ?? [];
   let totalManaPaid = 0;
+  const abilitySpendCtx = {
+    kind: 'ACTIVATE_ABILITY' as const,
+    sourceCardTypes: effective.cardTypes,
+    sourceSubtypes: effective.subtypes,
+    sourceColors: effective.colors,
+  };
   for (const cost of ability.costs) {
     if (cost.kind === CostComponentKind.Mana && cost.mana) {
       const resolvedMana = {
@@ -993,14 +1017,20 @@ export function activateAbility(
         generic: cost.mana.generic + cost.mana.xCount * xValue,
         xCount: 0,
       };
-      const paid = payManaCost(updatedPool, resolvedMana);
+      const paid = payManaCostForContext(
+        updatedPool,
+        updatedRestricted,
+        resolvedMana,
+        abilitySpendCtx,
+      );
       if (!paid) {
         return errorResult(state, {
           code: EngineErrorCode.InsufficientMana,
           message: 'Insufficient mana to activate ability',
         });
       }
-      updatedPool = paid;
+      updatedPool = paid.nextPool;
+      updatedRestricted = paid.nextRestrictedMana;
       totalManaPaid +=
         resolvedMana.generic +
         resolvedMana.W +
@@ -1019,6 +1049,9 @@ export function activateAbility(
       [action.playerId]: {
         ...player,
         manaPool: updatedPool,
+        ...(updatedRestricted.length > 0 || player.restrictedMana !== undefined
+          ? { restrictedMana: updatedRestricted }
+          : {}),
       },
     },
   };

@@ -4,7 +4,7 @@
  * Pure deterministic functions. Zero DOM/UI/Node imports.
  */
 
-import { addManaToPool, payManaCost } from './mana';
+import { addManaToPool, payManaCostForContext } from './mana';
 import {
   allocateChoiceId,
   allocateEffectId,
@@ -122,8 +122,11 @@ export function counterStackItem(
     return { nextState: state, events: [] };
   }
   const item = state.stack[idx]!;
-  // CR 101.2: A spell that "can't be countered" remains on the stack
+  // CR 101.2: A spell that "can't be countered" (inherent or from Cavern/Halfling mana rider) remains on the stack
   if (item.kind === StackItemKind.Spell) {
+    if (item.cantBeCountered) {
+      return { nextState: state, events: [] };
+    }
     const srcObj = state.objects[item.sourceId];
     const eff = srcObj ? (srcObj.computed?.effective ?? srcObj.base) : undefined;
     if (eff?.cantBeCountered) {
@@ -1350,7 +1353,12 @@ export function executeEffectPrimitive(
       const ids = resolveObjectRecipients(current, effect.recipient, context);
       const ctrl = current.players[context.controllerId];
       if (!ctrl) break;
-      const afterPay = payManaCost(ctrl.manaPool, effect.manaCost);
+      const afterPay = payManaCostForContext(
+        ctrl.manaPool,
+        ctrl.restrictedMana,
+        effect.manaCost,
+        { kind: 'COST_PAYMENT' },
+      );
       if (afterPay !== null) {
         current = {
           ...current,
@@ -1358,7 +1366,10 @@ export function executeEffectPrimitive(
             ...current.players,
             [context.controllerId]: {
               ...ctrl,
-              manaPool: afterPay,
+              manaPool: afterPay.nextPool,
+              ...(afterPay.nextRestrictedMana.length > 0 || ctrl.restrictedMana !== undefined
+                ? { restrictedMana: afterPay.nextRestrictedMana }
+                : {}),
             },
           },
         };
