@@ -1307,7 +1307,7 @@ function compileEffectBody(
 
     // Batch 4a: Switch target creature power and toughness until end of turn
     if (/^switch\s+(?:target\s+)?creature(?:'s|s')?\s+power\s+and\s+toughness\b/i.test(c)) {
-      effects.push({ kind: EffectPrimitiveKind.ModifyPowerToughness, target: { kind: 'TARGET_CREATURE' }, swap: true, duration: 'END_OF_TURN' } as never);
+      effects.push({ kind: EffectPrimitiveKind.ApplyContinuousEffect, target: { kind: 'TARGET_CREATURE' }, swap: true, duration: 'END_OF_TURN' } as never);
       continue;
     }
 
