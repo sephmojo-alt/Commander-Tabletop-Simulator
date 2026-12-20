@@ -260,6 +260,12 @@ export function runSbaLoop(state: GameState): SbaLoopResult {
       card.attachedTo = null;
       card.ptMod = '';
       card.noUntap = false;
+      // CR 712.8a: In any zone other than the battlefield, a transforming DFC has only its front-face characteristics
+      if (card.faces && card.faces.length > 0) {
+        card.activeFaceIndex = 0;
+        if (card.faces[0].img) card.img = card.faces[0].img;
+      }
+      card.dsl = undefined;
       const ownerPlayer = state.players[card.ownerSeat];
       if (ownerPlayer) {
         ownerPlayer.zones[finalDest].push(card.id);

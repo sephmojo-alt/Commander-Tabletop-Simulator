@@ -184,11 +184,12 @@ export function evaluateLayers(state: GameState): DerivedBoardState {
       baseP = 2;
       baseT = 2;
     } else {
-      const rawP = face && face.power !== undefined ? face.power : card.basePower;
-      const rawT = face && face.toughness !== undefined ? face.toughness : card.baseToughness;
+      // CR 712.8: When a DFC face is active, NEVER inherit front-face P/T onto a non-creature back face (e.g. Planeswalker)!
+      const rawP = face ? face.power : card.basePower;
+      const rawT = face ? face.toughness : card.baseToughness;
       baseP = parseBasePTNumber(rawP);
       baseT = parseBasePTNumber(rawT);
-      if (baseP === null || baseT === null) {
+      if ((baseP === null || baseT === null) && /\bcreature\b/i.test(baseTypeLine)) {
         const namePt = String(dispName).match(/\b(\d+)\s*\/\s*(\d+)\b/);
         if (namePt) {
           baseP = parseInt(namePt[1], 10);
@@ -200,7 +201,7 @@ export function evaluateLayers(state: GameState): DerivedBoardState {
     const loyaltyVal =
       card.counters.Loyalty !== undefined
         ? card.counters.Loyalty
-        : (parseBasePTNumber(face?.loyalty ?? card.baseLoyalty) || 0);
+        : (parseBasePTNumber(face ? face.loyalty : card.baseLoyalty) || 0);
 
     const derived: DerivedCardState = {
       cardId: card.id,

@@ -21,6 +21,7 @@ export interface GameTriggerEvent {
   affectedSeat?: number;
   previousLoreCount?: number;
   newLoreCount?: number;
+  batchDedup?: Set<string>;
 }
 
 /**
@@ -49,7 +50,8 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
     if (!dsl.triggers.length) return;
 
     const evCard = event.card;
-    const evType = String(evCard?.typeLine || '').toLowerCase();
+    const evActiveFace = evCard?.faces?.[evCard.activeFaceIndex || 0];
+    const evType = String(evActiveFace?.typeLine || evCard?.typeLine || '').toLowerCase();
     const evIsCreature = /\bcreature\b/.test(evType);
     const evIsLand = /\bland\b/.test(evType);
     const evIsArtifact = /\bartifact\b/.test(evType);
@@ -87,7 +89,6 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
           else if (trig.scope.startsWith('other_your_subtype:')) {
             const sub = trig.scope.slice('other_your_subtype:'.length);
             fires = Boolean(
-              evIsCreature &&
               event.seatIdx === controllerSeat &&
               evCard?.id !== card.id &&
               new RegExp(`\\b${sub}\\b`, 'i').test(evType)
@@ -108,7 +109,6 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
           else if (trig.scope.startsWith('other_your_subtype:')) {
             const sub = trig.scope.slice('other_your_subtype:'.length);
             fires = Boolean(
-              evIsCreature &&
               event.seatIdx === controllerSeat &&
               evCard?.id !== card.id &&
               new RegExp(`\\b${sub}\\b`, 'i').test(evType)
@@ -190,6 +190,11 @@ export function detectApnapTriggers(state: GameState, event: GameTriggerEvent): 
       }
 
       if (fires && evaluateInterveningIf(state, controllerSeat, trig.interveningIf, card.id)) {
+        if (trig.batchOnce && event.batchDedup) {
+          const batchKey = `${card.id}::${trig.triggerKey}`;
+          if (event.batchDedup.has(batchKey)) continue;
+          event.batchDedup.add(batchKey);
+        }
         const activeFace = card.faces && card.faces[card.activeFaceIndex || 0];
         matched.push({
           id: `tr_${state.seq}_${card.id}_${trig.trigIdx}_${matched.length}`,

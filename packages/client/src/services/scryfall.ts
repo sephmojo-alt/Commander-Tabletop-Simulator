@@ -98,7 +98,7 @@ function scryfallToTemplate(sc: Record<string, any>, isCommander = false): Impor
         colors: (Array.isArray(f.colors) && f.colors.length
           ? f.colors
           : (Array.isArray(f.color_indicator) ? f.color_indicator : [])) as Color[],
-        img: f.image_uris?.normal || f.image_uris?.large || f.image_uris?.display || img
+        img: f.image_uris?.normal || f.image_uris?.large || f.image_uris?.png || f.image_uris?.display || img
       }))
     : undefined;
 
@@ -147,6 +147,9 @@ export async function fetchScryfallCardByName(name: string): Promise<ImportedCar
     const tpl = scryfallToTemplate(sc);
     scryfallCardCache.set(key, tpl);
     scryfallCardCache.set(tpl.name.toLowerCase(), tpl);
+    if (sc.card_faces?.[0]?.name) {
+      scryfallCardCache.set(String(sc.card_faces[0].name).toLowerCase(), tpl);
+    }
     return structuredClone(tpl);
   } catch {
     return null;

@@ -366,9 +366,38 @@ export function decideNextAiAction(state: GameState, seatIdx: number): GameActio
       if (!c || !d?.isPlaneswalker || c.loyaltyUsedThisTurn || d.abilitiesRemoved) continue;
       const curLoy = c.counters.Loyalty ?? d.loyalty ?? 0;
       const dsl = compileCardDSL(c);
-      const loyAbs = dsl.activatedAbilities
-        .filter(a => a.kind === 'LOYALTY' && curLoy + (a.loyaltyDelta || 0) >= 0)
-        .sort((a, b) => (b.loyaltyDelta || 0) - (a.loyaltyDelta || 0));
+      const legalLoyAbs = dsl.activatedAbilities.filter(
+        a => a.kind === 'LOYALTY' && curLoy + (a.loyaltyDelta || 0) >= 0
+      );
+      const scoreLoyaltyAbility = (ab: (typeof legalLoyAbs)[number]): number => {
+        const delta = ab.loyaltyDelta || 0;
+        const effs = ab.spellEffects || [];
+        // Prefer Cataclysm-style ultimate when opponent has 3+ nonland permanents
+        if (effs.some(e => e.kind === 'SACRIFICE_KEEP_ONE_PER_TYPE')) {
+          const oppNonlands = state.players
+            .filter(op => op.seatIdx !== seatIdx && !op.lost)
+            .reduce((sum, op) => sum + op.zones.battlefield.filter(id => !state.derived.byCardId[id]?.isLand).length, 0);
+          return oppNonlands >= 3 ? 100 : -10;
+        }
+        // Prefer 0: token + reflexive damage when controlling another red permanent or lacking board presence
+        if (effs.some(e => e.kind === 'CREATE_TOKEN') && effs.some(e => e.kind === 'DEAL_DAMAGE' && e.conditionOtherColorPermanent)) {
+          const reqCol = effs.find(e => e.conditionOtherColorPermanent)?.conditionOtherColorPermanent;
+          const hasOtherColor = Boolean(
+            reqCol &&
+            player.zones.battlefield.some(id => id !== c.id && state.derived.byCardId[id]?.colors.includes(reqCol))
+          );
+          return hasOtherColor ? 80 : 35;
+        }
+        // Prefer +2 Cat buff when controlling 2+ Cats
+        const catBuff = effs.find(e => e.kind === 'ADD_COUNTERS' && e.subtypeFilter);
+        if (catBuff && catBuff.subtypeFilter) {
+          const re = new RegExp(`\\b${catBuff.subtypeFilter}\\b`, 'i');
+          const matches = player.zones.battlefield.filter(id => re.test(state.derived.byCardId[id]?.typeLine || '')).length;
+          return matches >= 2 ? 75 : 20 + delta * 5;
+        }
+        return 30 + delta * 10;
+      };
+      const loyAbs = [...legalLoyAbs].sort((a, b) => scoreLoyaltyAbility(b) - scoreLoyaltyAbility(a));
       for (const ab of loyAbs) {
         if (ab.requiresTarget) {
           const { targets } = getLegalTargetsForCard(state, seatIdx, c.id);

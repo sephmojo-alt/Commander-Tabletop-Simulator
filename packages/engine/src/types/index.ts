@@ -273,6 +273,7 @@ export interface TriggeredAbilitySpec {
   event: TriggerEventType;
   scope: string;
   optional: boolean;
+  batchOnce?: boolean; // CR 603.2c: "Whenever one or more ..." triggers once per simultaneous batch
   interveningIf?: InterveningIfKind;
   fullText: string;
   effectText: string;
@@ -356,6 +357,7 @@ export interface SpellEffectSpec {
     | 'triggering_card';
   excludeSelf?: boolean;
   subtypeFilter?: string;
+  matchAllPermanentTypes?: boolean;
   conditionOtherColorPermanent?: Color;
   reflexiveTarget?: boolean;
   amount?: number;
@@ -804,6 +806,8 @@ export type EnginePrompt =
       sourceCardId?: string;
       sourceName: string;
       amount: number;
+      amountExpr?: AmountExprKind;
+      conditionOtherColorPermanent?: Color;
       targetRequirement: TargetRequirementKind;
       reason: string;
     }

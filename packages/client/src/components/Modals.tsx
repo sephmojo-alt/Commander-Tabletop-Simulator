@@ -260,15 +260,18 @@ export const ZoneDrawerModal: React.FC<{
                     <div className="zone-card-art-wrap">
                       {activeTab === 'library' && <span className="zone-card-pos">#{pos}</span>}
                       {c.isCommander && <span className="zone-card-cmd-badge">👑</span>}
-                      {c.img ? (
-                        <img src={c.img} alt={c.name} draggable={false} />
-                      ) : (
-                        <div className="zone-card-fallback">
-                          <strong>{c.name}</strong>
-                          <span>{c.manaCost}</span>
-                          <span>{c.typeLine}</span>
-                        </div>
-                      )}
+                      {(() => {
+                        const zImg = getDisplayCardImg(c);
+                        return zImg ? (
+                          <img src={zImg} alt={c.name} draggable={false} />
+                        ) : (
+                          <div className="zone-card-fallback">
+                            <strong>{c.name}</strong>
+                            <span>{c.manaCost}</span>
+                            <span>{c.typeLine}</span>
+                          </div>
+                        );
+                      })()}
                     </div>
                     <div className="zone-card-name" title={c.name}>{c.name}</div>
                     <div className="zone-card-actions">
@@ -688,15 +691,18 @@ export const ScrySurveilModal: React.FC<{
               const dest = destById[c.id] || 'top';
               return (
                 <div key={c.id} className="scry-card-item" onMouseEnter={() => onInspect(c)}>
-                  {c.img ? (
-                    <img className="scry-art" src={c.img} alt={c.name} />
-                  ) : (
-                    <div className="scry-art-fallback">
-                      <strong>{c.name}</strong>
-                      <span>{c.manaCost}</span>
-                      <span style={{ fontSize: 10, color: 'var(--muted)' }}>{c.typeLine}</span>
-                    </div>
-                  )}
+                  {(() => {
+                    const sImg = getDisplayCardImg(c);
+                    return sImg ? (
+                      <img className="scry-art" src={sImg} alt={c.name} />
+                    ) : (
+                      <div className="scry-art-fallback">
+                        <strong>{c.name}</strong>
+                        <span>{c.manaCost}</span>
+                        <span style={{ fontSize: 10, color: 'var(--muted)' }}>{c.typeLine}</span>
+                      </div>
+                    );
+                  })()}
                   <div style={{ fontWeight: 700, fontSize: 12, textAlign: 'center' }}>{c.name}</div>
                   <div className="lobby-row" style={{ justifyContent: 'center' }}>
                     <button
@@ -1339,15 +1345,18 @@ export const OpeningHandModal: React.FC<{
                   {isSelected && (
                     <span className="opening-bottom-badge">⬇ Bottom #{selIdx + 1}</span>
                   )}
-                  {c.img ? (
-                    <img src={c.img} alt={c.name} />
-                  ) : (
-                    <div className="opening-hand-fallback">
-                      <strong>{c.name}</strong>
-                      <span>{c.manaCost}</span>
-                      <span style={{ fontSize: 9.5, color: 'var(--muted)' }}>{c.typeLine}</span>
-                    </div>
-                  )}
+                  {(() => {
+                    const mImg = getDisplayCardImg(c);
+                    return mImg ? (
+                      <img src={mImg} alt={c.name} />
+                    ) : (
+                      <div className="opening-hand-fallback">
+                        <strong>{c.name}</strong>
+                        <span>{c.manaCost}</span>
+                        <span style={{ fontSize: 9.5, color: 'var(--muted)' }}>{c.typeLine}</span>
+                      </div>
+                    );
+                  })()}
                   <div className="opening-hand-name">{c.name}</div>
                 </button>
               );
@@ -1494,15 +1503,18 @@ export const HandChoiceModal: React.FC<{
                   onClick={() => toggleCard(c.id)}
                 >
                   {isSel && <span className="opening-bottom-badge">{meta.badge(selIdx + 1)}</span>}
-                  {c.img ? (
-                    <img src={c.img} alt={c.name} />
-                  ) : (
-                    <div className="opening-hand-fallback">
-                      <strong>{c.name}</strong>
-                      <span>{c.manaCost}</span>
-                      <span style={{ fontSize: 9.5, color: 'var(--muted)' }}>{c.typeLine}</span>
-                    </div>
-                  )}
+                  {(() => {
+                    const mImg = getDisplayCardImg(c);
+                    return mImg ? (
+                      <img src={mImg} alt={c.name} />
+                    ) : (
+                      <div className="opening-hand-fallback">
+                        <strong>{c.name}</strong>
+                        <span>{c.manaCost}</span>
+                        <span style={{ fontSize: 9.5, color: 'var(--muted)' }}>{c.typeLine}</span>
+                      </div>
+                    );
+                  })()}
                   <div className="opening-hand-name">{c.name}</div>
                 </button>
               );
@@ -1525,10 +1537,24 @@ const KeepPerTypeModal: React.FC<{
   onDispatch: (a: GameAction) => void;
   onClose: () => void;
 }> = ({ state, prompt, onDispatch, onClose }) => {
-  const [keepArt, setKeepArt] = useState<string>(prompt.artifactIds[0] || '');
-  const [keepCre, setKeepCre] = useState<string>(prompt.creatureIds[0] || '');
-  const [keepEnch, setKeepEnch] = useState<string>(prompt.enchantmentIds[0] || '');
-  const [keepPw, setKeepPw] = useState<string>(prompt.planeswalkerIds[0] || '');
+  // Initialize defaults preferring distinct permanents when a multi-type card (e.g. Artifact Creature) appears in multiple buckets
+  const initPicks = (() => {
+    const used = new Set<string>();
+    const pick = (ids: string[]) => {
+      const choice = ids.find(id => !used.has(id)) || ids[0] || '';
+      if (choice) used.add(choice);
+      return choice;
+    };
+    const pw = pick(prompt.planeswalkerIds);
+    const cre = pick(prompt.creatureIds);
+    const art = pick(prompt.artifactIds);
+    const ench = pick(prompt.enchantmentIds);
+    return { art, cre, ench, pw };
+  })();
+  const [keepArt, setKeepArt] = useState<string>(initPicks.art);
+  const [keepCre, setKeepCre] = useState<string>(initPicks.cre);
+  const [keepEnch, setKeepEnch] = useState<string>(initPicks.ench);
+  const [keepPw, setKeepPw] = useState<string>(initPicks.pw);
 
   const chosen = Array.from(new Set([keepArt, keepCre, keepEnch, keepPw].filter(Boolean)));
   const sacCount = prompt.allNonlandIds.filter(cid => !chosen.includes(cid)).length;

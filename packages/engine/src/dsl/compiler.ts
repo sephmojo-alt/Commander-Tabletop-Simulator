@@ -230,8 +230,9 @@ function extractQuickEffects(effectClause: string): QuickEffectSpec[] {
 function classifyTriggerCondition(
   leadWord: string,
   condRaw: string
-): { event: TriggerEventType; scope: string } | null {
+): { event: TriggerEventType; scope: string; batchOnce?: boolean } | null {
   const c = String(condRaw || '').toLowerCase().trim();
+  const batchOnce = /\bone or more\b/.test(c);
 
   if (leadWord.toLowerCase().startsWith('at the beginning of')) {
     if (/your upkeep\b/.test(c)) return { event: 'PHASE_UPKEEP', scope: 'self_turn' };
@@ -286,9 +287,9 @@ function classifyTriggerCondition(
   if (otherYourDies) {
     const noun = otherYourDies[1];
     if (noun === 'creature' || noun === 'creatures' || noun === 'permanent' || noun === 'permanents') {
-      return { event: 'DIES', scope: 'other_your_creature' };
+      return { event: 'DIES', scope: 'other_your_creature', ...(batchOnce ? { batchOnce: true } : {}) };
     }
-    return { event: 'DIES', scope: `other_your_subtype:${singularizeSubtype(noun)}` };
+    return { event: 'DIES', scope: `other_your_subtype:${singularizeSubtype(noun)}`, ...(batchOnce ? { batchOnce: true } : {}) };
   }
   if (/\ba creature you control dies\b/.test(c)) return { event: 'DIES', scope: 'your_creature' };
   if (/\ba creature an opponent controls dies\b/.test(c)) return { event: 'DIES', scope: 'opponent_creature' };
@@ -1180,7 +1181,7 @@ function parseSingleSentenceEffects(
         counterType: ctrEachYourMatch[2].replace('−', '-'),
         amount: parseWordOrInt(ctrEachYourMatch[1], 1),
         ...(ctrEachYourMatch[3] ? { excludeSelf: true } : {}),
-        ...(!isGenericCreature ? { subtypeFilter: singularizeSubtype(nounLow) } : {})
+        ...(!isGenericCreature ? { subtypeFilter: singularizeSubtype(nounLow), matchAllPermanentTypes: true } : {})
       });
     } else if (ctrEachAllMatch) {
       effects.push({
@@ -1799,7 +1800,7 @@ function parseSpellEffects(cleanText: string, typeLine: string): {
 }
 
 export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'oracleText' | 'keywords' | 'faces' | 'activeFaceIndex' | 'dsl'>): CardDSL {
-  if (card.dsl && card.dsl.schemaVersion === 1) {
+  if (card.dsl && card.dsl.schemaVersion === 1 && (!card.faces || card.faces.length <= 1)) {
     return card.dsl;
   }
   const face = card.faces && card.faces[card.activeFaceIndex || 0];
@@ -1913,6 +1914,7 @@ export function compileCardDSL(card: Pick<CardObject, 'name' | 'typeLine' | 'ora
       triggerKey: `${activeName.toLowerCase()}::${classified.event}::${idx}`,
       event: classified.event,
       scope: classified.scope,
+      ...(classified.batchOnce ? { batchOnce: true } : {}),
       interveningIf,
       optional: /^(?:if\s+[^,]+,\s*)?you may\b/i.test(effectText),
       fullText: stripped,

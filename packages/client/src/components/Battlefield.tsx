@@ -47,7 +47,7 @@ interface BattlefieldProps {
   onSelectTarget?: (target: TargetRef) => void;
   onInspect: (card: CardObject) => void;
   onCardHover?: (card: CardObject | null, clientX?: number) => void;
-  onCardClick: (card: CardObject, seatIdx: number) => void;
+  onCardClick: (card: CardObject, seatIdx: number, e?: React.MouseEvent) => void;
   onCardContext: (e: React.MouseEvent, card: CardObject, seatIdx: number) => void;
   onZoneContext?: (e: React.MouseEvent, seatIdx: number, zone: ZoneId) => void;
   onPlayerContext?: (e: React.MouseEvent, seatIdx: number) => void;
@@ -62,8 +62,16 @@ interface CardGroup {
 }
 
 function classifyLane(card: CardObject, derived?: DerivedCardState): 'creatures' | 'misc' | 'lands' {
-  if (derived?.isCreature || /\bcreature\b/i.test(card.typeLine)) return 'creatures';
-  if (derived?.isLand || /\bland\b/i.test(card.typeLine)) return 'lands';
+  // CR 712.8: Always trust Layer-evaluated derived flags (so a Creature // Planeswalker DFC
+  // like Ajani moves cleanly from Creatures to Walkers/Misc when transformed!)
+  if (derived) {
+    if (derived.isCreature) return 'creatures';
+    if (derived.isLand) return 'lands';
+    return 'misc';
+  }
+  const activeType = card.faces?.[card.activeFaceIndex || 0]?.typeLine || card.typeLine;
+  if (/\bcreature\b/i.test(activeType)) return 'creatures';
+  if (/\bland\b/i.test(activeType)) return 'lands';
   return 'misc';
 }
 
@@ -71,16 +79,19 @@ function groupLaneCards(cards: CardObject[], state: GameState): CardGroup[] {
   const map = new Map<string, CardObject[]>();
   const order: string[] = [];
   for (const c of cards) {
+    const d = state.derived.byCardId[c.id];
     const hasUniqueState =
       Boolean(c.attachedTo) ||
       c.damage > 0 ||
       Boolean(c.ptMod) ||
+      Boolean(d?.isPlaneswalker) ||
+      Boolean(c.faces && c.faces.length > 1) ||
       Boolean(state.combat.attackers[c.id]) ||
       Boolean(state.combat.blockers[c.id]) ||
       Object.keys(c.counters).length > 0;
     const key = hasUniqueState
       ? `solo:${c.id}`
-      : `${c.name.toLowerCase()}|${c.tapped ? '1' : '0'}`;
+      : `${(d?.name || c.name).toLowerCase()}|f${c.activeFaceIndex || 0}|${c.tapped ? '1' : '0'}`;
     if (!map.has(key)) {
       map.set(key, []);
       order.push(key);
@@ -258,7 +269,7 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                           title={`Click to ${under.tapped ? 'untap' : 'tap'} 1 ${d?.name || under.name} (${group.cards.length} in stack)`}
                           onClick={e => {
                             e.stopPropagation();
-                            onCardClick(under, player.seatIdx);
+                            onCardClick(under, player.seatIdx, e);
                           }}
                         >
                           {underImg && <img src={underImg} alt="" draggable={false} />}
@@ -312,12 +323,12 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                         onCardHover?.(top, e.clientX);
                       }}
                       onMouseLeave={() => onCardHover?.(null)}
-                      onClick={() => {
+                      onClick={e => {
                         if (isValidTgt && onSelectTarget) {
                           onSelectTarget({ kind: 'card', id: top.id, seatIdx: player.seatIdx, label: d?.name || top.name });
                           return;
                         }
-                        onCardClick(top, player.seatIdx);
+                        onCardClick(top, player.seatIdx, e);
                       }}
                       onContextMenu={e => {
                         e.preventDefault();
@@ -325,7 +336,9 @@ export const Battlefield: React.FC<BattlefieldProps> = ({
                         onCardContext(e, top, player.seatIdx);
                       }}
                       title={
-                        group.cards.length > 1 && (d?.isLand || /\bland\b/i.test(top.typeLine))
+                        d?.isPlaneswalker
+                          ? `${d.name} (Loyalty ${d.loyalty}) — Click or Right-click to activate loyalty abilities`
+                          : group.cards.length > 1 && (d ? d.isLand : /\bland\b/i.test(top.faces?.[top.activeFaceIndex || 0]?.typeLine || top.typeLine))
                           ? `${d?.name || top.name} (×${group.cards.length}) — Click to ${top.tapped ? 'untap' : 'tap'} 1 individual land • Right-click for menu`
                           : `${d?.name || top.name} — Click to tap/act, Drag to move/equip/attack, Right-click for menu`
                       }

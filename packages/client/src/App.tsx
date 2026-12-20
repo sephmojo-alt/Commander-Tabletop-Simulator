@@ -874,7 +874,7 @@ export const App: React.FC = () => {
       ? `${Math.floor(remainingSec / 60)}:${String(remainingSec % 60).padStart(2, '0')}`
       : null;
 
-  const handleBattlefieldCardClick = (card: CardObject, sIdx: number) => {
+  const handleBattlefieldCardClick = (card: CardObject, sIdx: number, e?: React.MouseEvent) => {
     // 1. Direct left-click attacking during DECLARE_ATTACKERS!
     if (state.step === 'DECLARE_ATTACKERS' && sIdx === ctrl.activeControlSeat && legalAttackerIds.has(card.id)) {
       if (state.combat.attackers[card.id]) {
@@ -901,13 +901,26 @@ export const App: React.FC = () => {
       return;
     }
 
-    // 3. Default: Tap for mana (lands/rocks) or toggle tap (own permanents only in STRICT mode!)
+    // 3. Own Planeswalker: pin in Card Inspector & open ability menu directly (never tap a Planeswalker on click!)
+    const liveDerived = state.derived.byCardId[card.id];
+    const activeType = liveDerived?.typeLine || card.faces?.[card.activeFaceIndex || 0]?.typeLine || card.typeLine;
+    const isPw = liveDerived ? liveDerived.isPlaneswalker : /\bplaneswalker\b/i.test(activeType);
+    if (isPw) {
+      setInspectedCard(card);
+      if (sIdx === ctrl.activeControlSeat && e) {
+        e.stopPropagation();
+        openCtxAt(e, { kind: 'card', card, seatIdx: sIdx });
+      }
+      return;
+    }
+
+    // 4. Default: Tap for mana (lands/rocks) or toggle tap (own permanents only in STRICT mode!)
     if (state.rulesMode === 'STRICT' && sIdx !== ctrl.activeControlSeat) {
       setInspectedCard(card);
       return;
     }
     const hasManaAbility =
-      /\bland\b/i.test(card.typeLine) ||
+      (liveDerived ? liveDerived.isLand : /\bland\b/i.test(activeType)) ||
       compileCardDSL(card).activatedAbilities.some(a => a.isManaAbility && !a.sacSelf);
     if (hasManaAbility && !card.tapped) {
       ctrl.dispatch({ type: 'ACTIVATE_MANA_ABILITY', seatIdx: sIdx, cardId: card.id });
@@ -1451,14 +1464,17 @@ export const App: React.FC = () => {
                         openCtxAt(e, { kind: 'card', card: c, seatIdx: ctrl.activeControlSeat });
                       }}
                     >
-                      {c.img ? (
-                        <img src={c.img} alt={c.name} draggable={false} />
-                      ) : (
-                        <div className="card-fallback">
-                          <strong>{c.name}</strong>
-                          <span style={{ color: 'var(--muted)' }}>{c.manaCost}</span>
-                        </div>
-                      )}
+                      {(() => {
+                        const handImg = getDisplayCardImg(c);
+                        return handImg ? (
+                          <img src={handImg} alt={c.name} draggable={false} />
+                        ) : (
+                          <div className="card-fallback">
+                            <strong>{c.name}</strong>
+                            <span style={{ color: 'var(--muted)' }}>{c.manaCost}</span>
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })}
@@ -1656,7 +1672,9 @@ export const App: React.FC = () => {
           {ctxMenu.kind === 'card' && (() => {
             const liveCard = state.cards[ctxMenu.card.id] || ctxMenu.card;
             const liveDerived = state.derived.byCardId[liveCard.id];
-            const isPw = Boolean(liveDerived?.isPlaneswalker || /\bplaneswalker\b/i.test(liveCard.typeLine));
+            const activeFaceType = liveDerived?.typeLine || liveCard.faces?.[liveCard.activeFaceIndex || 0]?.typeLine || liveCard.typeLine;
+            const isPw = liveDerived ? liveDerived.isPlaneswalker : /\bplaneswalker\b/i.test(activeFaceType);
+            const isCre = liveDerived ? liveDerived.isCreature : /\bcreature\b/i.test(activeFaceType);
             const isOppStrict = state.rulesMode === 'STRICT' && liveCard.controllerSeat !== ctrl.activeControlSeat;
             if (isOppStrict) {
               return (
@@ -1688,26 +1706,32 @@ export const App: React.FC = () => {
                           setCtxMenu(null);
                         }}
                       >
-                        ⚡ {st.ability.label || st.ability.costText}
+                        {st.ability.kind === 'LOYALTY' ? '💎' : '⚡'} {st.ability.label || st.ability.costText}
                       </button>
                     ))}
-                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'TAP_CARD', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id }); setCtxMenu(null); }}>
-                      {liveCard.tapped ? '🔄 Untap' : '↪️ Tap'}
-                    </button>
-                    <button type="button" onClick={() => { ctrl.dispatch({ type: 'ACTIVATE_MANA_ABILITY', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id }); setCtxMenu(null); }}>
-                      💎 Tap for Mana
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const targetSeat = state.players.find(p => p.seatIdx !== ctxMenu.seatIdx && !p.lost)?.seatIdx ?? 0;
-                        ctrl.dispatch({ type: 'DECLARE_ATTACKER', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, targetKind: 'player', targetSeat });
-                        setCtxMenu(null);
-                      }}
-                    >
-                      ⚔️ Attack Opponent
-                    </button>
-                    {Object.keys(state.combat.attackers).length > 0 && (
+                    {(!isPw || !isStrict) && (
+                      <button type="button" onClick={() => { ctrl.dispatch({ type: 'TAP_CARD', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id }); setCtxMenu(null); }}>
+                        {liveCard.tapped ? '🔄 Untap' : '↪️ Tap'}
+                      </button>
+                    )}
+                    {!isPw && (
+                      <button type="button" onClick={() => { ctrl.dispatch({ type: 'ACTIVATE_MANA_ABILITY', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id }); setCtxMenu(null); }}>
+                        💎 Tap for Mana
+                      </button>
+                    )}
+                    {(isCre || !isStrict) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetSeat = state.players.find(p => p.seatIdx !== ctxMenu.seatIdx && !p.lost)?.seatIdx ?? 0;
+                          ctrl.dispatch({ type: 'DECLARE_ATTACKER', seatIdx: ctxMenu.seatIdx, cardId: liveCard.id, targetKind: 'player', targetSeat });
+                          setCtxMenu(null);
+                        }}
+                      >
+                        ⚔️ Attack Opponent
+                      </button>
+                    )}
+                    {(isCre || !isStrict) && Object.keys(state.combat.attackers).length > 0 && (
                       <button
                         type="button"
                         onClick={() => {
