@@ -47,7 +47,13 @@ import {
   type PlayerDeckInput,
   type PlayerId,
 } from '../../../src/engine/types';
-import { createHeuristicBot, createRandomFuzzBot, type BotPolicy } from '../botPolicies';
+import {
+  chooseAndDispatchSafeBotAction,
+  createHeuristicBot,
+  createRandomFuzzBot,
+  getPriorityWindowKey,
+  type BotPolicy,
+} from '../botPolicies';
 import { assertSbaQuiescence } from '../invariants';
 import type { SimBotMode } from '../runner';
 import { loadCardContracts, type CardContractsCache } from './cardContracts';
@@ -688,6 +694,8 @@ export function runAuditedGame(params: {
 
   const actionTrace: Action[] = [];
   const maxTotalActions = Math.max(params.maxTurns * decks.length * 40, 200);
+  let lastPrioWindowKey = '';
+  const rejectedActionKeys = new Set<string>();
 
   for (let i = 0; i < maxTotalActions; i += 1) {
     if (state.gameOver || state.turnNumber > params.maxTurns) {
@@ -702,23 +710,34 @@ export function runAuditedGame(params: {
       continue;
     }
 
+    const prioWindowKey = getPriorityWindowKey(state, actor);
+    if (prioWindowKey !== lastPrioWindowKey) {
+      lastPrioWindowKey = prioWindowKey;
+      rejectedActionKeys.clear();
+    }
+
     const idx = Math.max(0, state.turnOrder.indexOf(actor));
-    const chosen = pickPolicy(idx).chooseAction(state, actor, botRng);
-    botRng = chosen.nextRng;
-    if (chosen.action === null) {
+    const safe = chooseAndDispatchSafeBotAction(
+      pickPolicy(idx),
+      state,
+      actor,
+      botRng,
+      rejectedActionKeys,
+    );
+    botRng = safe.nextRng;
+    if (safe.action === null || safe.result === null) {
       break;
     }
 
-    ledger.recordAction(state, chosen.action);
-    actionTrace.push(chosen.action);
+    ledger.recordAction(state, safe.action);
+    actionTrace.push(safe.action);
 
-    const res = dispatchAction(state, chosen.action);
-    if (res.errors.length > 0) {
+    if (safe.result.errors.length > 0) {
       break;
     }
 
-    state = res.nextState;
-    ledger.recordEvents(state, res.events);
+    state = safe.result.nextState;
+    ledger.recordEvents(state, safe.result.events);
     ledger.recordSbaCheck(state, assertSbaQuiescence(state).length);
   }
 

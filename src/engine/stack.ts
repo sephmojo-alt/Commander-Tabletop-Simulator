@@ -1621,7 +1621,10 @@ export function resolveTopOfStack(state: GameState): {
   for (const effect of item.effects) {
     const res = executeEffectPrimitive(current, effect, {
       sourceId: item.sourceId,
-      sourceName: current.objects[item.sourceId]?.base.name ?? item.name.replace(/\s+trigger$/i, ''),
+      sourceName:
+        current.objects[item.sourceId]?.base.name ??
+        item.sourceName ??
+        item.name.replace(/\s+trigger$/i, ''),
       controllerId: item.controllerId,
       ownerId: item.ownerId,
       targets: item.targets,

@@ -107,6 +107,8 @@ export interface CostComponent {
   readonly counterType?: CounterKey;
   readonly filter?: ObjectFilter;
   readonly targetObjectIds?: readonly ObjectId[];
+  /** True for "Sacrifice ~" or "Discard ~" where the cost pays using the ability's own source object. */
+  readonly selfOnly?: boolean;
 }
 
 export enum AlternativeCostKind {
@@ -689,11 +691,24 @@ export interface BaseAbility {
   readonly grantedAtTimestamp?: Timestamp;
 }
 
+export enum CastRestrictionKind {
+  OpponentsCantCastDuringYourTurn = 'OPPONENTS_CANT_CAST_DURING_YOUR_TURN',
+  OpponentsOnlySorcerySpeed = 'OPPONENTS_ONLY_SORCERY_SPEED',
+  PlayersCantCastDuringCombat = 'PLAYERS_CANT_CAST_DURING_COMBAT',
+  PlayersCantCastSpells = 'PLAYERS_CANT_CAST_SPELLS',
+}
+
+export interface CastRestriction {
+  readonly kind: CastRestrictionKind;
+  readonly text?: string;
+}
+
 export interface StaticAbility extends BaseAbility {
   readonly kind: AbilityKind.Static;
   readonly continuousEffects?: readonly Omit<ContinuousEffect, 'id' | 'sourceId' | 'controllerId' | 'timestamp'>[];
   readonly replacementEffects?: readonly Omit<ReplacementEffect, 'id' | 'sourceId' | 'controllerId' | 'timestamp'>[];
   readonly costModifiers?: readonly Omit<CostModifier, 'id' | 'sourceId'>[];
+  readonly castRestrictions?: readonly CastRestriction[];
 }
 
 export interface ActivatedAbility extends BaseAbility {
@@ -930,6 +945,9 @@ export interface StackItem {
   readonly id: StackItemId;
   readonly kind: StackItemKind;
   readonly sourceId: ObjectId;
+  readonly sourceName?: string;
+  readonly sourceCardDefId?: CardDefId;
+  readonly activatedFromZone?: Zone;
   readonly abilityId?: AbilityId;
   readonly controllerId: PlayerId;
   readonly ownerId: PlayerId;

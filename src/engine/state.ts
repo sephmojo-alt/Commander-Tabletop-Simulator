@@ -354,8 +354,9 @@ export function getActiveCardCharacteristics(obj: CardObject): CardCharacteristi
 export function buildStackItemDetails(
   state: GameState,
   item: StackItem,
+  fallbackSource?: CardObject,
 ): Readonly<Record<string, unknown>> {
-  const srcObj = state.objects[item.sourceId];
+  const srcObj = state.objects[item.sourceId] ?? fallbackSource;
   const activeBase = srcObj
     ? srcObj.isTransformed && srcObj.backFace
       ? srcObj.backFace
@@ -392,11 +393,16 @@ export function buildStackItemDetails(
   return {
     kind: item.kind,
     controllerId: item.controllerId,
-    ...(srcObj?.cardDefId !== undefined ? { cardDefId: srcObj.cardDefId } : {}),
+    ...(srcObj?.cardDefId !== undefined
+      ? { cardDefId: srcObj.cardDefId }
+      : item.sourceCardDefId !== undefined
+        ? { cardDefId: item.sourceCardDefId }
+        : {}),
     faceKey,
     ...(item.abilityId !== undefined ? { abilityId: item.abilityId } : {}),
+    ...(item.activatedFromZone !== undefined ? { activatedFromZone: item.activatedFromZone } : {}),
     sourceId: item.sourceId,
-    sourceName: eff?.name ?? item.name.replace(/\s+trigger$/i, ''),
+    sourceName: eff?.name ?? item.sourceName ?? item.name.replace(/\s+trigger$/i, ''),
     ...(oracleText !== undefined ? { oracleText } : {}),
     ...(isOptional ? { optional: true } : {}),
     ...(item.wasKicked !== undefined ? { wasKicked: item.wasKicked } : {}),

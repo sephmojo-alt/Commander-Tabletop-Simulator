@@ -34,7 +34,13 @@ import {
   type PlayerDeckInput,
   type PlayerId,
 } from '../../src/engine/types';
-import { createHeuristicBot, createRandomFuzzBot, type BotPolicy } from './botPolicies';
+import {
+  chooseAndDispatchSafeBotAction,
+  createHeuristicBot,
+  createRandomFuzzBot,
+  getPriorityWindowKey,
+  type BotPolicy,
+} from './botPolicies';
 import {
   assertAllInvariants,
   computeNormalizedStateHash,
@@ -337,6 +343,8 @@ export function runSeededSimulation(options: SimRunOptions): SimRunSummary {
   const repeatedStateHashes: Record<string, number> = {};
   let stepActionCount = 0;
   let lastStepKey = `${state.turnNumber}:${state.step}`;
+  let lastPriorityWindowKey = '';
+  const rejectedActionKeys = new Set<string>();
   const failureDir = options.failureOutputDir ?? path.join('tests', 'sim', 'failures');
 
   const maxTotalActions = Math.max(options.maxTurns * decks.length * 40, 200);
@@ -353,12 +361,24 @@ export function runSeededSimulation(options: SimRunOptions): SimRunSummary {
       continue;
     }
 
+    const windowKey = getPriorityWindowKey(state, actor);
+    if (windowKey !== lastPriorityWindowKey) {
+      rejectedActionKeys.clear();
+      lastPriorityWindowKey = windowKey;
+    }
+
     const playerIdx = Math.max(0, state.turnOrder.indexOf(actor));
     const policy = pickPolicy(playerIdx);
-    const chosen = policy.chooseAction(state, actor, botRng);
-    botRng = chosen.nextRng;
+    const safe = chooseAndDispatchSafeBotAction(
+      policy,
+      state,
+      actor,
+      botRng,
+      rejectedActionKeys,
+    );
+    botRng = safe.nextRng;
 
-    if (chosen.action === null) {
+    if (safe.action === null || safe.result === null) {
       const violation: InvariantViolation = {
         code: 'INFINITE_LOOP',
         message: `Acting player "${actor}" has zero legal actions in non-terminal state`,
@@ -386,14 +406,14 @@ export function runSeededSimulation(options: SimRunOptions): SimRunSummary {
       };
     }
 
-    actionTrace.push(chosen.action);
-    const res = dispatchAction(state, chosen.action);
+    actionTrace.push(safe.action);
+    const res = safe.result;
 
     if (res.errors.length > 0) {
       const violation: InvariantViolation = {
         code: 'INFINITE_LOOP',
         message: `Legal action returned EngineError: ${res.errors.map((e) => `${e.code}:${e.message}`).join('; ')}`,
-        details: { action: chosen.action, errors: res.errors },
+        details: { action: safe.action, errors: res.errors },
       };
       const filePath = writeFailureDump(failureDir, {
         seed: options.seed,

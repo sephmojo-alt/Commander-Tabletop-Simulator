@@ -8,7 +8,7 @@
 import { canActivateAbility, canCastSpell } from './casting';
 import { calculateTotalCost, canPayManaCost } from './mana';
 import { getMatchingLibraryCards } from './search';
-import { getAPNAPOrder } from './state';
+import { getActiveCardCharacteristics, getAPNAPOrder } from './state';
 import { getLegalTargets, hasKeyword } from './targeting';
 import {
   AbilityKind,
@@ -22,6 +22,7 @@ import {
   type ActivatedAbility,
   type CardObject,
   type CombatDefender,
+  type CostComponent,
   type GameState,
   type LegalAction,
   type ManaAbility,
@@ -35,7 +36,8 @@ import {
 function canPayAdditionalNonManaCosts(
   state: GameState,
   playerId: PlayerId,
-  costs: readonly { readonly kind: CostComponentKind; readonly amount?: number }[],
+  costs: readonly CostComponent[],
+  sourceId?: ObjectId,
 ): boolean {
   const player = state.players[playerId];
   if (!player) return false;
@@ -43,12 +45,61 @@ function canPayAdditionalNonManaCosts(
     if (c.kind === CostComponentKind.PayLife && (c.amount ?? 0) > player.life) {
       return false;
     }
-    if (c.kind === CostComponentKind.Sacrifice || c.kind === CostComponentKind.Discard) {
-      // Enumerator only auto-generates actions when no complex sacrifice/discard selection is required
+    if (c.kind === CostComponentKind.Sacrifice) {
+      if (c.selfOnly && sourceId) {
+        const src = state.objects[sourceId];
+        if (
+          !src ||
+          src.zone !== Zone.Battlefield ||
+          (src.computed?.controllerId ?? src.controllerId) !== playerId
+        ) {
+          return false;
+        }
+        continue;
+      }
+      // Enumerator only auto-generates actions when no complex sacrifice selection is required
+      return false;
+    }
+    if (c.kind === CostComponentKind.Discard) {
+      if (c.selfOnly && sourceId) {
+        const src = state.objects[sourceId];
+        if (!src || src.zone !== Zone.Hand || src.ownerId !== playerId) {
+          return false;
+        }
+        continue;
+      }
       return false;
     }
   }
   return true;
+}
+
+function canPayCombinedManaCosts(
+  playerPool: GameState['players'][PlayerId]['manaPool'],
+  costs: readonly CostComponent[],
+): boolean {
+  let generic = 0;
+  let W = 0;
+  let U = 0;
+  let B = 0;
+  let R = 0;
+  let G = 0;
+  let C = 0;
+  let hasAny = false;
+  for (const c of costs) {
+    if (c.kind === CostComponentKind.Mana && c.mana) {
+      hasAny = true;
+      generic += c.mana.generic;
+      W += c.mana.W;
+      U += c.mana.U;
+      B += c.mana.B;
+      R += c.mana.R;
+      G += c.mana.G;
+      C += c.mana.C;
+    }
+  }
+  if (!hasAny) return true;
+  return canPayManaCost(playerPool, { generic, W, U, B, R, G, C, xCount: 0 });
 }
 
 function buildTargetSelections(
@@ -602,10 +653,8 @@ export function getLegalActions(state: GameState, playerId: PlayerId): readonly 
           continue;
         }
       }
-      const manaCostOk = manaAb.costs.every(
-        (c) => c.kind !== CostComponentKind.Mana || !c.mana || canPayManaCost(player.manaPool, c.mana),
-      );
-      if (!manaCostOk || !canPayAdditionalNonManaCosts(state, playerId, manaAb.costs)) {
+      const manaCostOk = canPayCombinedManaCosts(player.manaPool, manaAb.costs);
+      if (!manaCostOk || !canPayAdditionalNonManaCosts(state, playerId, manaAb.costs, id)) {
         continue;
       }
       actions.push({
@@ -708,26 +757,29 @@ export function getLegalActions(state: GameState, playerId: PlayerId): readonly 
     }
   }
 
-  // 4. Activate Non-Mana Activated Abilities on Battlefield permanents
+  // 4. Activate Non-Mana Activated Abilities on Battlefield permanents (including lands with non-mana abilities!)
   for (const id of state.battlefield) {
     const obj = state.objects[id];
     if (!obj || obj.phasedOut) continue;
     const ctrl = obj.computed?.controllerId ?? obj.controllerId;
     if (ctrl !== playerId) continue;
 
-    const eff = obj.computed?.effective ?? obj.base;
+    const eff = getActiveCardCharacteristics(obj);
     for (const ab of eff.abilities) {
       if (ab.kind !== AbilityKind.Activated) continue;
       const actAb: ActivatedAbility = ab;
+      const allowedZones = actAb.activeZones ?? [Zone.Battlefield];
+      if (!allowedZones.includes(Zone.Battlefield)) continue;
       if (canActivateAbility(state, playerId, id, actAb.id) !== null) {
         continue;
       }
-      const manaOk = actAb.costs.every(
-        (c) => c.kind !== CostComponentKind.Mana || !c.mana || canPayManaCost(player.manaPool, c.mana),
-      );
-      if (!manaOk || !canPayAdditionalNonManaCosts(state, playerId, actAb.costs)) {
+      const manaOk = canPayCombinedManaCosts(player.manaPool, actAb.costs);
+      if (!manaOk || !canPayAdditionalNonManaCosts(state, playerId, actAb.costs, id)) {
         continue;
       }
+      const hasSacSelf = actAb.costs.some(
+        (c) => c.kind === CostComponentKind.Sacrifice && c.selfOnly === true,
+      );
       const targetOptions = buildTargetSelections(state, actAb.targetSpecs, id, playerId);
       for (const targets of targetOptions) {
         actions.push({
@@ -736,9 +788,49 @@ export function getLegalActions(state: GameState, playerId: PlayerId): readonly 
             playerId,
             sourceId: id,
             abilityId: actAb.id,
+            ...(hasSacSelf ? { sacrificeIds: [id] } : {}),
             ...(targets.length > 0 ? { targets } : {}),
           },
           label: `Activate ${eff.name}: ${actAb.text}`,
+          category: 'ABILITY',
+        });
+      }
+    }
+  }
+
+  // 4b. Activate Hand-Activated Abilities (e.g. Channel — <cost>, Discard ~: <effect>, CR 113.6m)
+  // Surfaced independently of CAST_SPELL / PLAY_LAND so spell-cast locks do NOT block hand abilities.
+  for (const id of player.hand) {
+    const obj = state.objects[id];
+    if (!obj || obj.ownerId !== playerId) continue;
+
+    const eff = getActiveCardCharacteristics(obj);
+    for (const ab of eff.abilities) {
+      if (ab.kind !== AbilityKind.Activated) continue;
+      const actAb: ActivatedAbility = ab;
+      if (!actAb.activeZones?.includes(Zone.Hand)) continue;
+      if (canActivateAbility(state, playerId, id, actAb.id) !== null) {
+        continue;
+      }
+      const manaOk = canPayCombinedManaCosts(player.manaPool, actAb.costs);
+      if (!manaOk || !canPayAdditionalNonManaCosts(state, playerId, actAb.costs, id)) {
+        continue;
+      }
+      const hasDiscardSelf = actAb.costs.some(
+        (c) => c.kind === CostComponentKind.Discard && c.selfOnly === true,
+      );
+      const targetOptions = buildTargetSelections(state, actAb.targetSpecs, id, playerId);
+      for (const targets of targetOptions) {
+        actions.push({
+          action: {
+            type: ActionType.ActivateAbility,
+            playerId,
+            sourceId: id,
+            abilityId: actAb.id,
+            ...(hasDiscardSelf ? { discardIds: [id] } : {}),
+            ...(targets.length > 0 ? { targets } : {}),
+          },
+          label: `Activate (Hand) ${eff.name}: ${actAb.text}`,
           category: 'ABILITY',
         });
       }

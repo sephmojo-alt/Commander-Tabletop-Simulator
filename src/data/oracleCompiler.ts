@@ -18,6 +18,7 @@ import {
   AbilityKind,
   ActivationTiming,
   CardType,
+  CastRestrictionKind,
   Color,
   CostComponentKind,
   CounterType,
@@ -235,6 +236,7 @@ const STANDALONE_KEYWORD_SET: ReadonlySet<string> = new Set([
   'read ahead',
   'for mirrodin!',
   'warp',
+  'mobilize',
 ]);
 
 const COLOR_WORDS: Readonly<Record<string, Color>> = {
@@ -302,7 +304,7 @@ function normalizeSelfReferences(text: string, cardName: string): string {
     }
   }
   out = out.replace(
-    /\bthis (?:creature|permanent|land|artifact|enchantment|planeswalker|spell|saga|battle|equipment|aura|vehicle)\b/gi,
+    /\bthis (?:card|creature|permanent|land|artifact|enchantment|planeswalker|spell|saga|battle|equipment|aura|vehicle)\b/gi,
     '~',
   );
   return out;
@@ -1685,6 +1687,69 @@ function tryCompileStaticOrReplacement(
   const trimmed = line.trim().replace(/\.$/, '');
   const lower = trimmed.toLowerCase();
 
+  // CR 101.2 / 601.3: Static cast-restriction rule modifiers (no card hardcoding)
+  if (
+    /^(?:during\s+your\s+turn,\s*)?(?:your\s+)?opponents\s+can't\s+cast\s+spells(?:\s+or\s+activate\s+abilities)?(?:\s+during\s+your\s+turn)?$/i.test(
+      trimmed,
+    ) &&
+    /\bduring\s+your\s+turn\b/i.test(trimmed)
+  ) {
+    return {
+      id: `${idPrefix}_cast_lock_opp_turn`,
+      kind: AbilityKind.Static,
+      text: line,
+      castRestrictions: [
+        {
+          kind: CastRestrictionKind.OpponentsCantCastDuringYourTurn,
+          text: line,
+        },
+      ],
+    };
+  }
+  if (
+    /^(?:each\s+opponent|your\s+opponents)\s+can\s+cast\s+spells\s+only\s+any\s+time\s+they\s+could\s+cast\s+a\s+sorcery$/i.test(
+      trimmed,
+    )
+  ) {
+    return {
+      id: `${idPrefix}_cast_lock_opp_sorcery`,
+      kind: AbilityKind.Static,
+      text: line,
+      castRestrictions: [
+        {
+          kind: CastRestrictionKind.OpponentsOnlySorcerySpeed,
+          text: line,
+        },
+      ],
+    };
+  }
+  if (/^(?:players|your\s+opponents)\s+can't\s+cast\s+spells\s+during\s+combat$/i.test(trimmed)) {
+    return {
+      id: `${idPrefix}_cast_lock_combat`,
+      kind: AbilityKind.Static,
+      text: line,
+      castRestrictions: [
+        {
+          kind: CastRestrictionKind.PlayersCantCastDuringCombat,
+          text: line,
+        },
+      ],
+    };
+  }
+  if (/^players\s+can't\s+cast\s+spells$/i.test(trimmed)) {
+    return {
+      id: `${idPrefix}_cast_lock_all`,
+      kind: AbilityKind.Static,
+      text: line,
+      castRestrictions: [
+        {
+          kind: CastRestrictionKind.PlayersCantCastSpells,
+          text: line,
+        },
+      ],
+    };
+  }
+
   // CR 614.1c: "~ enters tapped"
   if (/^~\s+enters\s+tapped$/.test(lower)) {
     return {
@@ -2089,7 +2154,20 @@ function parseActivatedCosts(costPart: string): readonly CostComponent[] | null 
       continue;
     }
     if (/^sacrifice\s+~$/i.test(part)) {
-      costs.push({ kind: CostComponentKind.Sacrifice, filter: { zones: [Zone.Battlefield] } });
+      costs.push({
+        kind: CostComponentKind.Sacrifice,
+        selfOnly: true,
+        amount: 1,
+        filter: { zones: [Zone.Battlefield] },
+      });
+      continue;
+    }
+    if (/^discard\s+~$/i.test(part)) {
+      costs.push({
+        kind: CostComponentKind.Discard,
+        selfOnly: true,
+        amount: 1,
+      });
       continue;
     }
     if (/^discard\s+a\s+card$/i.test(part)) {
@@ -2228,12 +2306,18 @@ function tryCompileActivatedOrMana(
   const compiled = compileEffectBody(cleanedEffect, sourceName, `${idPrefix}_act`);
   if (compiled.effects.length === 0) return null;
 
+  // CR 113.6m: Abilities whose cost includes discarding this card activate from Hand (e.g. Channel)
+  const isHandDiscardAbility = costs.some(
+    (c) => c.kind === CostComponentKind.Discard && c.selfOnly === true,
+  );
+
   return {
     abilities: [
       {
         id: `${idPrefix}_act`,
         kind: AbilityKind.Activated,
         text: line,
+        activeZones: [isHandDiscardAbility ? Zone.Hand : Zone.Battlefield],
         costs,
         timing: sorceryOnly ? ActivationTiming.SorcerySpeed : ActivationTiming.Anytime,
         targetSpecs: compiled.targetSpecs,

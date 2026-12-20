@@ -7,14 +7,25 @@
  * Effects, Triggered Abilities, Spell/Ability Resolution, and SBAs (CR 704).
  */
 
+import { getLegalActions } from '../../../src/engine/legalActions';
+import { canPayManaCost, parseManaCost } from '../../../src/engine/mana';
+import { matchesObjectFilter } from '../../../src/engine/search';
+import { hasKeyword } from '../../../src/engine/targeting';
 import {
+  ActionType,
   CardType,
   EventType,
+  Keyword,
+  Layer,
   PendingChoiceKind,
+  StackItemKind,
   Supertype,
+  TurnPhase,
   TurnStep,
   Zone,
+  type CardObject,
   type GameState,
+  type ManaCost,
   type PlayerId,
 } from '../../../src/engine/types';
 import { assertSbaQuiescence } from '../invariants';
@@ -40,10 +51,36 @@ import {
   type VisibleBattlefieldCard,
 } from './semanticJudge';
 
+export interface ParsedOracleActivatedAbility {
+  readonly rawLine: string;
+  readonly abilityWord?: string;
+  readonly zone: Zone.Battlefield | Zone.Hand;
+  readonly manaCost: ManaCost;
+  readonly requiresTap: boolean;
+  readonly lifeCost: number;
+  readonly sacrificeSelf: boolean;
+  readonly discardSelf: boolean;
+  readonly sorceryOnly: boolean;
+  readonly onlyDuringYourTurn: boolean;
+  readonly onceEachTurn: boolean;
+  readonly hasComplexActivationRestriction: boolean;
+  readonly costsFullyCheckable: boolean;
+  readonly requiresTarget: boolean;
+  readonly targetPhrase: string;
+  readonly effectText: string;
+}
+
 export interface ParsedCardClauses {
   readonly cantGainLife: boolean;
   readonly bloodMoonNonbasicToMountain: boolean;
   readonly replaceDieWithExile: boolean;
+  readonly opponentsCantCastDuringYourTurn: boolean;
+  readonly opponentsOnlySorcerySpeed: boolean;
+  readonly playersCantCastDuringCombat: boolean;
+  readonly playersCantCastDuringCombatOpponentsOnly: boolean;
+  readonly playersCantCastSpells: boolean;
+  readonly battlefieldActivatedAbilities: readonly ParsedOracleActivatedAbility[];
+  readonly handActivatedAbilities: readonly ParsedOracleActivatedAbility[];
   readonly triggers: readonly ParsedOracleTrigger[];
   readonly requiresTarget: boolean;
   readonly hasOptionalPayment: boolean;
@@ -73,24 +110,255 @@ export interface RulesOracleState {
   passedPriorityInStep: Set<PlayerId>;
   passedPriorityForStackItem: Set<PlayerId>;
   pushedTargetedStackItems: Map<string, { readonly sourceName: string; readonly targetIds: readonly string[] }>;
+  reportedCastViolations: Set<string>;
+  reportedMissingAbilities: Set<string>;
+  activatedAbilityTurns: Set<string>;
+  handActivatedStackItems: Map<string, { readonly sourceName: string; readonly oracleText: string }>;
   triggerWatcher: OracleWatcherState;
   violations: RulesOracleViolation[];
 }
 
 const clauseCache = new Map<string, ParsedCardClauses>();
 
-export function parseCardClauses(cardDefId: string, oracleText: string): ParsedCardClauses {
-  const key = `${cardDefId}::${oracleText}`;
+const EMPTY_ORACLE_MANA_COST: ManaCost = {
+  generic: 0,
+  W: 0,
+  U: 0,
+  B: 0,
+  R: 0,
+  G: 0,
+  C: 0,
+  xCount: 0,
+};
+
+function escapeRegExpForOracle(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function normalizeOracleSelfRefs(text: string, cardName?: string): string {
+  let out = text;
+  if (cardName && cardName.trim().length > 0) {
+    out = out.replace(new RegExp(escapeRegExpForOracle(cardName.trim()), 'gi'), '~');
+    const shortName = cardName.split(',')[0]?.trim();
+    if (shortName && shortName.length >= 3 && shortName !== cardName.trim()) {
+      out = out.replace(new RegExp(`\\b${escapeRegExpForOracle(shortName)}\\b`, 'gi'), '~');
+    }
+  }
+  out = out.replace(
+    /\bthis\s+(?:card|creature|permanent|artifact|enchantment|land|planeswalker|equipment|aura|spell|vehicle|battle)\b/gi,
+    '~',
+  );
+  return out;
+}
+
+function addManaCosts(a: ManaCost, b: ManaCost): ManaCost {
+  return {
+    generic: a.generic + b.generic,
+    W: a.W + b.W,
+    U: a.U + b.U,
+    B: a.B + b.B,
+    R: a.R + b.R,
+    G: a.G + b.G,
+    C: a.C + b.C,
+    xCount: a.xCount + b.xCount,
+  };
+}
+
+function parseOracleActivatedAbilities(
+  oracleText: string,
+  cardName?: string,
+): {
+  readonly battlefield: readonly ParsedOracleActivatedAbility[];
+  readonly hand: readonly ParsedOracleActivatedAbility[];
+} {
+  const battlefield: ParsedOracleActivatedAbility[] = [];
+  const hand: ParsedOracleActivatedAbility[] = [];
+  const lines = oracleText.split(/\r?\n/);
+
+  for (const rawLineOrig of lines) {
+    // Strip parenthesized reminder text so "(Cycling {2}, Discard this card: Draw a card.)" isn't parsed as printed text
+    const stripped = rawLineOrig.replace(/\([^)]*\)/g, '').trim();
+    if (!stripped) continue;
+
+    // Skip quoted granted abilities like 'Creatures you control have "{T}: Add {G}."'
+    if (stripped.includes('"')) continue;
+
+    // Skip triggered, replacement, and pure keyword lines
+    if (/^(?:when|whenever|at|if|as|choose\s+one|enchant|equip|cycling|crew|saddle|ninjutsu|morph|disguise|suspend|madness|flashback|escape|unearth|embalm|eternalize|encore|disturb|retrace|aftermath|kicker|buyback|level\s+up|outlast|scavenge|transmute|transfigure|boast|exhaust|craft)\b/i.test(stripped)) {
+      continue;
+    }
+
+    let working = stripped;
+    let abilityWord: string | undefined;
+    const abWordMatch = working.match(/^([A-Z][a-zA-Z\s'-]{1,28})\s+[—–]\s+(.*)$/);
+    if (abWordMatch) {
+      abilityWord = abWordMatch[1]!.trim().toLowerCase();
+      working = abWordMatch[2]!.trim();
+    }
+
+    const colonIdx = working.indexOf(':');
+    if (colonIdx <= 0) continue;
+
+    const rawCost = working.slice(0, colonIdx).trim();
+    const effectText = working.slice(colonIdx + 1).trim();
+    if (!rawCost || !effectText) continue;
+
+    // Skip Planeswalker loyalty abilities ("+1:", "-2:", "0:", "−3:")
+    if (/^[+−–-]?(?:\d+|X)$/i.test(rawCost)) continue;
+
+    // Skip lines that do not look like real MTG activation costs
+    const hasCostSignal =
+      /\{[^}]+\}/.test(rawCost) ||
+      /\b(?:sacrifice|discard|pay|exile|tap|untap|remove|return)\b/i.test(rawCost);
+    if (!hasCostSignal) continue;
+
+    // Skip non-battlefield / non-hand zone-restricted abilities (e.g. graveyard / exile / command)
+    if (
+      /\bactivate\s+only\s+if\b[^.]*\b(?:graveyard|exile|command)\b/i.test(effectText) ||
+      /\bfrom\s+your\s+graveyard\b/i.test(rawCost)
+    ) {
+      continue;
+    }
+
+    // Exclude pure mana abilities (CR 605.1a)
+    const isPureManaAbility =
+      /^add\b/i.test(effectText) &&
+      !/\btarget\b/i.test(effectText) &&
+      !/\b(?:draw|create|deal|destroy|exile|return|search|sacrifice|mill|scry|surveil|tap|untap|gain|lose|counter|put\s+a)\b/i.test(
+        effectText,
+      );
+    if (isPureManaAbility) continue;
+
+    const normalizedCost = normalizeOracleSelfRefs(rawCost, cardName);
+    const parts = normalizedCost
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (parts.length === 0) continue;
+
+    let manaCost: ManaCost = EMPTY_ORACLE_MANA_COST;
+    let requiresTap = false;
+    let lifeCost = 0;
+    let sacrificeSelf = false;
+    let discardSelf = false;
+    let costsFullyCheckable = true;
+
+    for (const part of parts) {
+      if (/^\{T\}$/i.test(part)) {
+        requiresTap = true;
+        continue;
+      }
+      if (/^(?:\{(?:\d+|[WUBRGC])\})+$/i.test(part)) {
+        try {
+          manaCost = addManaCosts(manaCost, parseManaCost(part));
+          continue;
+        } catch {
+          costsFullyCheckable = false;
+          continue;
+        }
+      }
+      const payLife = part.match(/^pay\s+(\d+)\s+life$/i);
+      if (payLife) {
+        lifeCost += Number.parseInt(payLife[1]!, 10);
+        continue;
+      }
+      if (
+        /^sacrifice\s+~$/i.test(part) ||
+        (/^sacrifice\s+[A-Z]/.test(part) &&
+          !/^sacrifice\s+(?:a|an|another|any|one|two|three|four|five|six|seven|x|all|each|\d+)\b/i.test(
+            part,
+          ) &&
+          !/\b(?:you control|with|other than|token)\b/i.test(part))
+      ) {
+        sacrificeSelf = true;
+        continue;
+      }
+      if (
+        /^discard\s+~$/i.test(part) ||
+        (/^discard\s+[A-Z]/.test(part) &&
+          !/^discard\s+(?:a|an|another|any|your|one|two|three|four|five|x|all|\d+)\b/i.test(part) &&
+          !/\bcards?\b/i.test(part))
+      ) {
+        discardSelf = true;
+        continue;
+      }
+      costsFullyCheckable = false;
+    }
+
+    const zone: Zone.Battlefield | Zone.Hand = discardSelf ? Zone.Hand : Zone.Battlefield;
+    const sorceryOnly = /\bactivate\s+only\s+as\s+a\s+sorcery\b/i.test(effectText);
+    const onlyDuringYourTurn = /\bactivate\s+only\s+during\s+your\s+turn\b/i.test(effectText);
+    const onceEachTurn = /\bactivate\s+only\s+once\s+each\s+turn\b/i.test(effectText);
+    const hasComplexActivationRestriction =
+      /\bactivate\s+only\s+if\b/i.test(effectText) ||
+      /\bactivate\s+only\s+during\s+(?!your\s+turn\b)/i.test(effectText) ||
+      /\bactivate\s+this\s+ability\s+only\s+if\b/i.test(effectText);
+    const requiresTarget =
+      /\btarget\b/i.test(effectText) && !/\bup\s+to\b[^.]*\btarget\b/i.test(effectText);
+    const targetMatch = effectText.match(/\b(?:any\s+target|target\s+[^.;]+)/i);
+    const targetPhrase = targetMatch ? targetMatch[0]!.trim().toLowerCase() : '';
+
+    const parsedAb: ParsedOracleActivatedAbility = {
+      rawLine: stripped,
+      ...(abilityWord !== undefined ? { abilityWord } : {}),
+      zone,
+      manaCost,
+      requiresTap,
+      lifeCost,
+      sacrificeSelf,
+      discardSelf,
+      sorceryOnly,
+      onlyDuringYourTurn,
+      onceEachTurn,
+      hasComplexActivationRestriction,
+      costsFullyCheckable,
+      requiresTarget,
+      targetPhrase,
+      effectText,
+    };
+
+    if (zone === Zone.Hand) {
+      hand.push(parsedAb);
+    } else {
+      battlefield.push(parsedAb);
+    }
+  }
+
+  return { battlefield, hand };
+}
+
+export function parseCardClauses(
+  cardDefId: string,
+  oracleText: string,
+  cardName?: string,
+): ParsedCardClauses {
+  const key = `${cardDefId}::${cardName ?? ''}::${oracleText}`;
   const cached = clauseCache.get(key);
   if (cached) return cached;
 
   const lower = oracleText.toLowerCase();
   const hasTarget = /\btarget\b/i.test(lower);
   const hasUpToTarget = /\bup to\b[^.]*\btarget\b/i.test(lower);
+  const activated = parseOracleActivatedAbilities(oracleText, cardName);
   const parsed: ParsedCardClauses = {
     cantGainLife: /players can't gain life|opponents can't gain life/i.test(lower),
     bloodMoonNonbasicToMountain: /nonbasic lands are mountains/i.test(lower),
     replaceDieWithExile: /if a creature would die,\s*exile it instead/i.test(lower),
+    opponentsCantCastDuringYourTurn:
+      /\b(?:during your turn,\s*)?(?:your\s+)?opponents can't cast spells(?:\s+or activate abilities)?(?:\s+during your turn)?\b/i.test(
+        lower,
+      ) && /\bduring your turn\b/i.test(lower),
+    opponentsOnlySorcerySpeed:
+      /\b(?:each opponent|your opponents) can cast spells only any time they could cast a sorcery\b/i.test(
+        lower,
+      ),
+    playersCantCastDuringCombat:
+      /\b(?:players|your opponents) can't cast spells during combat\b/i.test(lower),
+    playersCantCastDuringCombatOpponentsOnly:
+      /\byour opponents can't cast spells during combat\b/i.test(lower),
+    playersCantCastSpells: /\bplayers can't cast spells\b(?!\s+during\b)/i.test(lower),
+    battlefieldActivatedAbilities: activated.battlefield,
+    handActivatedAbilities: activated.hand,
     triggers: parseOracleTriggerTemplates(cardDefId, oracleText),
     requiresTarget: hasTarget && !hasUpToTarget,
     hasOptionalPayment: /\byou may pay\b|\bpay any amount\b/i.test(lower),
@@ -127,9 +395,244 @@ export function createRulesOracleState(): RulesOracleState {
     passedPriorityInStep: new Set<PlayerId>(),
     passedPriorityForStackItem: new Set<PlayerId>(),
     pushedTargetedStackItems: new Map(),
+    reportedCastViolations: new Set<string>(),
+    reportedMissingAbilities: new Set<string>(),
+    activatedAbilityTurns: new Set<string>(),
+    handActivatedStackItems: new Map(),
     triggerWatcher: createOracleWatcherState(),
     violations: [],
   };
+}
+
+function getEffectiveChars(obj: CardObject) {
+  const activeBase = obj.isTransformed && obj.backFace ? obj.backFace : obj.base;
+  return obj.computed?.effective ?? activeBase;
+}
+
+function objectHasAbilitiesRemoved(state: GameState, obj: CardObject): boolean {
+  for (const ce of state.continuousEffects) {
+    if (
+      ce.layer === Layer.L6_Ability &&
+      ce.operation.layer === Layer.L6_Ability &&
+      ce.operation.removeAllAbilities === true &&
+      matchesObjectFilter(state, obj, ce.filter, ce.controllerId, ce.sourceId)
+    ) {
+      return true;
+    }
+    // CR 305.7: Basic land type override (e.g. Blood Moon) removes printed abilities from affected lands
+    if (
+      ce.layer === Layer.L4_Type &&
+      ce.operation.layer === Layer.L4_Type &&
+      ce.operation.isBasicLandTypeOverride === true &&
+      matchesObjectFilter(state, obj, ce.filter, ce.controllerId, ce.sourceId)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findActiveCastRestrictionViolation(
+  state: GameState,
+  casterId: PlayerId,
+  spellObj?: CardObject,
+  effectiveStackLength?: number,
+): { readonly rule: string; readonly oracleClause: string; readonly reason: string } | null {
+  const stackLen = effectiveStackLength ?? state.stack.length;
+  const isSorceryWindow =
+    state.activePlayerId === casterId &&
+    (state.step === TurnStep.Main1 || state.step === TurnStep.Main2) &&
+    stackLen === 0;
+
+  for (const id of state.battlefield) {
+    const obj = state.objects[id];
+    if (!obj || obj.phasedOut || objectHasAbilitiesRemoved(state, obj)) continue;
+    const eff = getEffectiveChars(obj);
+    const clauses = parseCardClauses(obj.cardDefId, eff.oracleText, eff.name);
+    const controllerId = obj.computed?.controllerId ?? obj.controllerId;
+
+    if (
+      clauses.opponentsCantCastDuringYourTurn &&
+      state.activePlayerId === controllerId &&
+      casterId !== controllerId
+    ) {
+      return {
+        rule: 'CR 101.2 / Cast-Restriction Lock',
+        oracleClause: "Your opponents can't cast spells during your turn",
+        reason: `${casterId} cannot cast spells during ${controllerId}'s turn while "${eff.name}" is on the battlefield`,
+      };
+    }
+    if (clauses.playersCantCastSpells) {
+      return {
+        rule: 'CR 101.2 / Cast-Restriction Lock',
+        oracleClause: "Players can't cast spells",
+        reason: `${casterId} cannot cast spells while "${eff.name}" is on the battlefield`,
+      };
+    }
+    if (
+      clauses.playersCantCastDuringCombat &&
+      state.phase === TurnPhase.Combat &&
+      (!clauses.playersCantCastDuringCombatOpponentsOnly || casterId !== controllerId)
+    ) {
+      return {
+        rule: 'CR 101.2 / Cast-Restriction Lock',
+        oracleClause: clauses.playersCantCastDuringCombatOpponentsOnly
+          ? "Your opponents can't cast spells during combat"
+          : "Players can't cast spells during combat",
+        reason: `${casterId} cannot cast spells during combat while "${eff.name}" is on the battlefield`,
+      };
+    }
+    if (clauses.opponentsOnlySorcerySpeed && casterId !== controllerId && !isSorceryWindow) {
+      return {
+        rule: 'CR 101.2 / Cast-Restriction Lock',
+        oracleClause: 'Opponents can cast spells only any time they could cast a sorcery',
+        reason: `${casterId} cannot cast spells outside sorcery speed while "${eff.name}" is on the battlefield`,
+      };
+    }
+  }
+
+  if (spellObj) {
+    const spellEff = getEffectiveChars(spellObj);
+    const isInstantSpeed =
+      spellEff.cardTypes.includes(CardType.Instant) ||
+      hasKeyword(spellObj, Keyword.Flash) ||
+      /(?:^|\n)flash(?:\s|\(|$)/i.test(spellEff.oracleText);
+    if (!isInstantSpeed && !isSorceryWindow) {
+      return {
+        rule: 'CR 307.1 / 601.3 (Non-Flash Cast Timing)',
+        oracleClause: 'Non-instant/non-flash spells require active player main phase with empty stack',
+        reason: `${casterId} cast/offered non-flash spell "${spellEff.name}" outside sorcery-speed window (active=${state.activePlayerId}, step=${state.step}, stack=${stackLen})`,
+      };
+    }
+  }
+
+  return null;
+}
+
+function hasAvailableLegalTargetForParsedAbility(
+  state: GameState,
+  playerId: PlayerId,
+  sourceObj: CardObject,
+  ab: ParsedOracleActivatedAbility,
+): boolean {
+  if (!ab.requiresTarget) return true;
+  const p = ab.targetPhrase;
+  if (!p) return false;
+  if (p.includes('any target')) {
+    return state.turnOrder.some((pid) => state.players[pid]?.hasLost === false);
+  }
+  if (/\btarget\s+opponent\b/.test(p)) {
+    return state.turnOrder.some((pid) => pid !== playerId && state.players[pid]?.hasLost === false);
+  }
+  if (/\btarget\s+player\b/.test(p)) {
+    return state.turnOrder.some((pid) => state.players[pid]?.hasLost === false);
+  }
+
+  // Conservatively skip target phrases with specialized qualifiers we don't independently evaluate
+  if (
+    /\b(?:with|without|attacking|blocking|tapped|untapped|power|toughness|mana value|that|whose|card in|graveyard|exile|spell|ability|kicked|blocked|unblocked|converted)\b/.test(
+      p,
+    )
+  ) {
+    return false;
+  }
+
+  const wantedTypes: CardType[] = [];
+  if (/\bartifact\b/.test(p)) wantedTypes.push(CardType.Artifact);
+  if (/\bcreature\b/.test(p)) wantedTypes.push(CardType.Creature);
+  if (/\benchantment\b/.test(p)) wantedTypes.push(CardType.Enchantment);
+  if (/\bplaneswalker\b/.test(p)) wantedTypes.push(CardType.Planeswalker);
+  if (/\bland\b/.test(p) && !/\bnonland\b/.test(p)) wantedTypes.push(CardType.Land);
+  const wantsAnyPermanent = /\bpermanent\b/.test(p);
+  const excludeLand = /\bnonland\b/.test(p);
+  const excludeNonbasicOnly = /\bnonbasic\s+land\b/.test(p);
+  const excludeCreature = /\bnoncreature\b/.test(p);
+  const excludeArtifact = /\bnonartifact\b/.test(p);
+
+  if (wantedTypes.length === 0 && !wantsAnyPermanent) {
+    return false;
+  }
+
+  const onlyYouControl = /\byou\s+control\b/.test(p);
+  const onlyOpponentControls = /\ban\s+opponent\s+controls\b|\bopponents?\s+controls?\b/.test(p);
+  const excludeSelf = /\bother\b|\banother\b/.test(p);
+
+  for (const id of state.battlefield) {
+    const obj = state.objects[id];
+    if (!obj || obj.phasedOut) continue;
+    if (excludeSelf && id === sourceObj.id) continue;
+    const eff = getEffectiveChars(obj);
+    const ctrl = obj.computed?.controllerId ?? obj.controllerId;
+    if (onlyYouControl && ctrl !== playerId) continue;
+    if (onlyOpponentControls && ctrl === playerId) continue;
+    if (hasKeyword(obj, Keyword.Shroud)) continue;
+    if (ctrl !== playerId && hasKeyword(obj, Keyword.Hexproof)) continue;
+    if (excludeLand && eff.cardTypes.includes(CardType.Land)) continue;
+    if (excludeCreature && eff.cardTypes.includes(CardType.Creature)) continue;
+    if (excludeArtifact && eff.cardTypes.includes(CardType.Artifact)) continue;
+
+    if (wantsAnyPermanent) {
+      return true;
+    }
+    if (wantedTypes.some((t) => {
+      if (t === CardType.Land && excludeNonbasicOnly) {
+        return eff.cardTypes.includes(CardType.Land) && !eff.supertypes.includes(Supertype.Basic);
+      }
+      return eff.cardTypes.includes(t);
+    })) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isParsedActivatedAbilityCurrentlyPayable(
+  state: GameState,
+  playerId: PlayerId,
+  sourceObj: CardObject,
+  ab: ParsedOracleActivatedAbility,
+  oracle: RulesOracleState,
+): boolean {
+  if (!ab.costsFullyCheckable || ab.hasComplexActivationRestriction) return false;
+  const player = state.players[playerId];
+  if (!player || player.hasLost) return false;
+
+  if (ab.zone === Zone.Battlefield) {
+    if (sourceObj.zone !== Zone.Battlefield || sourceObj.phasedOut) return false;
+    if (objectHasAbilitiesRemoved(state, sourceObj)) return false;
+    const ctrl = sourceObj.computed?.controllerId ?? sourceObj.controllerId;
+    if (ctrl !== playerId) return false;
+    if (ab.requiresTap) {
+      if (sourceObj.tapped) return false;
+      const eff = getEffectiveChars(sourceObj);
+      if (
+        eff.cardTypes.includes(CardType.Creature) &&
+        sourceObj.summoningSick &&
+        !hasKeyword(sourceObj, Keyword.Haste)
+      ) {
+        return false;
+      }
+    }
+  } else {
+    if (sourceObj.zone !== Zone.Hand || sourceObj.ownerId !== playerId) return false;
+  }
+
+  if (ab.sorceryOnly) {
+    const isSorcery =
+      state.activePlayerId === playerId &&
+      (state.step === TurnStep.Main1 || state.step === TurnStep.Main2) &&
+      state.stack.length === 0;
+    if (!isSorcery) return false;
+  }
+  if (ab.onlyDuringYourTurn && state.activePlayerId !== playerId) return false;
+  if (ab.onceEachTurn && oracle.activatedAbilityTurns.has(`${state.turnNumber}:${sourceObj.id}`)) {
+    return false;
+  }
+  if (ab.lifeCost > 0 && player.life < ab.lifeCost) return false;
+  if (!canPayManaCost(player.manaPool, ab.manaCost)) return false;
+  if (!hasAvailableLegalTargetForParsedAbility(state, playerId, sourceObj, ab)) return false;
+
+  return true;
 }
 
 function playerHasInstantSpeedInHand(state: GameState, playerId: PlayerId): boolean {
@@ -209,6 +712,173 @@ export function evaluateStep(
   if (entry.kind === 'EVENT' && entry.event?.type === EventType.PriorityPassed && entry.event.playerId) {
     oracle.passedPriorityInStep.add(entry.event.playerId);
     oracle.passedPriorityForStackItem.add(entry.event.playerId);
+  }
+  if (entry.kind === 'EVENT' && entry.event?.type === EventType.AbilityActivated && entry.event.sourceId) {
+    oracle.activatedAbilityTurns.add(`${entry.turn}:${entry.event.sourceId}`);
+  }
+
+  // 2b. Cast-Restriction & Non-Flash Timing Invariant (CR 101.2 / 307.1 / 601.3)
+  const recordCastTimingViolation = (
+    casterId: PlayerId,
+    cardName: string,
+    violation: { readonly rule: string; readonly oracleClause: string; readonly reason: string },
+  ) => {
+    const dedupKey = `${entry.turn}:${entry.step}:${casterId}:${cardName}:${violation.rule}`;
+    if (oracle.reportedCastViolations.has(dedupKey)) return;
+    oracle.reportedCastViolations.add(dedupKey);
+    oracle.violations.push({
+      category: 'priority',
+      checkName: 'apnap',
+      cardNameOrRule: `${violation.rule} (${cardName})`,
+      oracleClause: violation.oracleClause,
+      summary: violation.reason,
+      seed,
+      seq: entry.seq,
+      turn: entry.turn,
+      step: entry.step,
+      expected: 'CAST_SPELL blocked by cast-restriction / timing rule',
+      actual: `${casterId} cast/pushed "${cardName}"`,
+    });
+  };
+
+  const findPreCastState = (): GameState => {
+    for (let j = entryIndex - 1; j >= 0; j -= 1) {
+      const prev = entries[j]!;
+      if (prev.kind === 'ACTION' && prev.stateSnapshot) return prev.stateSnapshot;
+      if (prev.stateSnapshot && prev.stateSnapshot !== state) return prev.stateSnapshot;
+    }
+    return prevState ?? state;
+  };
+
+  if (entry.kind === 'ACTION' && entry.action?.type === ActionType.CastSpell) {
+    const spellObj = state.objects[entry.action.objectId];
+    const castViol = findActiveCastRestrictionViolation(state, entry.action.playerId, spellObj);
+    if (castViol) {
+      const cardName = spellObj ? getEffectiveChars(spellObj).name : entry.action.objectId;
+      recordCastTimingViolation(entry.action.playerId, cardName, castViol);
+    }
+  } else if (entry.kind === 'EVENT' && entry.event?.type === EventType.SpellCast && entry.event.playerId) {
+    const checkState = findPreCastState();
+    const objId = entry.event.objectId ?? entry.event.sourceId;
+    const spellObj = objId ? (checkState.objects[objId] ?? state.objects[objId]) : undefined;
+    const preStackLen = checkState.stack.filter(
+      (s) => s.id !== entry.event?.stackItemId && (objId === undefined || s.sourceId !== objId),
+    ).length;
+    const castViol = findActiveCastRestrictionViolation(
+      checkState,
+      entry.event.playerId,
+      spellObj,
+      preStackLen,
+    );
+    if (castViol) {
+      const cardName = spellObj ? getEffectiveChars(spellObj).name : (objId ?? 'Spell');
+      recordCastTimingViolation(entry.event.playerId, cardName, castViol);
+    }
+  } else if (
+    entry.kind === 'STACK_PUSH' &&
+    (entry.payload.stackItemKind === StackItemKind.Spell || entry.payload.kind === StackItemKind.Spell) &&
+    entry.payload.isCopy !== true
+  ) {
+    const checkState = findPreCastState();
+    const casterId = String(
+      entry.targetSelection?.controllerId ?? entry.payload.controllerId ?? entry.event?.playerId ?? '',
+    );
+    const srcId = String(
+      entry.targetSelection?.sourceId ?? entry.event?.sourceId ?? entry.payload.sourceId ?? '',
+    );
+    const stkId = entry.targetSelection?.stackItemId ?? entry.event?.stackItemId;
+    const stackItem = stkId ? state.stack.find((s) => s.id === stkId) : undefined;
+    if (casterId && !stackItem?.isCopy) {
+      const spellObj = srcId ? (checkState.objects[srcId] ?? state.objects[srcId]) : undefined;
+      const preStackLen = checkState.stack.filter(
+        (s) => s.id !== stkId && (!srcId || s.sourceId !== srcId),
+      ).length;
+      const castViol = findActiveCastRestrictionViolation(checkState, casterId, spellObj, preStackLen);
+      if (castViol) {
+        const cardName =
+          entry.targetSelection?.sourceName ??
+          (spellObj ? getEffectiveChars(spellObj).name : srcId || 'Spell');
+        recordCastTimingViolation(casterId, cardName, castViol);
+      }
+    }
+  }
+
+  // 2c. Hand-Activated (`Channel` / Discard-to-Activate) Activation Flow Verification
+  if (entry.kind === 'ACTION' && entry.action?.type === ActionType.ActivateAbility) {
+    const srcObj = state.objects[entry.action.sourceId];
+    if (srcObj && srcObj.zone === Zone.Hand) {
+      const eff = getEffectiveChars(srcObj);
+      const clauses = parseCardClauses(srcObj.cardDefId, eff.oracleText, eff.name);
+      const isHandAbCard =
+        clauses.handActivatedAbilities.length > 0 ||
+        eff.abilities.some((a) => 'activeZones' in a && a.activeZones?.includes(Zone.Hand));
+      if (isHandAbCard) {
+        let sawDiscardToGraveyard = false;
+        let sawActivatedStackPush = false;
+        let sawIllegalSpellCast = false;
+        let pushedStackId: string | undefined;
+
+        for (let j = entryIndex + 1; j < entries.length; j += 1) {
+          const next = entries[j]!;
+          if (next.kind === 'ACTION') break;
+          if (
+            next.event?.type === EventType.CardDiscarded ||
+            (next.event?.type === EventType.ZoneChanged &&
+              next.event.fromZone === Zone.Hand &&
+              next.event.toZone === Zone.Graveyard)
+          ) {
+            sawDiscardToGraveyard = true;
+          }
+          if (
+            next.kind === 'STACK_PUSH' &&
+            (next.payload.stackItemKind === StackItemKind.ActivatedAbility ||
+              next.payload.kind === StackItemKind.ActivatedAbility)
+          ) {
+            sawActivatedStackPush = true;
+            pushedStackId =
+              next.targetSelection?.stackItemId ??
+              next.event?.stackItemId ??
+              (typeof next.payload.stackItemId === 'string' ? next.payload.stackItemId : undefined);
+          }
+          if (
+            next.event?.type === EventType.SpellCast ||
+            (next.kind === 'STACK_PUSH' &&
+              (next.payload.stackItemKind === StackItemKind.Spell ||
+                next.payload.kind === StackItemKind.Spell))
+          ) {
+            sawIllegalSpellCast = true;
+          }
+        }
+
+        if (pushedStackId) {
+          oracle.handActivatedStackItems.set(pushedStackId, {
+            sourceName: eff.name,
+            oracleText: clauses.handActivatedAbilities[0]?.rawLine ?? eff.oracleText,
+          });
+        }
+
+        const problems: string[] = [];
+        if (!sawDiscardToGraveyard) problems.push('missing HAND->GRAVEYARD discard cost');
+        if (!sawActivatedStackPush) problems.push('missing ACTIVATED_ABILITY stack push');
+        if (sawIllegalSpellCast) problems.push('illegally fired SpellCast instead of ability activation');
+
+        if (problems.length > 0) {
+          oracle.violations.push({
+            category: 'contract',
+            checkName: 'clause-contract',
+            cardNameOrRule: `${eff.name} (CHANNEL_ACTIVATION_VIOLATION)`,
+            oracleClause: (clauses.handActivatedAbilities[0]?.rawLine ?? eff.oracleText).slice(0, 140),
+            summary: `Hand-activated ability on "${eff.name}" violated activation contract: ${problems.join('; ')}`,
+            seed,
+            seq: entry.seq,
+            turn: entry.turn,
+            step: entry.step,
+            expected: 'discard HAND->GRAVEYARD + ACTIVATED_ABILITY stack push + zero SpellCast events',
+            actual: problems.join('; '),
+          });
+        }
+      }
+    }
   }
 
   // 2a. Targeted Stack Item Priority Gate (CR 117.3 / 608.1):
@@ -452,14 +1122,31 @@ export function evaluateStep(
       Boolean(entry.event?.details?.triggerId) ||
       entry.payload.stackItemKind === 'TRIGGERED_ABILITY' ||
       entry.payload.stackItemKind === 'ACTIVATED_ABILITY';
+    const resolveStkId =
+      entry.targetSelection?.stackItemId ??
+      entry.event?.stackItemId ??
+      (typeof entry.payload.stackItemId === 'string' ? entry.payload.stackItemId : undefined);
+    const trackedHandActivation = resolveStkId
+      ? oracle.handActivatedStackItems.get(resolveStkId)
+      : undefined;
+    const isHandActivated =
+      entry.payload.activatedFromZone === Zone.Hand || trackedHandActivation !== undefined;
     const explicitOracle =
-      typeof entry.payload.oracleText === 'string' ? entry.payload.oracleText : undefined;
+      typeof entry.payload.oracleText === 'string'
+        ? entry.payload.oracleText
+        : trackedHandActivation?.oracleText;
     const matchedAbText =
       typeof entry.payload.abilityId === 'string' && eff
         ? eff.abilities.find((a) => a.id === entry.payload.abilityId)?.text
         : undefined;
     const oracleText = explicitOracle ?? matchedAbText ?? (isInstantOrSorcery ? (eff?.oracleText ?? '') : '');
-    const sourceName = String(entry.payload.sourceName ?? entry.payload.name ?? eff?.name ?? 'Spell');
+    const sourceName = String(
+      entry.payload.sourceName ??
+        entry.payload.name ??
+        trackedHandActivation?.sourceName ??
+        eff?.name ??
+        'Spell',
+    );
 
     // 5a. Flag PARTIAL DSL coverage or unparsed clauses on execution
     const payloadCoverage = entry.payload.compileCoverage;
@@ -612,7 +1299,8 @@ export function evaluateStep(
       if (
         !fizzled &&
         ((isTriggeredOrActivated && (explicitOracle !== undefined || matchedAbText !== undefined)) ||
-          (!isTriggeredOrActivated && isInstantOrSorcery))
+          (!isTriggeredOrActivated && isInstantOrSorcery) ||
+          isHandActivated)
       ) {
         const effectiveLifeDelta = Math.max(lifeDelta, snapLifeDelta);
         const effectiveEnergyDelta = energyDelta !== 0 ? energyDelta : snapEnergyDelta;
@@ -804,9 +1492,13 @@ export function evaluateStep(
           oracle.violations.push({
             category: 'contract',
             checkName: 'clause-contract',
-            cardNameOrRule: `${sourceName} (zero-delta-noop)`,
+            cardNameOrRule: isHandActivated
+              ? `${sourceName} (CHANNEL_RESOLUTION_NOOP)`
+              : `${sourceName} (zero-delta-noop)`,
             oracleClause: oracleText.slice(0, 120),
-            summary: `${sourceName} resolved with non-empty oracleText but produced zero state delta and no pendingChoice`,
+            summary: isHandActivated
+              ? `${sourceName} hand-activated ability resolved with zero state delta and no pendingChoice`
+              : `${sourceName} resolved with non-empty oracleText but produced zero state delta and no pendingChoice`,
             seed,
             seq: entry.seq,
             turn: entry.turn,
@@ -819,6 +1511,9 @@ export function evaluateStep(
               ...(entry.stateDiff !== undefined ? { stateDiff: entry.stateDiff } : {}),
             },
           });
+        }
+        if (resolveStkId) {
+          oracle.handActivatedStackItems.delete(resolveStkId);
         }
         const semanticActive =
           options?.enableSemanticJudge === true ||
@@ -1023,7 +1718,7 @@ export function evaluateStep(
     }
   }
 
-  // 6. State-Based Actions (CR 704) on PriorityGranted
+  // 6. State-Based Actions (CR 704) & Legal-Action Surface Audit on PriorityGranted
   if (entry.kind === 'EVENT' && entry.event?.type === EventType.PriorityGranted) {
     const sbaIssues = assertSbaQuiescence(state);
     for (const issue of sbaIssues) {
@@ -1040,6 +1735,94 @@ export function evaluateStep(
         expected: '0 pending SBAs',
         actual: issue.details,
       });
+    }
+
+    const priorityPid = state.priorityPlayerId;
+    if (priorityPid !== null && state.pendingChoice === null && !state.gameOver) {
+      const legalActions = getLegalActions(state, priorityPid);
+
+      // 6a. Verify no illegal CAST_SPELL is surfaced under cast-restriction / timing rules
+      for (const legalEntry of legalActions) {
+        const act = legalEntry.action;
+        if (act.type !== ActionType.CastSpell) continue;
+        const spellObj = state.objects[act.objectId];
+        const castViol = findActiveCastRestrictionViolation(state, act.playerId, spellObj);
+        if (castViol) {
+          const cardName = spellObj ? getEffectiveChars(spellObj).name : act.objectId;
+          recordCastTimingViolation(act.playerId, cardName, castViol);
+        }
+      }
+
+      // 6b. Verify payable battlefield non-mana activated abilities (including on Lands) are surfaced
+      for (const id of state.battlefield) {
+        const perm = state.objects[id];
+        if (!perm || perm.phasedOut) continue;
+        const ctrl = perm.computed?.controllerId ?? perm.controllerId;
+        if (ctrl !== priorityPid) continue;
+        const eff = getEffectiveChars(perm);
+        const clauses = parseCardClauses(perm.cardDefId, eff.oracleText, eff.name);
+        for (const ab of clauses.battlefieldActivatedAbilities) {
+          if (!isParsedActivatedAbilityCurrentlyPayable(state, priorityPid, perm, ab, oracle)) continue;
+          const surfaced = legalActions.some(
+            (le) => le.action.type === ActionType.ActivateAbility && le.action.sourceId === perm.id,
+          );
+          if (!surfaced) {
+            const missKey = `BF::${perm.cardDefId}::${ab.rawLine}`;
+            if (!oracle.reportedMissingAbilities.has(missKey)) {
+              oracle.reportedMissingAbilities.add(missKey);
+              oracle.violations.push({
+                category: 'contract',
+                checkName: 'clause-contract',
+                cardNameOrRule: `${eff.name} (MISSING_ACTIVATED_ABILITY :: COMPILER_GAP)`,
+                oracleClause: ab.rawLine.slice(0, 140),
+                summary: `Payable non-mana activated ability on "${eff.name}" was absent from legal actions`,
+                seed,
+                seq: entry.seq,
+                turn: entry.turn,
+                step: entry.step,
+                expected: `ACTIVATE_ABILITY for "${eff.name}" (${ab.rawLine.slice(0, 80)})`,
+                actual: 'missing from getLegalActions',
+              });
+            }
+          }
+        }
+      }
+
+      // 6c. Verify payable hand-activated abilities (Channel / Discard-to-activate) are surfaced
+      const priorityPlayer = state.players[priorityPid];
+      if (priorityPlayer && !priorityPlayer.hasLost) {
+        for (const id of priorityPlayer.hand) {
+          const card = state.objects[id];
+          if (!card) continue;
+          const eff = getEffectiveChars(card);
+          const clauses = parseCardClauses(card.cardDefId, eff.oracleText, eff.name);
+          for (const ab of clauses.handActivatedAbilities) {
+            if (!isParsedActivatedAbilityCurrentlyPayable(state, priorityPid, card, ab, oracle)) continue;
+            const surfaced = legalActions.some(
+              (le) => le.action.type === ActionType.ActivateAbility && le.action.sourceId === card.id,
+            );
+            if (!surfaced) {
+              const missKey = `HAND::${card.cardDefId}::${ab.rawLine}`;
+              if (!oracle.reportedMissingAbilities.has(missKey)) {
+                oracle.reportedMissingAbilities.add(missKey);
+                oracle.violations.push({
+                  category: 'contract',
+                  checkName: 'clause-contract',
+                  cardNameOrRule: `${eff.name} (MISSING_HAND_ACTIVATED_ABILITY :: COMPILER_GAP)`,
+                  oracleClause: ab.rawLine.slice(0, 140),
+                  summary: `Payable hand-activated ability on "${eff.name}" was absent from legal actions`,
+                  seed,
+                  seq: entry.seq,
+                  turn: entry.turn,
+                  step: entry.step,
+                  expected: `ACTIVATE_ABILITY from HAND for "${eff.name}" (${ab.rawLine.slice(0, 80)})`,
+                  actual: 'missing from getLegalActions',
+                });
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

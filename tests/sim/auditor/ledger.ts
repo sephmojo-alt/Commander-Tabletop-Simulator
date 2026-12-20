@@ -990,7 +990,7 @@ export class RulesAuditLedger {
           const targetSelection: TargetSelectionRecord | undefined = stackItem
             ? {
                 sourceId: stackItem.sourceId,
-                sourceName: activeSourceChars?.name ?? stackItem.name,
+                sourceName: activeSourceChars?.name ?? stackItem.sourceName ?? stackItem.name,
                 ...(stackItem.abilityId !== undefined ? { abilityId: stackItem.abilityId } : {}),
                 stackItemId: stackItem.id,
                 controllerId: stackItem.controllerId,
@@ -1021,6 +1021,10 @@ export class RulesAuditLedger {
                 ...(targetSelection !== undefined ? { targetSelection } : {}),
                 payload: {
                   ...(evt.details ?? {}),
+                  ...(stackItem?.sourceName !== undefined ? { sourceName: stackItem.sourceName } : {}),
+                  ...(stackItem?.activatedFromZone !== undefined
+                    ? { activatedFromZone: stackItem.activatedFromZone }
+                    : {}),
                   stackItemKind:
                     stackItem?.kind ??
                     (typeof evt.details?.kind === 'string'
@@ -1088,6 +1092,9 @@ export class RulesAuditLedger {
               : {}),
             ...(pushPayload.oracleText !== undefined ? { oracleText: pushPayload.oracleText } : {}),
             ...(pushPayload.optional !== undefined ? { optional: pushPayload.optional } : {}),
+            ...(pushPayload.activatedFromZone !== undefined
+              ? { activatedFromZone: pushPayload.activatedFromZone }
+              : {}),
             ...(evt.details ?? {}),
           };
           added.push(
@@ -1151,6 +1158,8 @@ export class RulesAuditLedger {
             evt.type === EventType.Died ||
             evt.type === EventType.StepChanged ||
             evt.type === EventType.SpellCast ||
+            evt.type === EventType.AbilityActivated ||
+            evt.type === EventType.CardDiscarded ||
             evt.type === EventType.CounterAdded ||
             evt.type === EventType.LifeChanged ||
             evt.type === EventType.DamageDealt ||

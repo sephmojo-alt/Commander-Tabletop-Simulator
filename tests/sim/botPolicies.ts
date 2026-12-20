@@ -6,14 +6,19 @@
  */
 
 import { getLegalActions } from '../../src/engine/legalActions';
+import { dispatchAction } from '../../src/engine/priority';
 import { nextRandomInt } from '../../src/engine/rng';
+import { getActiveCardCharacteristics } from '../../src/engine/state';
 import {
   AbilityKind,
   ActionType,
   CardType,
+  CostComponentKind,
   EffectPrimitiveKind,
   TurnStep,
+  Zone,
   type Action,
+  type EngineResult,
   type GameState,
   type LegalAction,
   type PlayerId,
@@ -26,17 +31,108 @@ export interface BotPolicy {
     state: GameState,
     playerId: PlayerId,
     rng: RngState,
+    excludedActionKeys?: ReadonlySet<string>,
   ): {
     readonly action: Action | null;
     readonly nextRng: RngState;
   };
 }
 
+/** Deterministic structural key used to track rejected actions within a single priority window. */
+export function getBotActionKey(action: Action): string {
+  switch (action.type) {
+    case ActionType.CastSpell:
+      return `CAST_SPELL:${action.playerId}:${action.fromZone}:${action.objectId}:${action.kicked ? 'K' : ''}:${(action.targets ?? []).map((t) => t.id).join(',')}`;
+    case ActionType.ActivateAbility:
+      return `ACTIVATE_ABILITY:${action.playerId}:${action.sourceId}:${action.abilityId}:${(action.targets ?? []).map((t) => t.id).join(',')}`;
+    case ActionType.ActivateManaAbility:
+      return `ACTIVATE_MANA:${action.playerId}:${action.sourceId}:${action.abilityId}`;
+    case ActionType.PlayLand:
+      return `PLAY_LAND:${action.playerId}:${action.objectId}`;
+    case ActionType.PassPriority:
+      return `PASS_PRIORITY:${action.playerId}`;
+    default:
+      return JSON.stringify(action);
+  }
+}
+
+export function getPriorityWindowKey(state: GameState, playerId: PlayerId): string {
+  return `${state.turnNumber}:${state.step}:${playerId}:${state.stack.length}:${state.pendingChoice?.id ?? ''}`;
+}
+
+/**
+ * Safely chooses and dispatches a bot action on a single priority window.
+ * If a candidate action (such as a blocked `CAST_SPELL`) is rejected by the engine,
+ * it is recorded in `rejectedKeys` so the bot NEVER retries the same rejected action
+ * on the same priority step—falling back cleanly to another legal action or `PASS_PRIORITY`.
+ */
+export function chooseAndDispatchSafeBotAction(
+  policy: BotPolicy,
+  state: GameState,
+  playerId: PlayerId,
+  rng: RngState,
+  rejectedKeys: Set<string>,
+  maxFallbacks = 8,
+): {
+  readonly action: Action | null;
+  readonly result: EngineResult | null;
+  readonly nextRng: RngState;
+  readonly rejectedCount: number;
+} {
+  let currentRng = rng;
+  let rejectedCount = 0;
+
+  for (let attempt = 0; attempt < maxFallbacks; attempt += 1) {
+    const chosen = policy.chooseAction(state, playerId, currentRng, rejectedKeys);
+    currentRng = chosen.nextRng;
+    if (chosen.action === null) {
+      return { action: null, result: null, nextRng: currentRng, rejectedCount };
+    }
+
+    const res = dispatchAction(state, chosen.action);
+    if (res.errors.length === 0) {
+      return { action: chosen.action, result: res, nextRng: currentRng, rejectedCount };
+    }
+
+    // Never retry a rejected CAST_SPELL or other non-pass action in the same priority step
+    rejectedCount += 1;
+    rejectedKeys.add(getBotActionKey(chosen.action));
+    if (chosen.action.type === ActionType.PassPriority) {
+      return { action: chosen.action, result: res, nextRng: currentRng, rejectedCount };
+    }
+  }
+
+  // Final deterministic fallback: PASS_PRIORITY if legal
+  const passAction: Action = { type: ActionType.PassPriority, playerId };
+  const passRes = dispatchAction(state, passAction);
+  return {
+    action: passAction,
+    result: passRes,
+    nextRng: currentRng,
+    rejectedCount,
+  };
+}
+
+function filterAllowedActions(
+  legal: readonly LegalAction[],
+  excludedActionKeys?: ReadonlySet<string>,
+): readonly LegalAction[] {
+  if (!excludedActionKeys || excludedActionKeys.size === 0) {
+    return legal;
+  }
+  const filtered = legal.filter((item) => !excludedActionKeys.has(getBotActionKey(item.action)));
+  if (filtered.length > 0) {
+    return filtered;
+  }
+  const passFallback = legal.find((item) => item.action.type === ActionType.PassPriority);
+  return passFallback ? [passFallback] : [];
+}
+
 export function createRandomFuzzBot(): BotPolicy {
   return {
     name: 'RandomFuzzBot',
-    chooseAction(state: GameState, playerId: PlayerId, rng: RngState) {
-      const legal = getLegalActions(state, playerId);
+    chooseAction(state: GameState, playerId: PlayerId, rng: RngState, excludedActionKeys?: ReadonlySet<string>) {
+      const legal = filterAllowedActions(getLegalActions(state, playerId), excludedActionKeys);
       if (legal.length === 0) {
         return { action: null, nextRng: rng };
       }
@@ -53,13 +149,42 @@ export function createRandomFuzzBot(): BotPolicy {
 function hasAffordableOrPlayableSpellSoon(state: GameState, playerId: PlayerId): boolean {
   const player = state.players[playerId];
   if (!player) return false;
-  // Tap lands/mana sources only during Main phases when player has non-land spells in hand or commander in command zone
+  // Also allow tapping mana when the player has a hand-activated (Channel) or battlefield non-mana ability needing mana
+  const hasHandManaAbility = player.hand.some((id) => {
+    const obj = state.objects[id];
+    if (!obj) return false;
+    const eff = getActiveCardCharacteristics(obj);
+    return eff.abilities.some(
+      (a) =>
+        a.kind === AbilityKind.Activated &&
+        a.activeZones?.includes(Zone.Hand) &&
+        a.costs.some((c) => c.kind === CostComponentKind.Mana),
+    );
+  });
+  if (hasHandManaAbility) return true;
+
+  const hasBfManaAbility = state.battlefield.some((id) => {
+    const obj = state.objects[id];
+    if (!obj || obj.phasedOut || obj.tapped) return false;
+    const ctrl = obj.computed?.controllerId ?? obj.controllerId;
+    if (ctrl !== playerId) return false;
+    const eff = getActiveCardCharacteristics(obj);
+    return eff.abilities.some(
+      (a) =>
+        a.kind === AbilityKind.Activated &&
+        (a.activeZones === undefined || a.activeZones.includes(Zone.Battlefield)) &&
+        a.costs.some((c) => c.kind === CostComponentKind.Mana),
+    );
+  });
+  if (hasBfManaAbility) return true;
+
+  // Tap lands/mana sources during Main phases when player has non-land spells in hand or commander in command zone
   if (state.step !== TurnStep.Main1 && state.step !== TurnStep.Main2) {
     return false;
   }
   const hasHandSpell = player.hand.some((id) => {
     const obj = state.objects[id];
-    const eff = obj?.computed?.effective ?? obj?.base;
+    const eff = obj ? getActiveCardCharacteristics(obj) : undefined;
     return eff !== undefined && !eff.cardTypes.includes(CardType.Land);
   });
   if (hasHandSpell) return true;
@@ -168,8 +293,8 @@ function scoreHeuristicAction(state: GameState, playerId: PlayerId, item: LegalA
 export function createHeuristicBot(): BotPolicy {
   return {
     name: 'HeuristicBot',
-    chooseAction(state: GameState, playerId: PlayerId, rng: RngState) {
-      const legal = getLegalActions(state, playerId);
+    chooseAction(state: GameState, playerId: PlayerId, rng: RngState, excludedActionKeys?: ReadonlySet<string>) {
+      const legal = filterAllowedActions(getLegalActions(state, playerId), excludedActionKeys);
       if (legal.length === 0) {
         return { action: null, nextRng: rng };
       }

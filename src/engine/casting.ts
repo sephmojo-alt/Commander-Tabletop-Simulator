@@ -7,18 +7,21 @@
 import { calculateTotalCost, payManaCost } from './mana';
 import { allocateEventId, allocateStackItemId, allocateTimestamp } from './rng';
 import { buildStackItemDetails } from './stack';
+import { getActiveCardCharacteristics } from './state';
 import { hasKeyword, validateTargetDivisions, validateTargetSelection } from './targeting';
 import {
   AbilityKind,
   ActionType,
   ActivationTiming,
   CardType,
+  CastRestrictionKind,
   CostComponentKind,
   CounterType,
   EngineErrorCode,
   EventType,
   Keyword,
   StackItemKind,
+  TurnPhase,
   TurnStep,
   Zone,
   type AbilityId,
@@ -72,6 +75,60 @@ function isSorceryWindow(state: GameState, playerId: PlayerId): boolean {
     (state.step === TurnStep.Main1 || state.step === TurnStep.Main2) &&
     state.stack.length === 0
   );
+}
+
+/**
+ * Evaluates active battlefield static cast restrictions (CR 101.2 — "can't" beats "can").
+ * Scans effective characteristics so Layer 6 ability removal and DFC active faces are respected.
+ */
+export function getActiveCastRestrictionError(
+  state: GameState,
+  playerId: PlayerId,
+): EngineError | null {
+  for (const id of state.battlefield) {
+    const perm = state.objects[id];
+    if (!perm || perm.phasedOut) continue;
+    const eff = getActiveCardCharacteristics(perm);
+    const ctrlId = perm.computed?.controllerId ?? perm.controllerId;
+
+    for (const ab of eff.abilities) {
+      if (ab.kind !== AbilityKind.Static || !ab.castRestrictions?.length) continue;
+      for (const restriction of ab.castRestrictions) {
+        switch (restriction.kind) {
+          case CastRestrictionKind.OpponentsCantCastDuringYourTurn:
+            if (playerId !== ctrlId && state.activePlayerId === ctrlId) {
+              return {
+                code: EngineErrorCode.IllegalTiming,
+                message: `${eff.name} prevents opponents from casting spells during ${ctrlId}'s turn`,
+              };
+            }
+            break;
+          case CastRestrictionKind.OpponentsOnlySorcerySpeed:
+            if (playerId !== ctrlId && !isSorceryWindow(state, playerId)) {
+              return {
+                code: EngineErrorCode.IllegalTiming,
+                message: `${eff.name} restricts opponents to casting spells only at sorcery speed`,
+              };
+            }
+            break;
+          case CastRestrictionKind.PlayersCantCastDuringCombat:
+            if (state.phase === TurnPhase.Combat) {
+              return {
+                code: EngineErrorCode.IllegalTiming,
+                message: `${eff.name} prevents players from casting spells during combat`,
+              };
+            }
+            break;
+          case CastRestrictionKind.PlayersCantCastSpells:
+            return {
+              code: EngineErrorCode.IllegalTiming,
+              message: `${eff.name} prevents players from casting spells`,
+            };
+        }
+      }
+    }
+  }
+  return null;
 }
 
 function findSpellAbility(obj: CardObject): SpellAbility | undefined {
@@ -242,6 +299,31 @@ function payNonManaCosts(
       }
 
       case CostComponentKind.Sacrifice: {
+        if (cost.selfOnly) {
+          const explicitId = sacrificeIds[sacCursor];
+          const targetId = explicitId === sourceId ? explicitId : sourceId;
+          if (explicitId === sourceId) {
+            sacCursor += 1;
+          }
+          const sacObj = current.objects[targetId];
+          if (
+            !sacObj ||
+            sacObj.zone !== Zone.Battlefield ||
+            (sacObj.computed?.controllerId ?? sacObj.controllerId) !== playerId
+          ) {
+            return {
+              ok: false,
+              error: {
+                code: EngineErrorCode.InvalidAction,
+                message: `Cannot sacrifice source "${targetId}"`,
+              },
+            };
+          }
+          const moved = moveObjectToZone(current, targetId, Zone.Graveyard, { position: 'TOP' });
+          current = moved.nextState;
+          emitted.push(...moved.events);
+          break;
+        }
         const count = cost.amount ?? 1;
         for (let i = 0; i < count; i += 1) {
           const targetId = sacrificeIds[sacCursor];
@@ -274,6 +356,27 @@ function payNonManaCosts(
       }
 
       case CostComponentKind.Discard: {
+        if (cost.selfOnly) {
+          const explicitId = discardIds[discCursor];
+          const targetId = explicitId === sourceId ? explicitId : sourceId;
+          if (explicitId === sourceId) {
+            discCursor += 1;
+          }
+          const discObj = current.objects[targetId];
+          if (!discObj || discObj.zone !== Zone.Hand || discObj.ownerId !== playerId) {
+            return {
+              ok: false,
+              error: {
+                code: EngineErrorCode.InvalidAction,
+                message: `Cannot discard source "${targetId}" from hand`,
+              },
+            };
+          }
+          const discarded = discardCard(current, playerId, targetId);
+          current = discarded.nextState;
+          emitted.push(...discarded.events);
+          break;
+        }
         const count = cost.amount ?? 1;
         for (let i = 0; i < count; i += 1) {
           const targetId = discardIds[discCursor];
@@ -422,12 +525,18 @@ export function canCastSpell(
     };
   }
 
-  const effective = obj.computed?.effective ?? obj.base;
+  const effective = getActiveCardCharacteristics(obj);
   if (effective.cardTypes.includes(CardType.Land)) {
     return {
       code: EngineErrorCode.InvalidAction,
       message: 'Lands cannot be cast as spells; use PLAY_LAND',
     };
+  }
+
+  // Enforce active static cast restrictions (CR 101.2: "can't" beats "can")
+  const castRestrictionErr = getActiveCastRestrictionError(state, playerId);
+  if (castRestrictionErr) {
+    return castRestrictionErr;
   }
 
   const isInstantSpeed =
@@ -702,7 +811,10 @@ export function canActivateAbility(
     return { code: EngineErrorCode.ObjectNotFound, message: `Source "${sourceId}" not found` };
   }
 
-  const controllerId = source.computed?.controllerId ?? source.controllerId;
+  const controllerId =
+    source.zone === Zone.Hand
+      ? source.ownerId
+      : (source.computed?.controllerId ?? source.controllerId);
   if (controllerId !== playerId) {
     return {
       code: EngineErrorCode.NotYourPriority,
@@ -710,7 +822,7 @@ export function canActivateAbility(
     };
   }
 
-  const effective = source.computed?.effective ?? source.base;
+  const effective = getActiveCardCharacteristics(source);
   const ability = effective.abilities.find(
     (ab): ab is ActivatedAbility => ab.id === abilityId && ab.kind === AbilityKind.Activated,
   );
@@ -779,6 +891,34 @@ export function canActivateAbility(
     }
   }
 
+  const player = state.players[playerId];
+  if (player) {
+    for (const cost of ability.costs) {
+      if (cost.kind === CostComponentKind.PayLife && player.life < (cost.amount ?? 0)) {
+        return {
+          code: EngineErrorCode.InvalidAction,
+          message: 'Insufficient life to pay ability cost',
+        };
+      }
+      if (cost.kind === CostComponentKind.Sacrifice && cost.selfOnly) {
+        if (source.zone !== Zone.Battlefield) {
+          return {
+            code: EngineErrorCode.InvalidZone,
+            message: 'Source must be on the battlefield to sacrifice it',
+          };
+        }
+      }
+      if (cost.kind === CostComponentKind.Discard && cost.selfOnly) {
+        if (source.zone !== Zone.Hand || source.ownerId !== playerId) {
+          return {
+            code: EngineErrorCode.InvalidZone,
+            message: 'Source must be in your hand to discard it',
+          };
+        }
+      }
+    }
+  }
+
   return null;
 }
 
@@ -800,7 +940,7 @@ export function activateAbility(
     });
   }
 
-  const effective = source.computed?.effective ?? source.base;
+  const effective = getActiveCardCharacteristics(source);
   const ability = effective.abilities.find(
     (ab): ab is ActivatedAbility => ab.id === action.abilityId && ab.kind === AbilityKind.Activated,
   );
@@ -932,10 +1072,14 @@ export function activateAbility(
     id: stkAlloc.id,
     kind: StackItemKind.ActivatedAbility,
     sourceId: source.id,
+    sourceName: effective.name,
+    sourceCardDefId: source.cardDefId,
+    activatedFromZone: source.zone,
     abilityId: ability.id,
     controllerId: action.playerId,
     ownerId: source.ownerId,
     name: `${effective.name}: ${ability.text}`,
+    oracleText: ability.text,
     chosenModes,
     xValue,
     targets,
@@ -958,7 +1102,7 @@ export function activateAbility(
     playerId: action.playerId,
     sourceId: source.id,
     stackItemId: stackItem.id,
-    details: { abilityId: ability.id },
+    details: { abilityId: ability.id, fromZone: source.zone, sourceName: effective.name },
   });
   current = actEvt.nextState;
   emitted.push(actEvt.event);
@@ -968,7 +1112,7 @@ export function activateAbility(
     playerId: action.playerId,
     sourceId: source.id,
     stackItemId: stackItem.id,
-    details: buildStackItemDetails(current, stackItem),
+    details: buildStackItemDetails(current, stackItem, source),
   });
   current = pushEvt.nextState;
   emitted.push(pushEvt.event);
