@@ -1844,36 +1844,48 @@ export function evaluateStep(
         }
       }
 
+      // CR 508.1 / 509.1: During pending combat declarations (turn-based actions before priority),
+      // getLegalActions intentionally returns only DeclareAttackers / DeclareBlockers, not spells/abilities.
+      const pendingCombatDeclaration =
+        (state.step === TurnStep.DeclareAttackers &&
+          state.combat !== null &&
+          !state.combat.attackersDeclared) ||
+        (state.step === TurnStep.DeclareBlockers &&
+          state.combat !== null &&
+          state.combat.defendersPendingBlockDeclaration.length > 0);
+
       // 6b. Verify payable battlefield non-mana activated abilities (including on Lands) are surfaced
-      for (const id of state.battlefield) {
-        const perm = state.objects[id];
-        if (!perm || perm.phasedOut) continue;
-        const ctrl = perm.computed?.controllerId ?? perm.controllerId;
-        if (ctrl !== priorityPid) continue;
-        const eff = getEffectiveChars(perm);
-        const clauses = parseCardClauses(perm.cardDefId, eff.oracleText, eff.name);
-        for (const ab of clauses.battlefieldActivatedAbilities) {
-          if (!isParsedActivatedAbilityCurrentlyPayable(state, priorityPid, perm, ab, oracle)) continue;
-          const surfaced = legalActions.some(
-            (le) => le.action.type === ActionType.ActivateAbility && le.action.sourceId === perm.id,
-          );
-          if (!surfaced) {
-            const missKey = `BF::${perm.cardDefId}::${ab.rawLine}`;
-            if (!oracle.reportedMissingAbilities.has(missKey)) {
-              oracle.reportedMissingAbilities.add(missKey);
-              oracle.violations.push({
-                category: 'contract',
-                checkName: 'clause-contract',
-                cardNameOrRule: `${eff.name} (MISSING_ACTIVATED_ABILITY :: COMPILER_GAP)`,
-                oracleClause: ab.rawLine.slice(0, 140),
-                summary: `Payable non-mana activated ability on "${eff.name}" was absent from legal actions`,
-                seed,
-                seq: entry.seq,
-                turn: entry.turn,
-                step: entry.step,
-                expected: `ACTIVATE_ABILITY for "${eff.name}" (${ab.rawLine.slice(0, 80)})`,
-                actual: 'missing from getLegalActions',
-              });
+      if (!pendingCombatDeclaration) {
+        for (const id of state.battlefield) {
+          const perm = state.objects[id];
+          if (!perm || perm.phasedOut) continue;
+          const ctrl = perm.computed?.controllerId ?? perm.controllerId;
+          if (ctrl !== priorityPid) continue;
+          const eff = getEffectiveChars(perm);
+          const clauses = parseCardClauses(perm.cardDefId, eff.oracleText, eff.name);
+          for (const ab of clauses.battlefieldActivatedAbilities) {
+            if (!isParsedActivatedAbilityCurrentlyPayable(state, priorityPid, perm, ab, oracle)) continue;
+            const surfaced = legalActions.some(
+              (le) => le.action.type === ActionType.ActivateAbility && le.action.sourceId === perm.id,
+            );
+            if (!surfaced) {
+              const missKey = `BF::${perm.cardDefId}::${ab.rawLine}`;
+              if (!oracle.reportedMissingAbilities.has(missKey)) {
+                oracle.reportedMissingAbilities.add(missKey);
+                oracle.violations.push({
+                  category: 'contract',
+                  checkName: 'clause-contract',
+                  cardNameOrRule: `${eff.name} (MISSING_ACTIVATED_ABILITY :: COMPILER_GAP)`,
+                  oracleClause: ab.rawLine.slice(0, 140),
+                  summary: `Payable non-mana activated ability on "${eff.name}" was absent from legal actions`,
+                  seed,
+                  seq: entry.seq,
+                  turn: entry.turn,
+                  step: entry.step,
+                  expected: `ACTIVATE_ABILITY for "${eff.name}" (${ab.rawLine.slice(0, 80)})`,
+                  actual: 'missing from getLegalActions',
+                });
+              }
             }
           }
         }
@@ -1881,7 +1893,7 @@ export function evaluateStep(
 
       // 6c. Verify payable hand-activated abilities (Channel / Discard-to-activate) are surfaced
       const priorityPlayer = state.players[priorityPid];
-      if (priorityPlayer && !priorityPlayer.hasLost) {
+      if (!pendingCombatDeclaration && priorityPlayer && !priorityPlayer.hasLost) {
         for (const id of priorityPlayer.hand) {
           const card = state.objects[id];
           if (!card) continue;

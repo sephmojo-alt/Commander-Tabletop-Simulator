@@ -1609,6 +1609,10 @@ function compileEffectBody(
       continue;
     }
     if (/^(?:then\s+)?shuffle(?:\s+your\s+library)?$/i.test(c)) {
+      const prev = effects[effects.length - 1];
+      if (prev?.kind === EffectPrimitiveKind.ShuffleLibrary && prev.recipient.kind === 'CONTROLLER') {
+        continue;
+      }
       effects.push({
         kind: EffectPrimitiveKind.ShuffleLibrary,
         recipient: { kind: 'CONTROLLER' },
@@ -2263,6 +2267,78 @@ function tryCompileStaticOrReplacement(
         text: line,
         continuousEffects,
       };
+    }
+  }
+
+  // CR 613 Layer 6 / Layer 7c: Conditional life-threshold static ability
+  // e.g. "As long as you have 25 or more life, ~ has double strike." (Twinblade Paladin)
+  //      "As long as you have 30 or more life, ~ gets +5/+5 and has flying." (Serra Ascendant)
+  const lifeThresholdMatch = trimmed.match(
+    /^(?:as\s+long\s+as|if)\s+you\s+have\s+(?:at\s+least\s+)?(\d+)(?:\s+or\s+more)?\s+life,\s*(.+)$/i,
+  );
+  if (lifeThresholdMatch && !/until\s+end\s+of\s+turn/i.test(trimmed)) {
+    const minLife = Number.parseInt(lifeThresholdMatch[1]!, 10);
+    const body = lifeThresholdMatch[2]!.trim();
+    const resolveSubjectFilter = (rawSubj: string): ObjectFilter | null => {
+      const s = rawSubj.trim();
+      if (s === '~' || /^it$/i.test(s)) {
+        return { zones: [Zone.Battlefield], onlySource: true, controllerMinLife: minLife };
+      }
+      const parsed = parseObjectFilterPhrase(s);
+      return parsed ? { ...parsed, controllerMinLife: minLife } : null;
+    };
+
+    const ptAndKw = body.match(/^(.+?)\s+gets?\s+([+-]\d+)\/([+-]\d+)(?:\s+and\s+(?:has|have)\s+(.+))?$/i);
+    if (ptAndKw) {
+      const flt = resolveSubjectFilter(ptAndKw[1]!);
+      if (flt) {
+        const powerDelta = Number.parseInt(ptAndKw[2]!, 10);
+        const toughnessDelta = Number.parseInt(ptAndKw[3]!, 10);
+        const kws = ptAndKw[4] ? parseKeywordsFromPhrase(ptAndKw[4]) : [];
+        const continuousEffects: Omit<ContinuousEffect, 'id' | 'sourceId' | 'controllerId' | 'timestamp'>[] = [
+          {
+            layer: Layer.L7c_ModifyPT,
+            duration: EffectDuration.WhileOnBattlefield,
+            filter: flt,
+            operation: { layer: Layer.L7c_ModifyPT, powerDelta, toughnessDelta },
+          },
+        ];
+        if (kws.length > 0) {
+          continuousEffects.push({
+            layer: Layer.L6_Ability,
+            duration: EffectDuration.WhileOnBattlefield,
+            filter: flt,
+            operation: { layer: Layer.L6_Ability, addKeywords: kws },
+          });
+        }
+        return {
+          id: `${idPrefix}_life_threshold_static`,
+          kind: AbilityKind.Static,
+          text: line,
+          continuousEffects,
+        };
+      }
+    }
+
+    const kwOnly = body.match(/^(.+?)\s+(?:has|have)\s+(.+)$/i);
+    if (kwOnly) {
+      const flt = resolveSubjectFilter(kwOnly[1]!);
+      const kws = parseKeywordsFromPhrase(kwOnly[2]!);
+      if (flt && kws.length > 0) {
+        return {
+          id: `${idPrefix}_life_threshold_kw`,
+          kind: AbilityKind.Static,
+          text: line,
+          continuousEffects: [
+            {
+              layer: Layer.L6_Ability,
+              duration: EffectDuration.WhileOnBattlefield,
+              filter: flt,
+              operation: { layer: Layer.L6_Ability, addKeywords: kws },
+            },
+          ],
+        };
+      }
     }
   }
 

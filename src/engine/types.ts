@@ -371,6 +371,8 @@ export interface ObjectFilter {
   readonly minPower?: number;
   readonly maxPower?: number;
   readonly excludeSource?: boolean;
+  readonly onlySource?: boolean;
+  readonly controllerMinLife?: number;
   readonly attachedToSource?: boolean;
   readonly isAttacking?: boolean;
   readonly isBlocking?: boolean;

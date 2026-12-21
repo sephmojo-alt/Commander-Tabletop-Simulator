@@ -147,6 +147,15 @@ export function matchesObjectFilter(
   if (filter.excludeSource === true && sourceId !== undefined && object.id === sourceId) {
     return false;
   }
+  if (filter.onlySource === true && (sourceId === undefined || object.id !== sourceId)) {
+    return false;
+  }
+  if (filter.controllerMinLife !== undefined && contextControllerId !== undefined) {
+    const ctrlPlayer = state.players[contextControllerId];
+    if (!ctrlPlayer || ctrlPlayer.life < filter.controllerMinLife) {
+      return false;
+    }
+  }
   if (filter.attachedToSource === true && sourceId !== undefined) {
     const sourceObj = state.objects[sourceId];
     if (!sourceObj || sourceObj.attachedTo !== object.id) {
