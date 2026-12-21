@@ -70,17 +70,34 @@ function sanitizeManaPoolForFirebase(pool) {
 function sanitizeCardForFirebase(card, rules) {
   if (!card || typeof card !== 'object') return null;
   const img = typeof card.img === 'string' && !card.img.startsWith('data:') ? card.img : '';
-  return {
+  const meta = typeof card.meta === 'string' ? card.meta : '';
+  const isToken = meta === 'Token';
+  const clean = {
     id: String(card.id || ''),
     name: String(card.name || 'Card'),
     img,
-    meta: typeof card.meta === 'string' ? card.meta : '',
+    meta,
     typeLine: typeof card.typeLine === 'string' ? card.typeLine : '',
     row: typeof card.row === 'string' && card.row ? card.row : 'misc',
     isCommander: rules.hasCommander ? Boolean(card.isCommander) : false,
     tapped: Boolean(card.tapped),
     counters: (typeof card.counters === 'number' && Number.isFinite(card.counters)) ? Math.max(0, Math.trunc(card.counters)) : 0
   };
+  if (isToken) {
+    const rawU = Number(card.tokenUntapped);
+    const rawT = Number(card.tokenTapped);
+    const hasCounts = Number.isFinite(rawU) || Number.isFinite(rawT);
+    let tokenUntapped = hasCounts ? Math.max(0, Math.trunc(Number.isFinite(rawU) ? rawU : 0)) : (clean.tapped ? 0 : 1);
+    let tokenTapped = hasCounts ? Math.max(0, Math.trunc(Number.isFinite(rawT) ? rawT : 0)) : (clean.tapped ? 1 : 0);
+    if (tokenUntapped === 0 && tokenTapped === 0) {
+      if (clean.tapped) tokenTapped = 1;
+      else tokenUntapped = 1;
+    }
+    clean.tokenUntapped = tokenUntapped;
+    clean.tokenTapped = tokenTapped;
+    clean.tapped = tokenUntapped === 0 && tokenTapped > 0;
+  }
+  return clean;
 }
 
 export function sanitizeGameStateForFirebase(payload, fallbackFormat = 'EDH4') {

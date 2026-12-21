@@ -534,8 +534,100 @@ body.is-spectator .card {
 .card img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .card.tapped { transform: rotate(90deg); margin: 0 12px; }
 .card.commander-badge { border-color: #f59e0b; box-shadow: 0 0 0 1px #f59e0b; }
-.card-counters { position: absolute; bottom: 3px; right: 3px; }
+.card-counters { position: absolute; bottom: 3px; right: 3px; z-index: 4; }
+.card.is-token .card-counters { top: 3px; bottom: auto; }
 .counter-chip { background: #020617; color: #fde047; border: 1px solid #eab308; border-radius: 999px; font-size: 10px; font-weight: 800; padding: 1px 5px; }
+
+/* Token Stack Counter HUD (Untapped & Tapped Counts + Up/Down Controls) */
+.token-stack-hud {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 5px;
+  background: rgba(2, 6, 23, 0.88);
+  border: 1px solid rgba(71, 85, 105, 0.85);
+  backdrop-filter: blur(2px);
+}
+.card.is-token.tapped .token-stack-hud {
+  left: 56%;
+  right: auto;
+  top: 50%;
+  bottom: auto;
+  width: 128%;
+  transform: translate(-50%, -50%) rotate(-90deg);
+}
+.token-count-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1px;
+  border-radius: 4px;
+  padding: 1px;
+  background: rgba(15, 23, 42, 0.9);
+}
+.token-count-row.is-untapped {
+  border: 1px solid rgba(56, 189, 248, 0.58);
+}
+.token-count-row.is-tapped {
+  border: 1px solid rgba(245, 158, 11, 0.62);
+}
+.token-step-btn {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border-radius: 3px;
+  border: 1px solid rgba(71, 85, 105, 0.85);
+  background: #1e293b;
+  color: #f8fafc;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.token-step-btn:hover {
+  background: var(--primary);
+  border-color: #60a5fa;
+  color: #fff;
+}
+.token-state-val {
+  flex: 1;
+  min-width: 0;
+  height: 15px;
+  padding: 0 2px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  color: #f8fafc;
+}
+.token-state-val:hover {
+  background: rgba(148, 163, 184, 0.22);
+}
+.token-count-row.is-untapped .token-state-ico { color: #7dd3fc; font-size: 9px; }
+.token-count-row.is-tapped .token-state-ico { color: #fcd34d; font-size: 10px; }
+.card.read-only-card .token-step-btn,
+body.is-spectator .token-step-btn {
+  display: none !important;
+}
+.card.read-only-card .token-state-val,
+body.is-spectator .token-state-val {
+  pointer-events: none;
+}
 
 /* ==========================================================================
    6. Hand Drawer & Floating Mana Pool
@@ -753,6 +845,8 @@ body.is-spectator .card {
 .ctx-title { display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 700; color: var(--muted); padding: 4px 6px; border-bottom: 1px solid var(--border); margin-bottom: 4px; gap: 8px; }
 .ctx-item { padding: 6px 8px; font-size: 12px; border-radius: 6px; cursor: pointer; }
 .ctx-item:hover { background: var(--panel-alt); }
+.ctx-item.is-danger { color: #fca5a5; font-weight: 700; }
+.ctx-item.is-danger:hover { background: rgba(220, 38, 38, 0.24); color: #fee2e2; }
 .ctx-sep { height: 1px; background: var(--border); margin: 4px 0; }
 
 /* Library Search Context Menu (v28) */
@@ -1447,6 +1541,27 @@ body.is-spectator .card {
     width: 48px;
     height: 67px;
   }
+  .table-stage.is-landscape .bf-lane .token-stack-hud {
+    padding: 1px;
+    gap: 1px;
+    left: 1px;
+    right: 1px;
+    bottom: 1px;
+  }
+  .table-stage.is-landscape .bf-lane .token-step-btn {
+    width: 12px;
+    height: 12px;
+    font-size: 7.5px;
+  }
+  .table-stage.is-landscape .bf-lane .token-state-val {
+    height: 12px;
+    font-size: 8.5px;
+    gap: 1px;
+    padding: 0;
+  }
+  .table-stage.is-landscape .bf-lane .token-state-ico {
+    font-size: 7.5px;
+  }
   .hand-cards { min-height: 74px; }
   .hand-cards .card { width: 54px; height: 76px; }
   .floating-mana-panel { width: 260px; padding: 4px 6px; gap: 4px; }
@@ -1686,6 +1801,20 @@ body.device-desktop .card.tapped {
 body.device-desktop .counter-chip {
   font-size: calc(9.5px * var(--ui-scale));
   padding: calc(1px * var(--ui-scale)) calc(5px * var(--ui-scale));
+}
+body.device-desktop .token-stack-hud {
+  padding: calc(2.5px * var(--ui-scale));
+  gap: calc(2.5px * var(--ui-scale));
+  border-radius: calc(6px * var(--ui-scale));
+}
+body.device-desktop .token-step-btn {
+  width: calc(17px * var(--ui-scale));
+  height: calc(17px * var(--ui-scale));
+  font-size: calc(9.5px * var(--ui-scale));
+}
+body.device-desktop .token-state-val {
+  height: calc(17px * var(--ui-scale));
+  font-size: calc(10.5px * var(--ui-scale));
 }
 body.device-desktop .card-preview {
   width: var(--desktop-preview-w, 280px);

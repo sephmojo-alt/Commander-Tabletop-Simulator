@@ -2,7 +2,7 @@ import {
   createFirebaseRoomBridge,
   CARD_ZONES,
   MANA_TYPES
-} from './firebase-bridge.js?v=42';
+} from './firebase-bridge.js?v=43';
 
 // ============================================================================
 // 1. Firebase Bridge Binding & Core Format / App State
@@ -3158,7 +3158,14 @@ function untapAll(seatIdx) {
   if (!assertSeatControl(seatIdx)) return;
   const s = gameState.seats[seatIdx];
   if (!s) return;
-  s.battlefield.forEach(c => c.tapped = false);
+  s.battlefield.forEach(c => {
+    if (isTokenCard(c)) {
+      const { total } = getTokenCounts(c);
+      applyTokenCounts(c, total, 0);
+    } else {
+      c.tapped = false;
+    }
+  });
   renderAll();
   broadcastState();
 }
@@ -3289,7 +3296,12 @@ function moveCard(seatIdx, fromZone, cardId, toZone, targetRow, syncMeta = null)
       card.row = classifyBoardRow(card.typeLine, card.name, card.meta);
     }
   } else {
-    card.tapped = false;
+    if (isTokenCard(card)) {
+      const { total } = getTokenCounts(card);
+      applyTokenCounts(card, total, 0);
+    } else {
+      card.tapped = false;
+    }
     card.counters = 0;
   }
 
@@ -3339,7 +3351,12 @@ function tutorCardFromLibrary(seatIdx, cardId, toZone, targetRow = null, shuffle
   if (toZone === 'battlefield') {
     card.row = targetRow || card.row || classifyBoardRow(card.typeLine, card.name, card.meta);
   } else {
-    card.tapped = false;
+    if (isTokenCard(card)) {
+      const { total } = getTokenCounts(card);
+      applyTokenCounts(card, total, 0);
+    } else {
+      card.tapped = false;
+    }
     card.counters = 0;
   }
 
@@ -3386,15 +3403,111 @@ function setCardBoardRow(seatIdx, cardId, newRow) {
   }
 }
 
+function isTokenCard(card) {
+  return Boolean(card && card.meta === 'Token');
+}
+
+function getTokenCounts(card) {
+  if (!card) return { untapped: 1, tapped: 0, total: 1 };
+  const rawU = Number(card.tokenUntapped);
+  const rawT = Number(card.tokenTapped);
+  const hasCounts = Number.isFinite(rawU) || Number.isFinite(rawT);
+  let untapped = hasCounts ? Math.max(0, Math.trunc(Number.isFinite(rawU) ? rawU : 0)) : (card.tapped ? 0 : 1);
+  let tapped = hasCounts ? Math.max(0, Math.trunc(Number.isFinite(rawT) ? rawT : 0)) : (card.tapped ? 1 : 0);
+  if (untapped === 0 && tapped === 0) {
+    if (card.tapped) tapped = 1;
+    else untapped = 1;
+  }
+  return { untapped, tapped, total: untapped + tapped };
+}
+
+function applyTokenCounts(card, untapped, tapped) {
+  if (!card) return;
+  card.tokenUntapped = Math.max(0, Math.trunc(untapped));
+  card.tokenTapped = Math.max(0, Math.trunc(tapped));
+  card.tapped = card.tokenUntapped === 0 && card.tokenTapped > 0;
+}
+
+function removeTokenCard(seatIdx, zone, cardId) {
+  if (!assertSeatControl(seatIdx)) return;
+  hidePreview();
+  const seat = gameState.seats[seatIdx];
+  if (!seat || !Array.isArray(seat[zone])) return;
+  const idx = seat[zone].findIndex(c => c.id === cardId);
+  if (idx === -1) return;
+  const [card] = seat[zone].splice(idx, 1);
+  const { total } = isTokenCard(card) ? getTokenCounts(card) : { total: 1 };
+  const qtyPrefix = total > 1 ? `${total}x ` : '';
+  renderAll();
+  refreshZoneModalIfOpen();
+  broadcastState({ source: 'token-action', action: 'removeToken', zone, seatIdx });
+  recordTableAction(`removed ${qtyPrefix}${card.name} token${total > 1 ? 's' : ''}`, 'play');
+  showToast(`Removed ${total > 1 ? total + '× ' : ''}${card.name} token${total > 1 ? 's' : ''}.`);
+}
+
+function adjustTokenCount(seatIdx, cardId, which, delta) {
+  if (!assertSeatControl(seatIdx)) return;
+  hidePreview();
+  const seat = gameState.seats[seatIdx];
+  if (!seat || !Array.isArray(seat.battlefield)) return;
+  const card = seat.battlefield.find(x => x.id === cardId);
+  if (!card || !isTokenCard(card)) return;
+  let { untapped, tapped } = getTokenCounts(card);
+  if (which === 'untapped') untapped = Math.max(0, untapped + delta);
+  else if (which === 'tapped') tapped = Math.max(0, tapped + delta);
+  if (untapped + tapped <= 0) {
+    removeTokenCard(seatIdx, 'battlefield', cardId);
+    return;
+  }
+  applyTokenCounts(card, untapped, tapped);
+  renderAll();
+  broadcastState({ source: 'token-counter', action: 'adjustTokenCount', zone: 'battlefield', seatIdx });
+}
+
+function transferTokenTapState(seatIdx, cardId, mode) {
+  if (!assertSeatControl(seatIdx)) return;
+  hidePreview();
+  const seat = gameState.seats[seatIdx];
+  if (!seat || !Array.isArray(seat.battlefield)) return;
+  const card = seat.battlefield.find(x => x.id === cardId);
+  if (!card || !isTokenCard(card)) return;
+  let { untapped, tapped } = getTokenCounts(card);
+  if (mode === 'tap') {
+    if (untapped <= 0) return;
+    untapped -= 1;
+    tapped += 1;
+  } else if (mode === 'untap') {
+    if (tapped <= 0) return;
+    tapped -= 1;
+    untapped += 1;
+  } else if (mode === 'tapAll') {
+    if (untapped <= 0) return;
+    tapped += untapped;
+    untapped = 0;
+  } else if (mode === 'untapAll') {
+    if (tapped <= 0) return;
+    untapped += tapped;
+    tapped = 0;
+  }
+  applyTokenCounts(card, untapped, tapped);
+  renderAll();
+  broadcastState({ source: 'token-counter', action: mode, zone: 'battlefield', seatIdx });
+}
+
 function toggleTap(seatIdx, cardId) {
   if (!assertSeatControl(seatIdx)) return;
   hidePreview();
   const c = gameState.seats[seatIdx].battlefield.find(x => x.id === cardId);
-  if (c) {
+  if (!c) return;
+  if (isTokenCard(c)) {
+    const { untapped, tapped } = getTokenCounts(c);
+    if (untapped > 0) applyTokenCounts(c, untapped - 1, tapped + 1);
+    else if (tapped > 0) applyTokenCounts(c, tapped, 0);
+  } else {
     c.tapped = !c.tapped;
-    renderAll();
-    broadcastState();
   }
+  renderAll();
+  broadcastState();
 }
 
 function adjustCounters(seatIdx, cardId, delta) {
@@ -3537,29 +3650,26 @@ function submitTokenCreation(explicitName = null, explicitQty = null) {
     return;
   }
   const rawQty = explicitQty !== null ? explicitQty : (qtyInput ? parseInt(qtyInput.value, 10) : 1);
-  const qty = Math.max(1, Math.min(20, Number.isFinite(rawQty) ? rawQty : 1));
+  const qty = Math.max(1, Math.min(99, Number.isFinite(rawQty) ? rawQty : 1));
   const isArtifact = /\b(treasure|clue|food|blood|map|powerstone|thopter|servo|construct|golem|myr)\b/i.test(name);
   const isCreature = /\d+\/\d+/.test(name) || /\b(token|saproling|goblin|elf|zombie|soldier|spirit|angel|dragon|beast|bird|human|knight|wizard|thopter|servo|construct|golem|myr)\b/i.test(name);
   const cached = cardMetaCache['token:' + name.toLowerCase()];
   const row = (cached && cached.row) || (isCreature ? 'creatures' : (isArtifact ? 'misc' : 'creatures'));
   const typeLine = (cached && cached.typeLine) || (isCreature ? 'Token Creature' : 'Token Artifact');
   const img = (cached && cached.img) || generateProxyCardDataUrl(name, isCreature ? 'Creature Token' : 'Artifact Token');
-  const createdIds = [];
-  for (let i = 0; i < qty; i++) {
-    const tokenId = uid();
-    createdIds.push(tokenId);
-    gameState.seats[seatIdx].battlefield.push({
-      id: tokenId, name, img, meta: 'Token', typeLine,
-      row, isCommander: false, tapped: false, counters: 0
-    });
-  }
+  const tokenId = uid();
+  gameState.seats[seatIdx].battlefield.push({
+    id: tokenId, name, img, meta: 'Token', typeLine,
+    row, isCommander: false, tapped: false, counters: 0,
+    tokenUntapped: qty, tokenTapped: 0
+  });
   closeModal('tokenModal');
   renderAll();
   broadcastState({ source: 'token-modal', action: 'createToken', zone: 'battlefield', seatIdx });
   recordTableAction(`created ${qty > 1 ? qty + 'x ' : ''}${name} token${qty > 1 ? 's' : ''}`, 'play');
   showToast(`Created ${qty > 1 ? qty + '× ' : ''}${name} token${qty > 1 ? 's' : ''}.`);
   if (!cached || !cached.img) {
-    resolveAndApplyTokenArt(seatIdx, createdIds, name);
+    resolveAndApplyTokenArt(seatIdx, [tokenId], name);
   }
 }
 
@@ -3936,7 +4046,7 @@ function openZonePileMenu(x, y, seatIdx, zone) {
       return;
     }
     const row = document.createElement('div');
-    row.className = 'ctx-item';
+    row.className = 'ctx-item' + (it.danger ? ' is-danger' : '');
     row.textContent = it.label;
     row.addEventListener('click', () => { menu.style.display = 'none'; it.fn(); });
     menu.appendChild(row);
@@ -4014,6 +4124,7 @@ function initTouchDrag(card, seatIdx, zone, cardEl) {
 
   cardEl.addEventListener('touchstart', (e) => {
     if (e.touches.length !== 1) return;
+    if (e.target && e.target.closest && e.target.closest('.token-stack-hud')) return;
     hidePreview();
     const t = e.touches[0];
     touchDrag.active = true;
@@ -4535,17 +4646,62 @@ function createCardEl(card, seatIdx, zone, enableTouchDrag, options = {}) {
   const hasCtrl = canControlSeat(seatIdx);
   const inZoneModal = Boolean(options && options.inZoneModal);
   const onOpenContextMenu = (options && typeof options.onOpenContextMenu === 'function') ? options.onOpenContextMenu : null;
+  const showTokenHud = zone === 'battlefield' && !inZoneModal && isTokenCard(card);
+  const tokenCounts = showTokenHud ? getTokenCounts(card) : null;
+  const isAllTapped = showTokenHud ? (tokenCounts.untapped === 0 && tokenCounts.tapped > 0) : Boolean(card.tapped);
   const div = document.createElement('div');
   div.className = 'card'
-    + (card.tapped ? ' tapped' : '')
+    + (isAllTapped ? ' tapped' : '')
+    + (showTokenHud ? ' is-token' : '')
     + (card.isCommander ? ' commander-badge' : '')
     + (!hasCtrl ? ' read-only-card' : '');
   div.draggable = hasCtrl && !inZoneModal;
-  div.innerHTML = `<img src="${card.img}" alt="${card.name}" />` +
-    (card.counters > 0 ? `<div class="card-counters"><span class="counter-chip">+${card.counters}</span></div>` : '');
+  const tokenHudHtml = showTokenHud
+    ? `<div class="token-stack-hud" role="group" aria-label="Token untapped and tapped counters">`
+      + `<div class="token-count-row is-untapped">`
+      + `<button type="button" class="token-step-btn" data-token-act="dec-untapped" aria-label="Remove 1 untapped token" title="Remove 1 untapped token">&#9662;</button>`
+      + `<button type="button" class="token-state-val" data-token-act="tap-one" aria-label="Untapped: ${tokenCounts.untapped}" title="Untapped (${tokenCounts.untapped}) — click to tap 1"><span class="token-state-ico">U</span><span class="token-state-num">${tokenCounts.untapped}</span></button>`
+      + `<button type="button" class="token-step-btn" data-token-act="inc-untapped" aria-label="Add 1 untapped token" title="Add 1 untapped token">&#9652;</button>`
+      + `</div>`
+      + `<div class="token-count-row is-tapped">`
+      + `<button type="button" class="token-step-btn" data-token-act="dec-tapped" aria-label="Remove 1 tapped token" title="Remove 1 tapped token">&#9662;</button>`
+      + `<button type="button" class="token-state-val" data-token-act="untap-one" aria-label="Tapped: ${tokenCounts.tapped}" title="Tapped (${tokenCounts.tapped}) — click to untap 1"><span class="token-state-ico">&#8635;</span><span class="token-state-num">${tokenCounts.tapped}</span></button>`
+      + `<button type="button" class="token-step-btn" data-token-act="inc-tapped" aria-label="Add 1 tapped token" title="Add 1 tapped token">&#9652;</button>`
+      + `</div>`
+      + `</div>`
+    : '';
+  div.innerHTML = `<img src="${card.img}" alt="${escapeHtmlStr(card.name)}" />`
+    + (card.counters > 0 ? `<div class="card-counters"><span class="counter-chip">+${card.counters}</span></div>` : '')
+    + tokenHudHtml;
+
+  if (showTokenHud) {
+    const hud = div.querySelector('.token-stack-hud');
+    if (hud) {
+      ['pointerdown', 'mousedown', 'touchstart'].forEach(evtName => {
+        hud.addEventListener(evtName, (e) => e.stopPropagation(), { passive: true });
+      });
+      hud.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!hasCtrl || isSpectatorMode()) return;
+        const btn = e.target && e.target.closest ? e.target.closest('button[data-token-act]') : null;
+        if (!btn) return;
+        const act = btn.getAttribute('data-token-act');
+        if (act === 'inc-untapped') adjustTokenCount(seatIdx, card.id, 'untapped', 1);
+        else if (act === 'dec-untapped') adjustTokenCount(seatIdx, card.id, 'untapped', -1);
+        else if (act === 'inc-tapped') adjustTokenCount(seatIdx, card.id, 'tapped', 1);
+        else if (act === 'dec-tapped') adjustTokenCount(seatIdx, card.id, 'tapped', -1);
+        else if (act === 'tap-one') transferTokenTapState(seatIdx, card.id, 'tap');
+        else if (act === 'untap-one') transferTokenTapState(seatIdx, card.id, 'untap');
+      });
+    }
+  }
 
   if (hasCtrl && !inZoneModal) {
-    div.addEventListener('dragstart', () => {
+    div.addEventListener('dragstart', (e) => {
+      if (e.target && e.target.closest && e.target.closest('.token-stack-hud')) {
+        e.preventDefault();
+        return;
+      }
       hidePreview();
       draggedCardInfo = { seatIdx, zone, cardId: card.id };
     });
@@ -4908,6 +5064,14 @@ function openLibrarySearchCardMenu(x, y, seatIdx, zone, card, opts = {}) {
         fn: () => moveCard(seatIdx, zone, card.id, 'graveyard', null, ctxMeta('toGraveyard', 'graveyard'))
       });
     }
+    if (isTokenCard(card)) {
+      items.push({
+        label: 'Remove Token',
+        meta: 'Delete',
+        variant: 'danger',
+        fn: () => removeTokenCard(seatIdx, zone, card.id)
+      });
+    }
     if (zone !== 'exile') {
       items.push({
         label: 'Move to Exile',
@@ -5151,7 +5315,26 @@ function openContextMenu(x, y, seatIdx, zone, card) {
   } else {
     items.push({ sep: true });
     if (zone === 'battlefield') {
-      items.push({ label: card.tapped ? 'Untap' : 'Tap', fn: () => toggleTap(seatIdx, card.id) });
+      if (isTokenCard(card)) {
+        const { untapped, tapped, total } = getTokenCounts(card);
+        if (untapped > 0) {
+          items.push({ label: `↻ Tap 1 Token (${untapped} untapped)`, fn: () => transferTokenTapState(seatIdx, card.id, 'tap') });
+          if (untapped > 1) items.push({ label: `↻ Tap All Untapped (${untapped})`, fn: () => transferTokenTapState(seatIdx, card.id, 'tapAll') });
+        }
+        if (tapped > 0) {
+          items.push({ label: `↺ Untap 1 Token (${tapped} tapped)`, fn: () => transferTokenTapState(seatIdx, card.id, 'untap') });
+          if (tapped > 1) items.push({ label: `↺ Untap All Tapped (${tapped})`, fn: () => transferTokenTapState(seatIdx, card.id, 'untapAll') });
+        }
+        items.push({ sep: true });
+        items.push({ label: '▲ +1 Untapped Token', fn: () => adjustTokenCount(seatIdx, card.id, 'untapped', 1) });
+        if (untapped > 0) items.push({ label: '▼ -1 Untapped Token', fn: () => adjustTokenCount(seatIdx, card.id, 'untapped', -1) });
+        items.push({ label: '▲ +1 Tapped Token', fn: () => adjustTokenCount(seatIdx, card.id, 'tapped', 1) });
+        if (tapped > 0) items.push({ label: '▼ -1 Tapped Token', fn: () => adjustTokenCount(seatIdx, card.id, 'tapped', -1) });
+        items.push({ label: `🗑️ Remove Token${total > 1 ? ` Stack (${total})` : ''}`, danger: true, fn: () => removeTokenCard(seatIdx, zone, card.id) });
+        items.push({ sep: true });
+      } else {
+        items.push({ label: card.tapped ? 'Untap' : 'Tap', fn: () => toggleTap(seatIdx, card.id) });
+      }
       items.push({ label: '+1 Counter', fn: () => adjustCounters(seatIdx, card.id, 1) });
       items.push({ label: '-1 Counter', fn: () => adjustCounters(seatIdx, card.id, -1) });
       items.push({ sep: true });
@@ -5160,6 +5343,10 @@ function openContextMenu(x, y, seatIdx, zone, card) {
       items.push({ label: 'Move to Bottom (Lands)', fn: () => setCardBoardRow(seatIdx, card.id, 'lands') });
       items.push({ sep: true });
     } else {
+      if (isTokenCard(card)) {
+        items.push({ label: '🗑️ Remove Token', danger: true, fn: () => removeTokenCard(seatIdx, zone, card.id) });
+        items.push({ sep: true });
+      }
       items.push({ label: '⚔️ Put on Stack', fn: () => placeOnStack(seatIdx, zone, card.id) });
       items.push({ label: 'Play Direct to Battlefield (Auto)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield') });
       items.push({ label: 'Play Direct to Front (Creatures)', fn: () => moveCard(seatIdx, zone, card.id, 'battlefield', 'creatures') });
@@ -5207,7 +5394,7 @@ function openContextMenu(x, y, seatIdx, zone, card) {
       return;
     }
     const row = document.createElement('div');
-    row.className = 'ctx-item';
+    row.className = 'ctx-item' + (it.danger ? ' is-danger' : '');
     row.textContent = it.label;
     row.addEventListener('click', () => { menu.style.display = 'none'; it.fn(); });
     menu.appendChild(row);
@@ -5533,6 +5720,11 @@ function renderZoneModalList() {
     }
     if (fmt.hasCommander && c.isCommander && zone !== 'commandZone') {
       actions.appendChild(mkBtn('Cmd', () => moveCard(seatIdx, zone, c.id, 'commandZone', null, quickMeta('toCommandZone', 'commandZone'))));
+    }
+    if (isTokenCard(c)) {
+      const remBtn = mkBtn('Remove', () => removeTokenCard(seatIdx, zone, c.id));
+      remBtn.className = 'danger';
+      actions.appendChild(remBtn);
     }
     actions.appendChild(mkBtn('Zoom', () => openCardZoom(c.img)));
 
