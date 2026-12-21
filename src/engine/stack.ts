@@ -987,8 +987,9 @@ export function executeEffectPrimitive(
     case EffectPrimitiveKind.Amass: {
       const armySubtype = effect.armySubtype || 'Orc';
       const count = Math.max(0, effect.count);
-      const existingArmyId = Object.keys(current.objects).find((id) => {
-        const obj = current.objects[id];
+      const objectsMap = current.objects ?? {};
+      const existingArmyId = Object.keys(objectsMap).find((id) => {
+        const obj = objectsMap[id];
         if (!obj || obj.zone !== Zone.Battlefield || obj.controllerId !== context.controllerId) return false;
         const subtypes = (obj as { subtypes?: readonly string[] }).subtypes ?? [];
         return subtypes.includes('Army');
@@ -1015,7 +1016,7 @@ export function executeEffectPrimitive(
           current = {
             ...current,
             objects: {
-              ...current.objects,
+              ...objectsMap,
               [tokenId]: {
                 id: tokenId,
                 name: armySubtype + ' Army',
@@ -1035,14 +1036,14 @@ export function executeEffectPrimitive(
         }
       }
       if (armyId && count > 0) {
-        const armyObj = current.objects[armyId];
+        const armyObj = (current.objects ?? {})[armyId];
         if (armyObj) {
           const ctrRepl = resolveCounterPlacementReplacement(current, armyObj, '+1/+1', count);
           const prev = ((armyObj as { counters?: Record<string, number> }).counters?.['+1/+1']) ?? 0;
           current = {
             ...current,
             objects: {
-              ...current.objects,
+              ...objectsMap,
               [armyId]: {
                 ...armyObj,
                 counters: { ...((armyObj as { counters?: Record<string, number> }).counters ?? {}), '+1/+1': prev + ctrRepl.amount },

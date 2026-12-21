@@ -804,6 +804,7 @@ function splitEffectClauses(body: string): readonly string[] {
   return out;
 }
 
+
 function compileEffectBody(
   rawBody: string,
   sourceName: string,
@@ -814,7 +815,7 @@ function compileEffectBody(
   const targetSpecs: TargetSpec[] = [];
   const unparsedSubclauses: string[] = [];
   const tryCompileAmassClause = (clause: string): boolean => {
-    const m = clause.match(/^(?:amass\s+(?:(orcs?|zombies?|armies|[a-z]+)\s+)?(\d+)|amass\s+(\d+)\s+(?:(orcs?|zombies?|armies|[a-z]+)))\b/i);
+    const m = clause.match(/^(?:amass(?:es)?\s+(?:(orcs?|zombies?|armies|[a-z]+)\s+)?(\d+)|amass(?:es)?\s+(\d+)\s+(?:(orcs?|zombies?|armies|[a-z]+)))\b/i);
     if (!m) return false;
     const count = Number(m[2] ?? m[3] ?? 1);
     const rawSub = (m[1] ?? m[4] ?? 'orc').toLowerCase();
@@ -1839,6 +1840,9 @@ function parseTriggerHeader(header: string): TriggerEventCondition | null {
   }
   if (/^whenever\s+you\s+gain\s+life$/.test(lower)) {
     return { eventType: EventType.LifeChanged, controllerRelation: 'SELF' };
+  }
+  if (/^whenever\s+an\s+opponent\s+draws?\s+(?:a\s+card|one\s+or\s+more\s+cards?)/i.test(lower)) {
+    return { eventType: EventType.CardDrawn, controllerRelation: 'OPPONENT' };
   }
   if (/^whenever\s+you\s+draw\s+a\s+card$/.test(lower)) {
     return { eventType: EventType.CardDrawn, controllerRelation: 'SELF' };
