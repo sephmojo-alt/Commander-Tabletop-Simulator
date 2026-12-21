@@ -11,7 +11,7 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>Commander Tabletop Simulator</title>
-  <link rel="stylesheet" href="./tabletop.css?v=43" />
+  <link rel="stylesheet" href="./tabletop.css?v=44" />
 </head>
 <body>
   <div id="diagBanner" style="display:none; position:fixed; bottom:0; left:0; right:0; background:#7f1d1d; color:#fecaca; padding:8px 12px; font-size:12px; z-index:99999; text-align:center;"></div>
@@ -53,7 +53,7 @@
         <div class="lobby-header-actions">
           <span id="deviceProfileBadge" class="badge" style="display:none;">Desktop</span>
           <button type="button" id="btnLobbyFullscreen" class="pill" title="Toggle Fullscreen Mode">&#x26F6; Fullscreen</button>
-          <span class="badge live">v43</span>
+          <span class="badge live">v44</span>
         </div>
       </div>
 
@@ -101,19 +101,6 @@
               <strong>Solo Fishbowl</strong>
               <p class="mode-desc">Goldfish a single deck with full zone access and quick mulligans.</p>
               <button type="button" id="btnLaunchFishbowl" style="width:100%;">Launch Fishbowl</button>
-            </div>
-            <div class="mode-box">
-              <strong>Local Device Pod</strong>
-              <p id="localModeDesc" class="mode-desc">Pass-and-play or solo multi-deck testing on one device with full access to all 4 seats.</p>
-              <div class="mode-local-row">
-                <select id="seatSelect" style="width:92px;">
-                  <option value="0">Seat 1</option>
-                  <option value="1">Seat 2</option>
-                  <option value="2">Seat 3</option>
-                  <option value="3">Seat 4</option>
-                </select>
-                <button type="button" id="btnLaunchLocal" style="flex:1;">Launch Local 4-Seat Pod</button>
-              </div>
             </div>
           </div>
         </div>
@@ -164,7 +151,7 @@
   <div id="app" class="app-shell" style="display:none;">
     <header class="topbar">
       <div class="topbar-group">
-        <span id="roomBadge" class="badge" title="Tap to copy invite code">LOCAL POD</span>
+        <span id="roomBadge" class="badge" title="Tap to copy invite code">FISH BOWL</span>
         <span id="formatBadge" class="badge">EDH 4-Pod (40)</span>
         <span id="mySeatBadge" class="badge" style="display:none;">You: S1</span>
         <span id="turnCounterBadge" class="badge live">Turn 1</span>
@@ -546,6 +533,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=43"></script>
+  <script type="module" src="./app.js?v=44"></script>
 </body>
 </html>

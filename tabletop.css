@@ -149,9 +149,8 @@ body.is-spectator .card {
 .lobby-section { margin-top: 0; }
 .lobby-section input#playerNameInput { width: 100%; }
 .lobby-room-row { display: flex; gap: 8px; flex-wrap: wrap; }
-.lobby-modes-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.lobby-modes-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .mode-desc { font-size: 11px; color: var(--muted); margin: 4px 0 10px; line-height: 1.4; }
-.mode-local-row { display: flex; gap: 6px; }
 .field-label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
 .fmt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 .fmt-card {
@@ -1649,7 +1648,7 @@ body.device-desktop .lobby-multiplayer-box {
   padding: calc(15px * var(--ui-scale));
 }
 body.device-desktop .lobby-modes-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: calc(12px * var(--ui-scale));
   flex: 1;
 }

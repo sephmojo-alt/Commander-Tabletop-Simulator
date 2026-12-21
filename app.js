@@ -2,7 +2,7 @@ import {
   createFirebaseRoomBridge,
   CARD_ZONES,
   MANA_TYPES
-} from './firebase-bridge.js?v=43';
+} from './firebase-bridge.js?v=44';
 
 // ============================================================================
 // 1. Firebase Bridge Binding & Core Format / App State
@@ -121,7 +121,7 @@ let activeSeat = 0;
 let focusedSeat = null;
 let turnSeat = 0;
 let turnCount = 1;
-let roomMode = 'LOCAL'; // 'FISHBOWL' | 'LOCAL' | 'ONLINE' | 'SYNC'
+let roomMode = 'FISHBOWL'; // 'FISHBOWL' | 'ONLINE' | 'SYNC'
 let isRoomHost = false;
 let roomCode = '';
 let peer = null;
@@ -233,29 +233,10 @@ let gameState = {
 function selectFormat(fmtKey) {
   if (!FORMAT_CONFIGS[fmtKey]) return;
   selectedFormat = fmtKey;
-  const fmt = getFmt();
 
   document.querySelectorAll('.fmt-card').forEach(card => {
     card.classList.toggle('selected', card.getAttribute('data-format') === fmtKey);
   });
-
-  const seatSel = document.getElementById('seatSelect');
-  Array.from(seatSel.options).forEach((opt, i) => {
-    opt.disabled = i >= fmt.maxSeats;
-  });
-  if (parseInt(seatSel.value, 10) >= fmt.maxSeats) {
-    seatSel.value = '0';
-  }
-
-  const localDesc = document.getElementById('localModeDesc');
-  const localBtn = document.getElementById('btnLaunchLocal');
-  if (fmt.maxSeats === 2) {
-    localDesc.textContent = `Control both ${fmt.label} seats (${fmt.startingLife} starting life) on one device.`;
-    localBtn.textContent = `Launch Local 1v1 (${fmt.label})`;
-  } else {
-    localDesc.textContent = 'Pass-and-play or solo multi-deck testing on one device with full access to all 4 seats.';
-    localBtn.textContent = 'Launch Local 4-Seat Pod';
-  }
 }
 
 function showToast(msg) {
@@ -335,7 +316,7 @@ function isSessionParticipant(playerId) {
 
 function getCurrentActivityScopeKey() {
   if (isInActiveMultiplayerSession()) return String(roomCode);
-  return `LOCAL:${roomMode || 'LOCAL'}`;
+  return `LOCAL:${roomMode || 'FISHBOWL'}`;
 }
 
 function shouldShowActivityBar() {
@@ -1564,32 +1545,6 @@ function launchFishbowl() {
   openImportModal();
 }
 
-function launchLocalPod() {
-  if (!isFinePointer()) requestAppFullscreen(true);
-  const fmt = getFmt();
-  const nameEl = document.getElementById('playerNameInput');
-  const seatEl = document.getElementById('seatSelect');
-  const customName = nameEl ? nameEl.value.trim() : '';
-  mySeat = Math.min(fmt.maxSeats - 1, seatEl ? (parseInt(seatEl.value, 10) || 0) : 0);
-  activeSeat = mySeat;
-  focusedSeat = null;
-  turnSeat = 0;
-  turnCount = 1;
-  gameState.format = selectedFormat;
-  gameState.seats = [0, 1, 2, 3].map(i => createDefaultSeat(i, i === mySeat && customName ? customName : `Seat ${i + 1}`));
-  roomMode = 'LOCAL';
-  roomCode = '';
-  activityEvents = [];
-  activityStatusMap = {};
-  activityBarForceVisible = null;
-  const badge = document.getElementById('roomBadge');
-  badge.textContent = fmt.maxSeats === 2 ? 'LOCAL 1v1' : 'LOCAL POD';
-  badge.className = 'badge';
-  applyModeChrome();
-  showTableScreen();
-  renderAll();
-}
-
 function showNetBanner(msg) {
   const b = document.getElementById('netBanner');
   b.style.display = 'block';
@@ -1662,7 +1617,7 @@ function startRoomRelayLoop(code, localName) {
 
   // 2. Periodic JSON poll fallback every 1.4s in case SSE is blocked by a mobile carrier/proxy
   const pollOnce = async () => {
-    if (!roomCode || roomMode === 'LOCAL' || roomMode === 'FISHBOWL') return;
+    if (!roomCode || roomMode === 'FISHBOWL') return;
     try {
       const resp = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}/json?since=${sinceSeconds}s&poll=1`);
       if (!resp.ok) return;
@@ -2099,7 +2054,7 @@ function executeReturnToMainMenu(toastMsg = 'Returned to Main Menu.') {
   if (ctxMenu) ctxMenu.style.display = 'none';
 
   teardownNetworkConnections();
-  roomMode = 'LOCAL';
+  roomMode = 'FISHBOWL';
   roomCode = '';
   isRoomHost = false;
   mySeat = 0;
@@ -5909,7 +5864,6 @@ function wireControls() {
   });
 
   bind('btnLaunchFishbowl', () => launchFishbowl());
-  bind('btnLaunchLocal', () => launchLocalPod());
   const rcInput = document.getElementById('roomCodeInput');
   if (rcInput) rcInput.addEventListener('input', syncLobbyInviteUiState);
   bind('btnJoinRoom', () => {
