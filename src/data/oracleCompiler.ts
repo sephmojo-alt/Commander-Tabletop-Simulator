@@ -813,6 +813,18 @@ function compileEffectBody(
   const effects: EffectPrimitive[] = [];
   const targetSpecs: TargetSpec[] = [];
   const unparsedSubclauses: string[] = [];
+  const tryCompileAmassClause = (clause: string): boolean => {
+    const m = clause.match(/^(?:amass\s+(?:(orcs?|zombies?|armies|[a-z]+)\s+)?(\d+)|amass\s+(\d+)\s+(?:(orcs?|zombies?|armies|[a-z]+)))\b/i);
+    if (!m) return false;
+    const count = Number(m[2] ?? m[3] ?? 1);
+    const rawSub = (m[1] ?? m[4] ?? 'orc').toLowerCase();
+    const armySubtype = rawSub.startsWith('zombie') ? 'Zombie' : 'Orc';
+    effects.push({ kind: EffectPrimitiveKind.Amass, armySubtype, count });
+    return true;
+  };
+  if (tryCompileAmassClause(rawBody)) {
+    return { effects, targetSpecs, unparsedSubclauses };
+  }
 
   const ensureTarget = (phrase: string): number | null => {
     const parsed = parseTargetPhraseToSpec(phrase, `${idPrefix}_tgt_${targetSpecs.length}`);
@@ -1591,6 +1603,10 @@ function compileEffectBody(
     }
 
     // 18. Shuffle
+    const amassSub = c.replace(/^(?:then\s+|and\s+)/i, '').trim();
+    if (tryCompileAmassClause(amassSub)) {
+      continue;
+    }
     if (/^(?:then\s+)?shuffle(?:\s+your\s+library)?$/i.test(c)) {
       effects.push({
         kind: EffectPrimitiveKind.ShuffleLibrary,

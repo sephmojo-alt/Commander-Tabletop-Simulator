@@ -984,6 +984,75 @@ export function executeEffectPrimitive(
       break;
     }
 
+    case EffectPrimitiveKind.Amass: {
+      const armySubtype = effect.armySubtype || 'Orc';
+      const count = Math.max(0, effect.count);
+      const existingArmyId = Object.keys(current.objects).find((id) => {
+        const obj = current.objects[id];
+        if (!obj || obj.zone !== Zone.Battlefield || obj.controllerId !== context.controllerId) return false;
+        const subtypes = (obj as { subtypes?: readonly string[] }).subtypes ?? [];
+        return subtypes.includes('Army');
+      });
+      let armyId = existingArmyId;
+      if (!armyId) {
+        const tokRepl = resolveTokenCreationReplacement(current, context.controllerId, 1);
+        for (const effectId of tokRepl.appliedEffectIds) {
+          const replEvt = appendEvent(current, {
+            type: EventType.ReplacementApplied,
+            playerId: context.controllerId,
+            sourceId: context.sourceId,
+            details: { effectId, originalCount: 1, replacedCount: tokRepl.count },
+          });
+          current = replEvt.nextState;
+          emitted.push(replEvt.event);
+        }
+        for (let i = 0; i < tokRepl.count; i += 1) {
+          const objAlloc = allocateObjectId(current);
+          current = objAlloc.nextState;
+          const tsAlloc = allocateTimestamp(current);
+          current = tsAlloc.nextState;
+          const tokenId = objAlloc.id;
+          current = {
+            ...current,
+            objects: {
+              ...current.objects,
+              [tokenId]: {
+                id: tokenId,
+                name: armySubtype + ' Army',
+                controllerId: context.controllerId,
+                ownerId: context.controllerId,
+                zone: Zone.Battlefield,
+                types: ['Creature'],
+                subtypes: [armySubtype, 'Army'],
+                power: 0,
+                toughness: 0,
+                counters: {},
+                timestamp: tsAlloc.timestamp,
+              } as never,
+            },
+          };
+          armyId = tokenId;
+        }
+      }
+      if (armyId && count > 0) {
+        const armyObj = current.objects[armyId];
+        if (armyObj) {
+          const ctrRepl = resolveCounterPlacementReplacement(current, armyObj, '+1/+1', count);
+          const prev = ((armyObj as { counters?: Record<string, number> }).counters?.['+1/+1']) ?? 0;
+          current = {
+            ...current,
+            objects: {
+              ...current.objects,
+              [armyId]: {
+                ...armyObj,
+                counters: { ...((armyObj as { counters?: Record<string, number> }).counters ?? {}), '+1/+1': prev + ctrRepl.amount },
+              } as never,
+            },
+          };
+        }
+      }
+      break;
+    }
     case EffectPrimitiveKind.CreateToken: {
       const recipients = resolvePlayerRecipients(current, effect.recipient, context);
       const targetPlayers = recipients.length > 0 ? recipients : [context.controllerId];

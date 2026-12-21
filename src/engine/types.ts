@@ -426,6 +426,7 @@ export enum EffectPrimitiveKind {
   AddCounter = 'ADD_COUNTER',
   RemoveCounter = 'REMOVE_COUNTER',
   CreateToken = 'CREATE_TOKEN',
+  Amass = 'AMASS',
   AddMana = 'ADD_MANA',
   GainEnergy = 'GAIN_ENERGY',
   PayEnergyReflexive = 'PAY_ENERGY_REFLEXIVE',
@@ -480,6 +481,7 @@ export type EffectPrimitive =
       readonly recipient: EffectRecipient;
       readonly count: number;
     }
+  | {       readonly kind: EffectPrimitiveKind.Amass;       readonly armySubtype: string;       readonly count: number;     }
   | {
       readonly kind: EffectPrimitiveKind.Scry | EffectPrimitiveKind.Surveil;
       readonly recipient: EffectRecipient;

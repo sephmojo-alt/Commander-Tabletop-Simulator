@@ -194,6 +194,22 @@ function hasAffordableOrPlayableSpellSoon(state: GameState, playerId: PlayerId):
   });
 }
 
+function scoreTargetLeverageBonus(state: GameState, playerId: PlayerId, action: Action): number {
+  const targeted = action as { readonly targets?: readonly { readonly kind?: string; readonly id: string }[] };
+  const firstObjTarget = targeted.targets?.find((t) => t.kind === 'OBJECT');
+  if (!firstObjTarget) return 0;
+  const tgtObj = state.objects[firstObjTarget.id];
+  if (!tgtObj || tgtObj.controllerId === playerId) return 0;
+  const nameLower = String((tgtObj as { name?: string }).name ?? '').toLowerCase();
+  const textLower = String((tgtObj as { oracleText?: string }).oracleText ?? '').toLowerCase();
+  const eff = (tgtObj as { computed?: { effective?: { toughness?: number }; toughness?: number }; base?: { toughness?: number } }).computed?.effective;
+  const toughness = Number(eff?.toughness ?? (tgtObj as { toughness?: number }).toughness ?? (tgtObj as { base?: { toughness?: number } }).base?.toughness ?? 99);
+  const isEngine = nameLower.includes('ocelot pride') || /whenever .*(token|create|draw|copy|counter)/i.test(textLower);
+  if (isEngine && toughness <= 2) return 180;
+  if (toughness <= 1) return 65;
+  return 0;
+}
+
 function scoreHeuristicAction(state: GameState, playerId: PlayerId, item: LegalAction): number {
   const { action, category } = item;
 
@@ -229,7 +245,7 @@ function scoreHeuristicAction(state: GameState, playerId: PlayerId, item: LegalA
     if (targetsSelf) {
       return 10;
     }
-    return 800 + mv * 10;
+    return 800 + mv * 10 + scoreTargetLeverageBonus(state, playerId, action);
   }
 
   if (category === 'MANA') {
@@ -279,7 +295,7 @@ function scoreHeuristicAction(state: GameState, playerId: PlayerId, item: LegalA
             if (tgtObj.tapped || tgtCtrl === playerId) {
               return 20;
             }
-            return 450;
+            return 450 + scoreTargetLeverageBonus(state, playerId, action);
           }
           const isUntapOnly =
             ab.effects.length > 0 &&
@@ -288,12 +304,12 @@ function scoreHeuristicAction(state: GameState, playerId: PlayerId, item: LegalA
             if (!tgtObj.tapped || tgtCtrl !== playerId) {
               return 20;
             }
-            return 450;
+            return 450 + scoreTargetLeverageBonus(state, playerId, action);
           }
         }
       }
     }
-    return 400;
+    return 400 + scoreTargetLeverageBonus(state, playerId, action);
   }
 
   if (category === 'PRIORITY') {
