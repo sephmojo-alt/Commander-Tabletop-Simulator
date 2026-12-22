@@ -1,0 +1,53 @@
+[
+    {
+        "card":  "Scalding Tarn",
+        "slug":  "scalding-tarn",
+        "xmageSources":  {
+
+                         },
+        "assertions":  [
+                           "compileCoverage_not_partial",
+                           "no_stale_object_ids",
+                           "legal_actions_complete"
+                       ],
+        "fuzzMutations":  [
+                              "multi_army_board",
+                              "replacement_doubler",
+                              "empty_library"
+                          ]
+    },
+    {
+        "card":  "Twinblade Paladin",
+        "slug":  "twinblade-paladin",
+        "xmageSources":  {
+
+                         },
+        "assertions":  [
+                           "compileCoverage_not_partial",
+                           "no_stale_object_ids",
+                           "legal_actions_complete"
+                       ],
+        "fuzzMutations":  [
+                              "multi_army_board",
+                              "replacement_doubler",
+                              "empty_library"
+                          ]
+    },
+    {
+        "card":  "Orcish Bowmasters",
+        "slug":  "orcish-bowmasters",
+        "xmageSources":  {
+
+                         },
+        "assertions":  [
+                           "compileCoverage_not_partial",
+                           "no_stale_object_ids",
+                           "legal_actions_complete"
+                       ],
+        "fuzzMutations":  [
+                              "multi_army_board",
+                              "replacement_doubler",
+                              "empty_library"
+                          ]
+    }
+]
