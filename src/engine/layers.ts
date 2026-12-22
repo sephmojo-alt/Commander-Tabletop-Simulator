@@ -139,7 +139,10 @@ export function evaluateObjectCharacteristics(
           break;
         }
         case Layer.L7b_SetPT:
-          if (effective.power !== null && effective.toughness !== null) {
+          if (
+            effective.cardTypes.includes(CardType.Creature) ||
+            (effective.power !== null && effective.toughness !== null)
+          ) {
             effective = { ...effective, power: op.power, toughness: op.toughness };
           }
           break;

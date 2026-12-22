@@ -72,6 +72,7 @@ export function checkInterveningIf(
   condition: InterveningIfCondition,
   controllerId: PlayerId,
   sourceId: ObjectId,
+  event?: GameEvent,
 ): boolean {
   switch (condition.kind) {
     case 'IS_ACTIVE_PLAYER':
@@ -94,6 +95,31 @@ export function checkInterveningIf(
         }
       }
       return count >= condition.count;
+    }
+    case 'CONTROLLER_CONTROLS_MIN_DISTINCT_NAMES': {
+      const distinctNames = new Set<string>();
+      for (const id of state.battlefield) {
+        const obj = state.objects[id];
+        if (!obj || obj.phasedOut) continue;
+        if (matchesObjectFilter(state, obj, condition.filter, controllerId, sourceId)) {
+          const eff = obj.computed?.effective ?? (obj.isTransformed && obj.backFace ? obj.backFace : obj.base);
+          if (eff.name) distinctNames.add(eff.name);
+        }
+      }
+      return distinctNames.size >= condition.count;
+    }
+    case 'TRIGGERING_OBJECT_HAS_SUBTYPE': {
+      const evObjId = event?.objectId ?? event?.sourceId;
+      if (!evObjId) return false;
+      const evObj = state.objects[evObjId];
+      if (!evObj) return false;
+      const eff = evObj.computed?.effective ?? (evObj.isTransformed && evObj.backFace ? evObj.backFace : evObj.base);
+      const want = condition.subtype.toLowerCase();
+      return eff.subtypes.some((s) => s.toLowerCase() === want);
+    }
+    case 'TRIGGERING_OBJECT_FROM_ZONE': {
+      const fromZ = event?.fromZone ?? (event?.details?.fromZone as Zone | undefined);
+      return fromZ === condition.fromZone;
     }
   }
 }
@@ -221,7 +247,7 @@ function matchesTriggerEvent(
   }
 
   if (cond.interveningIf !== undefined) {
-    if (!checkInterveningIf(state, cond.interveningIf, sourceControllerId, sourceObjId)) {
+    if (!checkInterveningIf(state, cond.interveningIf, sourceControllerId, sourceObjId, event)) {
       return false;
     }
   }

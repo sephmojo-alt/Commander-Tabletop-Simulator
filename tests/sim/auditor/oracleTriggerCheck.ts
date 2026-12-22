@@ -101,7 +101,10 @@ export function parseOracleTriggerTemplates(
   if (cached) return cached;
 
   const parsed: ParsedOracleTrigger[] = [];
-  const clauses = oracleText.split(/\r?\n|(?<=\.)\s+/);
+  // Strip parenthetical reminder text (e.g. Suspend's "(... At the beginning of your upkeep, remove a time counter.)")
+  // so reminder text on Lotus Bloom / Vanishing / Echo cards is never mistaken for an active battlefield trigger.
+  const strippedOracle = oracleText.replace(/\([^()]*\)/g, ' ');
+  const clauses = strippedOracle.split(/\r?\n|(?<=\.)\s+/);
 
   for (const rawClause of clauses) {
     const clause = rawClause.trim();

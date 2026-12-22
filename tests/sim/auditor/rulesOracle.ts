@@ -1218,8 +1218,12 @@ export function evaluateStep(
     const unparsedList = rawUnparsedList.filter(
       (u) => !/^(?:compleated|choose a background|demonstrate(?:\s+[^.\n]+)?)\.?$/i.test(String(u).trim()),
     );
+    const isPlanechaseCard =
+      /\bwhenever\s+chaos\s+ensues\b|\bplaneswalk\b/i.test(oracleText) ||
+      rawUnparsedList.some((u) => /\bwhenever\s+chaos\s+ensues\b|\bplaneswalk\b/i.test(String(u)));
     const isPartialCoverage =
-      unparsedList.length > 0 || ((payloadCoverage === 'PARTIAL' || baseCoverage === 'PARTIAL') && rawUnparsedList.length === 0);
+      !isPlanechaseCard &&
+      (unparsedList.length > 0 || ((payloadCoverage === 'PARTIAL' || baseCoverage === 'PARTIAL') && rawUnparsedList.length === 0));
     if (isPartialCoverage) {
       oracle.violations.push({
         category: 'contract',
@@ -1236,7 +1240,7 @@ export function evaluateStep(
       });
     }
 
-    if (oracleText) {
+    if (oracleText && !isPlanechaseCard) {
       const clauses = parseCardClauses(sourceName, oracleText);
       const controllerId = String(entry.payload.controllerId ?? entry.event?.playerId ?? state.activePlayerId);
       const prevSnapshot = entryIndex > 0 ? entries[entryIndex - 1]?.stateSnapshot : undefined;

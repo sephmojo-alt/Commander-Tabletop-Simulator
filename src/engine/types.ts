@@ -104,6 +104,7 @@ export interface CostComponent {
   readonly kind: CostComponentKind;
   readonly mana?: ManaCost;
   readonly amount?: number;
+  readonly usesX?: boolean;
   readonly counterType?: CounterKey;
   readonly filter?: ObjectFilter;
   readonly targetObjectIds?: readonly ObjectId[];
@@ -690,9 +691,12 @@ export interface TriggerEventCondition {
 export type InterveningIfCondition =
   | { readonly kind: 'CONTROLLER_LIFE_AT_LEAST'; readonly amount: number }
   | { readonly kind: 'CONTROLLER_CONTROLS_MIN_OBJECTS'; readonly filter: ObjectFilter; readonly count: number }
+  | { readonly kind: 'CONTROLLER_CONTROLS_MIN_DISTINCT_NAMES'; readonly filter: ObjectFilter; readonly count: number }
   | { readonly kind: 'OBJECT_HAS_COUNTER'; readonly counterType: CounterKey; readonly minCount: number }
   | { readonly kind: 'IS_ACTIVE_PLAYER' }
-  | { readonly kind: 'CONTROLLER_GAINED_LIFE_THIS_TURN' };
+  | { readonly kind: 'CONTROLLER_GAINED_LIFE_THIS_TURN' }
+  | { readonly kind: 'TRIGGERING_OBJECT_HAS_SUBTYPE'; readonly subtype: string }
+  | { readonly kind: 'TRIGGERING_OBJECT_FROM_ZONE'; readonly fromZone: Zone };
 
 export interface BaseAbility {
   readonly id: AbilityId;
@@ -906,6 +910,7 @@ export enum ReplacementActionKind {
   RedirectZone = 'REDIRECT_ZONE',
   EnterTapped = 'ENTER_TAPPED',
   EnterWithCounters = 'ENTER_WITH_COUNTERS',
+  EnterOrDiscardToEnter = 'ENTER_OR_DISCARD_TO_ENTER',
   MultiplyCounters = 'MULTIPLY_COUNTERS',
   MultiplyTokens = 'MULTIPLY_TOKENS',
   ModifyDamage = 'MODIFY_DAMAGE',

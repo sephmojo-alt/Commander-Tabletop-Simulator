@@ -480,7 +480,8 @@ function parseObjectFilterPhrase(rawPhrase: string): ObjectFilter | null {
       ? ('OPPONENT' as const)
       : undefined;
 
-  const excludeSource = /\b(?:other|another)\b/.test(lower);
+  const attachedToSource = /\b(?:enchanted|equipped)\b/.test(lower);
+  const excludeSource = /\b(?:other|another)\b/.test(lower) && !/(?:^|\s)~\s+or\s+another\b/.test(lower);
   const isAttacking = /\battacking\b/.test(lower) ? true : undefined;
   const isBlocking = /\bblocking\b/.test(lower) ? true : undefined;
   const tapped = /\buntapped\b/.test(lower)
@@ -519,6 +520,7 @@ function parseObjectFilterPhrase(rawPhrase: string): ObjectFilter | null {
     ...(colors.length > 0 ? { colors } : {}),
     ...(controllerRelation !== undefined ? { controllerRelation } : {}),
     ...(excludeSource ? { excludeSource: true } : {}),
+    ...(attachedToSource ? { attachedToSource: true } : {}),
     ...(isAttacking !== undefined ? { isAttacking } : {}),
     ...(isBlocking !== undefined ? { isBlocking } : {}),
     ...(tapped !== undefined ? { tapped } : {}),
@@ -1401,10 +1403,14 @@ function compileEffectBody(
       const count = parseNumberToken(copyTokMatch[1]!) ?? 1;
       const tapAtk = (copyTokMatch[2] ?? '').toLowerCase();
       const copyRest = copyTokMatch[3] ?? '';
+      const copyTargetPhrase = copyRest.match(/((?:another\s+|other\s+)?target\s+[^,.]+)/i)?.[1]?.trim();
+      if (copyTargetPhrase) {
+        ensureTarget(copyTargetPhrase);
+      }
       const isOther = /\b(?:another|other)\b/i.test(copyRest);
       const removeLegendary = /\b(?:isn'?t|not)\s+legendary\b/i.test(c);
       const extraKeywords: Keyword[] = [];
-      if (/\b(?:it|they|that\s+token|those\s+tokens)\s+gains?\s+haste\b/i.test(c)) {
+      if (/\b(?:it|they|that\s+token|those\s+tokens)\s+gains?\s+haste\b|\bexcept\s+(?:it|they)\s+has\s+haste\b/i.test(c)) {
         extraKeywords.push(Keyword.Haste);
       }
       const sacrificeAtEndStep = /\bsacrifice\s+(?:it|them|that\s+token|those\s+tokens)\s+at\s+the\s+beginning\s+of\s+the\s+(?:next\s+)?end\s+step\b/i.test(c);
@@ -1444,6 +1450,46 @@ function compileEffectBody(
         },
       });
       continue;
+    }
+
+    // 13c. Token lifecycle follow-up sentences ("That token gains haste." / "Exile it at the beginning of the next end step.")
+    const prevEff = effects[effects.length - 1];
+    if (prevEff?.kind === EffectPrimitiveKind.CreateToken) {
+      const tokGainKw = c.match(/^(?:that\s+token|those\s+tokens|it|they)\s+gains?\s+(.+?)(?:\s+until\s+end\s+of\s+turn)?$/i);
+      if (tokGainKw) {
+        const kws = parseKeywordsFromPhrase(tokGainKw[1]!);
+        if (kws.length > 0) {
+          const mergedCharsKws = Array.from(new Set([...prevEff.token.characteristics.keywords, ...kws]));
+          const prevCopy = prevEff.copySource;
+          const mergedCopyKws = Array.from(new Set([...(prevCopy?.extraKeywords ?? []), ...kws]));
+          effects[effects.length - 1] = {
+            ...prevEff,
+            token: {
+              ...prevEff.token,
+              characteristics: {
+                ...prevEff.token.characteristics,
+                keywords: mergedCharsKws,
+              },
+            },
+            ...(prevCopy ? { copySource: { ...prevCopy, extraKeywords: mergedCopyKws } } : {}),
+          };
+          continue;
+        }
+      }
+      const tokDelayedEnd = c.match(
+        /^(exile|sacrifice)\s+(?:it|them|that\s+token|those\s+tokens)\s+at\s+the\s+beginning\s+of\s+the\s+(?:next\s+)?end\s+step$/i,
+      );
+      if (tokDelayedEnd) {
+        const isExile = tokDelayedEnd[1]!.toLowerCase() === 'exile';
+        effects[effects.length - 1] = {
+          ...prevEff,
+          copySource: {
+            ...(prevEff.copySource ?? {}),
+            ...(isExile ? { exileAtEndStep: true } : { sacrificeAtEndStep: true }),
+          },
+        };
+        continue;
+      }
     }
 
     // 14. Create token(s)
@@ -1703,6 +1749,93 @@ function compileEffectBody(
       }
     }
 
+    // 25. "It doesn't untap during its controller's next untap step" (Tamiyo, Compleated Sage +1, freeze effects)
+    if (
+      /^(?:it|they|that\s+(?:creature|permanent|artifact|land)|those\s+\w+)\s+(?:doesn't|don't)\s+untap\s+during\s+(?:its|their)\s+controller's\s+next\s+untap\s+step$/i.test(
+        c,
+      )
+    ) {
+      effects.push({
+        kind: EffectPrimitiveKind.NoOp,
+        note: 'skip_next_untap_step',
+      });
+      continue;
+    }
+
+    // 26. Animate permanent / Manland ("~ becomes a 2/2 [color] [subtypes] creature [with ...] until end of turn")
+    const animateMatch = c.match(
+      /^~\s+becomes\s+(?:a|an)\s+(\d+)\/(\d+)\s+(?:(.+?)\s+)?creature(?:\s+with\s+(.+?))?\s+until\s+end\s+of\s+turn$/i,
+    );
+    if (animateMatch) {
+      const power = Number.parseInt(animateMatch[1]!, 10);
+      const toughness = Number.parseInt(animateMatch[2]!, 10);
+      const desc = (animateMatch[3] ?? '').trim();
+      const withClause = (animateMatch[4] ?? '').trim();
+      const animColors = desc ? parseColorFilterWords(desc) : [];
+      const animKws = withClause ? parseKeywordsFromPhrase(withClause) : [];
+      const allCreatureTypes = /\ball\s+creature\s+types\b/i.test(withClause);
+      const subtypes = allCreatureTypes
+        ? ['Changeling']
+        : desc
+            .split(/\s+/)
+            .filter(
+              (w) =>
+                /^[A-Z][a-z]+$/.test(w) &&
+                !/^(White|Blue|Black|Red|Green|Colorless|Artifact|Enchantment|Legendary|And)$/.test(w),
+            );
+      const selfFilter: ObjectFilter = { zones: [Zone.Battlefield], onlySource: true };
+      effects.push({
+        kind: EffectPrimitiveKind.ApplyContinuousEffect,
+        effectTemplate: {
+          layer: Layer.L4_Type,
+          duration: EffectDuration.UntilEndOfTurn,
+          filter: selfFilter,
+          operation: {
+            layer: Layer.L4_Type,
+            addCardTypes: [CardType.Creature],
+            ...(subtypes.length > 0 ? { addSubtypes: subtypes } : {}),
+          },
+        },
+      });
+      if (animColors.length > 0) {
+        effects.push({
+          kind: EffectPrimitiveKind.ApplyContinuousEffect,
+          effectTemplate: {
+            layer: Layer.L5_Color,
+            duration: EffectDuration.UntilEndOfTurn,
+            filter: selfFilter,
+            operation: { layer: Layer.L5_Color, setColors: animColors },
+          },
+        });
+      }
+      if (animKws.length > 0) {
+        effects.push({
+          kind: EffectPrimitiveKind.ApplyContinuousEffect,
+          effectTemplate: {
+            layer: Layer.L6_Ability,
+            duration: EffectDuration.UntilEndOfTurn,
+            filter: selfFilter,
+            operation: { layer: Layer.L6_Ability, addKeywords: animKws },
+          },
+        });
+      }
+      effects.push({
+        kind: EffectPrimitiveKind.ApplyContinuousEffect,
+        effectTemplate: {
+          layer: Layer.L7b_SetPT,
+          duration: EffectDuration.UntilEndOfTurn,
+          filter: selfFilter,
+          operation: { layer: Layer.L7b_SetPT, power, toughness },
+        },
+      });
+      continue;
+    }
+
+    // Trailing type-retention confirmation ("It's still a land." / "It's still an artifact.")
+    if (/^it's\s+still\s+(?:a|an)\s+(?:land|artifact|enchantment)(?:\s+in\s+addition\s+to\s+its\s+other\s+types)?$/i.test(c)) {
+      continue;
+    }
+
     // Clause could not be compiled cleanly -> record honestly as unparsed
     unparsedSubclauses.push(c);
   }
@@ -1727,6 +1860,38 @@ function parseInterveningIfPhrase(phrase: string): InterveningIfCondition | unde
     return {
       kind: 'CONTROLLER_LIFE_AT_LEAST',
       amount: Number.parseInt(lifeAtLeast[1]!, 10),
+    };
+  }
+  const distinctNamesMatch = phrase.trim().match(
+    /^if\s+you\s+control\s+(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+or\s+more\s+(.+?)\s+with\s+different\s+names$/i,
+  );
+  if (distinctNamesMatch) {
+    const count = parseNumberToken(distinctNamesMatch[1]!) ?? 1;
+    const flt = parseObjectFilterPhrase(distinctNamesMatch[2]!) ?? { zones: [Zone.Battlefield] };
+    return {
+      kind: 'CONTROLLER_CONTROLS_MIN_DISTINCT_NAMES',
+      filter: { ...flt, zones: [Zone.Battlefield], controllerRelation: 'SELF' },
+      count,
+    };
+  }
+  const wasSubtypeMatch = phrase.trim().match(
+    /^if\s+that\s+(?:creature|permanent|card)\s+was\s+(?:a|an)\s+([A-Z][a-z]+)$/i,
+  );
+  if (wasSubtypeMatch) {
+    const rawSub = wasSubtypeMatch[1]!;
+    return {
+      kind: 'TRIGGERING_OBJECT_HAS_SUBTYPE',
+      subtype: rawSub.charAt(0).toUpperCase() + rawSub.slice(1).toLowerCase(),
+    };
+  }
+  if (
+    /^if\s+(?:it|they)\s+(?:entered|was\s+cast|were\s+cast)(?:\s+or\s+(?:was|were)\s+cast)?\s+from\s+(?:a|your)\s+graveyard$/i.test(
+      lower,
+    )
+  ) {
+    return {
+      kind: 'TRIGGERING_OBJECT_FROM_ZONE',
+      fromZone: Zone.Graveyard,
     };
   }
   return undefined;
@@ -1795,7 +1960,7 @@ function parseTriggerHeader(header: string): TriggerEventCondition | null {
   }
 
   // 4. Other permanent ETB / Dies / Leaves / Attacks
-  const otherEtb = h.match(/^when(?:ever)?\s+(.+?)\s+enters(?:\s+the\s+battlefield)?$/i);
+  const otherEtb = h.match(/^when(?:ever)?\s+(.+?)\s+enters?(?:\s+the\s+battlefield)?$/i);
   if (otherEtb) {
     const flt = parseObjectFilterPhrase(otherEtb[1]!);
     if (flt) {
@@ -1817,7 +1982,7 @@ function parseTriggerHeader(header: string): TriggerEventCondition | null {
       };
     }
   }
-  const otherLeaves = h.match(/^when(?:ever)?\s+(.+?)\s+leaves\s+the\s+battlefield$/i);
+  const otherLeaves = h.match(/^when(?:ever)?\s+(.+?)\s+leaves?\s+the\s+battlefield$/i);
   if (otherLeaves) {
     const flt = parseObjectFilterPhrase(otherLeaves[1]!);
     if (flt) {
@@ -1920,6 +2085,30 @@ function tryCompileStaticOrReplacement(
         {
           kind: CastRestrictionKind.PlayersCantCastSpells,
           text: line,
+        },
+      ],
+    };
+  }
+
+  // CR 614.1c: ETB discard-to-enter replacement (e.g. Mox Diamond: "If ~ would enter, you may discard a land card instead. If you do, put ~ onto the battlefield. If you don't, put it into its owner's graveyard.")
+  const etbDiscardMatch = trimmed.match(
+    /^if\s+~\s+would\s+enter(?:\s+the\s+battlefield)?,\s*you\s+may\s+discard\s+(?:a|an)\s+(.+?)\s+card\s+instead\b/i,
+  );
+  if (etbDiscardMatch) {
+    const discardFlt = parseObjectFilterPhrase(etbDiscardMatch[1]!) ?? undefined;
+    return {
+      id: `${idPrefix}_etb_discard_repl`,
+      kind: AbilityKind.Static,
+      text: line,
+      replacementEffects: [
+        {
+          appliesToEvent: EventType.EntersBattlefield,
+          kind: ReplacementKind.SelfReplacement,
+          ...(discardFlt ? { filter: discardFlt } : {}),
+          action: ReplacementActionKind.EnterOrDiscardToEnter,
+          destinationZone: Zone.Graveyard,
+          optional: true,
+          duration: EffectDuration.WhileOnBattlefield,
         },
       ],
     };
@@ -2643,10 +2832,12 @@ function tryCompileActivatedOrMana(
   const costStr = line.slice(0, colonIdx).trim();
   const effectStr = line.slice(colonIdx + 1).trim();
   if (!costStr || !effectStr) return null;
-  // CR 606: Planeswalker loyalty abilities ("+2:", "0:", "−4:", "-3:")
-  const loyaltyMatch = costStr.match(/^([+−–-]\d+|0)$/);
+  // CR 606: Planeswalker loyalty abilities ("+2:", "0:", "−4:", "-3:", "−X:", "-X:")
+  const loyaltyMatch = costStr.match(/^([+−–-](?:\d+|X)|0)$/i);
   if (loyaltyMatch) {
-    const delta = Number.parseInt(loyaltyMatch[1]!.replace(/[−–]/g, '-'), 10);
+    const norm = loyaltyMatch[1]!.replace(/[−–]/g, '-');
+    const usesX = /x$/i.test(norm);
+    const delta = usesX ? 0 : Number.parseInt(norm, 10);
     const compiled = compileEffectBody(effectStr, sourceName, `${idPrefix}_loy`);
     if (compiled.effects.length === 0) return null;
     return {
@@ -2655,7 +2846,7 @@ function tryCompileActivatedOrMana(
           id: `${idPrefix}_loy`,
           kind: AbilityKind.Activated,
           text: line,
-          costs: [{ kind: CostComponentKind.Loyalty, amount: delta }],
+          costs: [{ kind: CostComponentKind.Loyalty, amount: delta, ...(usesX ? { usesX: true } : {}) }],
           timing: ActivationTiming.SorcerySpeed,
           isLoyaltyAbility: true,
           maxActivationsPerTurn: 1,
@@ -3116,6 +3307,7 @@ export function compileOracleText(input: OracleCompileInput): CompiledOracleResu
     // Strip flavor/ability-word prefix like "Landfall — ", "Constellation — "
     const p = rawParagraph.replace(/^[A-Z][a-zA-Z\s'-]{2,24}\s+[—–]\s+/, '').trim();
     if (!p || isPureKeywordLine(p)) continue;
+    if (/^(?:compleated|choose a background|demonstrate(?:\s+[^.\n]+)?)\.?$/i.test(p)) continue;
 
     // 1b. Universal static combat / counter restrictions (CR 508 / 509 / 101.2)
     if (/^~\s+can't\s+block\.?$/i.test(p)) {
