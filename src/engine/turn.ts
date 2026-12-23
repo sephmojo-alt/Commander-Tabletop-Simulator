@@ -296,11 +296,12 @@ export function performTurnBasedActions(state: GameState): {
       for (const id of current.battlefield) {
         const obj = updatedObjects[id];
         if (!obj) continue;
-        if (obj.damageMarked > 0 || obj.deathtouchDamageMarked) {
+        if (obj.damageMarked > 0 || obj.deathtouchDamageMarked || obj.exertedTurn !== undefined) {
           updatedObjects[id] = {
             ...obj,
             damageMarked: 0,
             deathtouchDamageMarked: false,
+            exertedTurn: undefined,
           };
           damageCleared = true;
         }

@@ -347,3 +347,78 @@ export function createHeuristicBot(): BotPolicy {
     },
   };
 }
+
+export interface BranchProbeFinding {
+  readonly bucket: string;
+  readonly actionKey: string;
+  readonly actionType: ActionType;
+  readonly errors: readonly { readonly code: string; readonly message: string }[];
+}
+
+function classifyTargetType(state: GameState, targetId: string | undefined): string {
+  if (!targetId) return 'NONE';
+  if (state.players[targetId]) return 'PLAYER';
+  const obj = state.objects[targetId];
+  if (!obj) return 'UNKNOWN';
+  const eff = getActiveCardCharacteristics(obj);
+  return eff.cardTypes[0] ?? 'OBJECT';
+}
+
+/**
+ * Collapses legal actions into distinct (sourceId, abilityId/objectId, mode, targetType)
+ * branch buckets so the probe bot exercises each mechanic branch once per priority window.
+ */
+export function getActionBranchBucket(state: GameState, action: Action): string {
+  switch (action.type) {
+    case ActionType.CastSpell: {
+      const mode = action.kicked ? 'KICKED' : 'BASE';
+      const tType = classifyTargetType(state, action.targets?.[0]?.id);
+      return `CAST:${action.objectId}:${mode}:${tType}`;
+    }
+    case ActionType.ActivateAbility: {
+      const tType = classifyTargetType(state, action.targets?.[0]?.id);
+      return `ACTIVATE:${action.sourceId}:${action.abilityId}:BASE:${tType}`;
+    }
+    case ActionType.ActivateManaAbility:
+      return `MANA:${action.sourceId}:${action.abilityId}:${action.chosenManaType ?? 'DEFAULT'}:NONE`;
+    case ActionType.PlayLand:
+      return `LAND:${action.objectId}:BASE:NONE`;
+    default:
+      return `${action.type}:BASE:NONE`;
+  }
+}
+
+/**
+ * Snapshot-and-rollback probe across distinct action buckets in a single priority window.
+ * Does not mutate `state` — returns any dispatch errors surfaced by branch exploration.
+ */
+export function probePriorityWindowBranches(
+  state: GameState,
+  playerId: PlayerId,
+  maxBranches = 24,
+): readonly BranchProbeFinding[] {
+  const legal = getLegalActions(state, playerId);
+  const seenBuckets = new Set<string>();
+  const findings: BranchProbeFinding[] = [];
+
+  for (const item of legal) {
+    if (item.action.type === ActionType.PassPriority) continue;
+    const bucket = getActionBranchBucket(state, item.action);
+    if (seenBuckets.has(bucket)) continue;
+    seenBuckets.add(bucket);
+
+    const res: EngineResult = dispatchAction(state, item.action);
+    if (res.errors.length > 0) {
+      findings.push({
+        bucket,
+        actionKey: getBotActionKey(item.action),
+        actionType: item.action.type,
+        errors: res.errors.map((e) => ({ code: String(e.code), message: e.message })),
+      });
+    }
+
+    if (seenBuckets.size >= maxBranches) break;
+  }
+
+  return findings;
+}

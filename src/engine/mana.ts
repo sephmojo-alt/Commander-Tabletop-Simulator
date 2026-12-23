@@ -680,6 +680,7 @@ export function activateManaAbility(
   let updatedRestricted: readonly RestrictedManaUnit[] = player.restrictedMana ?? [];
   let updatedLife = player.life;
   let requiresSacSelf = false;
+  let requiresExert = false;
   const activationSpendCtx: ManaSpendContext = {
     kind: 'ACTIVATE_ABILITY',
     sourceCardTypes: effective.cardTypes,
@@ -700,6 +701,11 @@ export function activateManaAbility(
         return errorResult(state, EngineErrorCode.InvalidAction, 'Insufficient life for ability');
       }
       updatedLife -= cost.amount;
+    } else if (cost.kind === CostComponentKind.Exert) {
+      if (obj.exertedTurn === state.turnNumber) {
+        return errorResult(state, EngineErrorCode.InvalidAction, 'Source is already exerted this turn');
+      }
+      requiresExert = true;
     } else if (cost.kind === CostComponentKind.Sacrifice && cost.selfOnly) {
       requiresSacSelf = true;
     }

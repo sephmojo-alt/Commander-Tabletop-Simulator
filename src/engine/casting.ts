@@ -298,6 +298,20 @@ function payNonManaCosts(
         break;
       }
 
+      case CostComponentKind.Exert: {
+        const src = current.objects[sourceId];
+        if (!src || src.zone !== Zone.Battlefield || src.exertedTurn === current.turnNumber) {
+          return { ok: false, error: { code: EngineErrorCode.InvalidAction, message: 'Source is already exerted this turn' } };
+        }
+        current = {
+          ...current,
+          objects: {
+            ...current.objects,
+            [sourceId]: { ...src, exertedTurn: current.turnNumber },
+          },
+        };
+        break;
+      }
       case CostComponentKind.Sacrifice: {
         if (cost.selfOnly) {
           const explicitId = sacrificeIds[sacCursor];
@@ -916,6 +930,14 @@ export function canActivateAbility(
           code: EngineErrorCode.InvalidAction,
           message: 'Insufficient life to pay ability cost',
         };
+      }
+      if (cost.kind === CostComponentKind.Exert) {
+        if (source.zone !== Zone.Battlefield || source.exertedTurn === state.turnNumber) {
+          return {
+            code: EngineErrorCode.InvalidAction,
+            message: 'Source cannot be exerted right now',
+          };
+        }
       }
       if (cost.kind === CostComponentKind.Sacrifice && cost.selfOnly) {
         if (source.zone !== Zone.Battlefield) {

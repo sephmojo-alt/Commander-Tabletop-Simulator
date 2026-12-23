@@ -2589,12 +2589,37 @@ function parseActivatedCosts(costPart: string): readonly CostComponent[] | null 
       costs.push({ kind: CostComponentKind.PayLife, amount: Number.parseInt(payLife[1]!, 10) });
       continue;
     }
+    if (/^exert\s+~$/i.test(part)) {
+      costs.push({ kind: CostComponentKind.Exert, selfOnly: true });
+      continue;
+    }
     if (/^sacrifice\s+~$/i.test(part)) {
       costs.push({
         kind: CostComponentKind.Sacrifice,
         selfOnly: true,
         amount: 1,
         filter: { zones: [Zone.Battlefield] },
+      });
+      continue;
+    }
+    const sacMatch = part.match(/^sacrifice\s+(another|a|an)\s+(.+)$/i);
+    if (sacMatch) {
+      const isOther = sacMatch[1]!.toLowerCase() === 'another';
+      const body = sacMatch[2]!.trim();
+      const baseFilter =
+        /^creature$/i.test(body)
+          ? { zones: [Zone.Battlefield], cardTypes: [CardType.Creature] }
+          : (parseObjectFilterPhrase(`a ${body}`) ?? { zones: [Zone.Battlefield] });
+      costs.push({
+        kind: CostComponentKind.Sacrifice,
+        selfOnly: false,
+        amount: 1,
+        filter: {
+          ...baseFilter,
+          zones: [Zone.Battlefield],
+          controllerRelation: 'SELF',
+          ...(isOther ? { excludeSelf: true } : {}),
+        },
       });
       continue;
     }

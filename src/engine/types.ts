@@ -98,6 +98,7 @@ export enum CostComponentKind {
   RemoveCounter = 'REMOVE_COUNTER',
   ExileCard = 'EXILE_CARD',
   Loyalty = 'LOYALTY',
+  Exert = 'EXERT',
 }
 
 export interface CostComponent {
@@ -205,6 +206,7 @@ export enum CounterType {
   PlusOnePlusOne = '+1/+1',
   MinusOneMinusOne = '-1/-1',
   Loyalty = 'LOYALTY',
+  Exert = 'EXERT',
   Lore = 'LORE',
   Charge = 'CHARGE',
   Poison = 'POISON',
@@ -342,6 +344,8 @@ export interface CardObject {
   readonly readAheadChapterChosen?: number;
   /** CR 606.3: Tracks the turn number on which a loyalty ability of this permanent was last activated. */
   readonly loyaltyActivatedTurn?: number;
+  /** Tracks the turn number on which this permanent was last exerted (CR 701.43). */
+  readonly exertedTurn?: number;
   /** Cached Layer 1-7 evaluation snapshot (recomputed on state evaluation). */
   readonly computed?: ComputedCharacteristics;
 }

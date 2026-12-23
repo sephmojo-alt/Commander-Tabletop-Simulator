@@ -39,6 +39,30 @@ import {
   type TargetSpec,
 } from './types';
 
+function getSacrificeCandidates(
+  state: GameState,
+  playerId: PlayerId,
+  sourceId: ObjectId | undefined,
+  cost: CostComponent,
+): ObjectId[] {
+  const candidates: ObjectId[] = [];
+  for (const [objId, obj] of Object.entries(state.objects)) {
+    if (obj.zone !== Zone.Battlefield) continue;
+    const ctrl = obj.computed?.controllerId ?? obj.controllerId;
+    if (ctrl !== playerId) continue;
+    const filterFlags = cost.filter as (NonNullable<CostComponent['filter']> & { readonly excludeSelf?: boolean; readonly excludeSource?: boolean }) | undefined;
+    if ((filterFlags?.excludeSelf || filterFlags?.excludeSource) && sourceId && objId === sourceId) continue;
+    const eff = obj.computed?.effective ?? obj.base;
+    if (
+      cost.filter?.cardTypes?.length &&
+      !cost.filter.cardTypes.some((t) => eff.cardTypes.includes(t))
+    ) {
+      continue;
+    }
+    candidates.push(objId);
+  }
+  return candidates;
+}
 function canPayAdditionalNonManaCosts(
   state: GameState,
   playerId: PlayerId,
@@ -50,6 +74,13 @@ function canPayAdditionalNonManaCosts(
   for (const c of costs) {
     if (c.kind === CostComponentKind.PayLife && (c.amount ?? 0) > player.life) {
       return false;
+    }
+    if (c.kind === CostComponentKind.Exert && sourceId) {
+      const src = state.objects[sourceId];
+      if (!src || src.zone !== Zone.Battlefield || src.exertedTurn === state.turnNumber) {
+        return false;
+      }
+      continue;
     }
     if (c.kind === CostComponentKind.Sacrifice) {
       if (c.selfOnly && sourceId) {
@@ -63,8 +94,11 @@ function canPayAdditionalNonManaCosts(
         }
         continue;
       }
-      // Enumerator only auto-generates actions when no complex sacrifice selection is required
-      return false;
+      const needed = c.amount ?? 1;
+      if (getSacrificeCandidates(state, playerId, sourceId, c).length < needed) {
+        return false;
+      }
+      continue;
     }
     if (c.kind === CostComponentKind.Discard) {
       if (c.selfOnly && sourceId) {
@@ -842,20 +876,33 @@ export function getLegalActions(state: GameState, playerId: PlayerId): readonly 
       const hasSacSelf = actAb.costs.some(
         (c) => c.kind === CostComponentKind.Sacrifice && c.selfOnly === true,
       );
+      const nonSelfSacCost = actAb.costs.find(
+        (c) => c.kind === CostComponentKind.Sacrifice && c.selfOnly !== true,
+      );
+      const sacIdOptions: Array<readonly ObjectId[] | undefined> = hasSacSelf
+        ? [[id]]
+        : nonSelfSacCost
+          ? getSacrificeCandidates(state, playerId, id, nonSelfSacCost).slice(0, 4).map((oid) => [oid])
+          : [undefined];
+      if (nonSelfSacCost && sacIdOptions.length === 0) {
+        continue;
+      }
       const targetOptions = buildTargetSelections(state, actAb.targetSpecs, id, playerId);
-      for (const targets of targetOptions) {
-        actions.push({
-          action: {
-            type: ActionType.ActivateAbility,
-            playerId,
-            sourceId: id,
-            abilityId: actAb.id,
-            ...(hasSacSelf ? { sacrificeIds: [id] } : {}),
-            ...(targets.length > 0 ? { targets } : {}),
-          },
-          label: `Activate ${eff.name}: ${actAb.text}`,
-          category: 'ABILITY',
-        });
+      for (const sacrificeIds of sacIdOptions) {
+        for (const targets of targetOptions) {
+          actions.push({
+            action: {
+              type: ActionType.ActivateAbility,
+              playerId,
+              sourceId: id,
+              abilityId: actAb.id,
+              ...(sacrificeIds ? { sacrificeIds } : {}),
+              ...(targets.length > 0 ? { targets } : {}),
+            },
+            label: `Activate ${eff.name}: ${actAb.text}`,
+            category: 'ABILITY',
+          });
+        }
       }
     }
   }
