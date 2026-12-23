@@ -329,12 +329,13 @@ function isPureKeywordLine(line: string): boolean {
     .trim();
   if (!cleaned) return true;
   const parts = cleaned
-    .split(/[,;]/)
+    .split(/[,;|]/)
     .map((p) => p.trim().toLowerCase())
     .filter(Boolean);
   if (parts.length === 0) return true;
   return parts.every((part) => {
     if (STANDALONE_KEYWORD_SET.has(part)) return true;
+    if (part === 'station' || /^\d+\+$/.test(part)) return true;
     // Parameterized keywords like "ward 2", "cycling 2", "toxic 1", "protection from red", "enchant creature"
     const firstWord = part.split(/\s+/)[0] ?? '';
     const firstTwo = part.split(/\s+/).slice(0, 2).join(' ');
