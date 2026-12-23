@@ -2114,6 +2114,23 @@ function tryCompileStaticOrReplacement(
     };
   }
 
+  // CR 614.1a: "If you would scry a number of cards, draw that many cards instead." (Eligeth, Crossroads Augur)
+  if (/^if\s+you\s+would\s+scry\s+(?:a\s+number\s+of|\d+)\s+cards?,\s*draw\s+(?:that\s+many|\d+)\s+cards?\s+instead\.?$/i.test(trimmed)) {
+    return {
+      id: `${idPrefix}_scry_to_draw_repl`,
+      kind: AbilityKind.Static,
+      text: line,
+      replacementEffects: [
+        {
+          appliesToEvent: EventType.Scry,
+          kind: ReplacementKind.SelfReplacement,
+          action: ReplacementActionKind.ScryToDraw,
+          optional: false,
+          duration: EffectDuration.WhileOnBattlefield,
+        },
+      ],
+    };
+  }
   // CR 614.1c: "~ enters tapped" (including "~ enters tapped unless ...")
   if (/^~\s+enters\s+tapped(?:\s+unless\b.+)?\.?$/.test(lower)) {
     return {

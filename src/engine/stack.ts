@@ -35,7 +35,9 @@ import {
   EventType,
   Keyword, Supertype,
   Layer,
+  AbilityKind,
   PendingChoiceKind,
+  ReplacementActionKind,
   StackItemKind,
   TurnStep,
   Zone,
@@ -333,6 +335,22 @@ export function executeEffectPrimitive(
       const pid = resolvePlayerRecipients(current, effect.recipient, context)[0];
       const player = pid ? current.players[pid] : undefined;
       if (pid && player && player.library.length > 0) {
+        if (effect.kind === EffectPrimitiveKind.Scry) {
+          const hasScryToDraw = current.battlefield.some((bid) => {
+            const bobj = current.objects[bid];
+            if (!bobj || bobj.phasedOut || bobj.controllerId !== pid) return false;
+            return bobj.base.abilities.some((ab) =>
+              ab.kind === AbilityKind.Static &&
+              ab.replacementEffects?.some((re) => re.action === ReplacementActionKind.ScryToDraw),
+            );
+          });
+          if (hasScryToDraw) {
+            const drawn = drawCards(current, pid, effect.count);
+            current = drawn.nextState;
+            emitted.push(...drawn.events);
+            break;
+          }
+        }
         const lookedAt = player.library.slice(0, effect.count);
         const chc = allocateChoiceId(current);
         current = {

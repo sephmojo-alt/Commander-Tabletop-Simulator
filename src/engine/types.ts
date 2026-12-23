@@ -921,6 +921,7 @@ export enum ReplacementActionKind {
   DamageAsMinusCounters = 'DAMAGE_AS_MINUS_COUNTERS',
   PreventDamage = 'PREVENT_DAMAGE',
   SkipEvent = 'SKIP_EVENT',
+  ScryToDraw = 'SCRY_TO_DRAW',
 }
 
 export interface ReplacementEffect {
@@ -1606,6 +1607,7 @@ export enum EventType {
   MissedTrigger = 'MISSED_TRIGGER',
   ZoneChanged = 'ZONE_CHANGED',
   EntersBattlefield = 'ENTERS_BATTLEFIELD',
+  Scry = 'SCRY',
   LeavesBattlefield = 'LEAVES_BATTLEFIELD',
   Died = 'DIED',
   CardDrawn = 'CARD_DRAWN',
