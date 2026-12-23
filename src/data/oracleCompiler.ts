@@ -356,6 +356,7 @@ function parseCounterKey(raw: string): CounterKey {
   if (c === 'shield') return CounterType.Shield;
   if (c === 'stun') return CounterType.Stun;
   if (c === 'finality') return CounterType.Finality;
+  if (c === 'time') return 'time';
   return c.toUpperCase();
 }
 
